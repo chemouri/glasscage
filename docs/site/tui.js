@@ -33,9 +33,9 @@
         sentinel: true
       },
       logs: [
-        { kind: "good", text: "[gcage] Container running (glasscage-dev, loopback 127.0.0.1 only)" },
-        { kind: "good", text: "[glassgate] Active in ENFORCE mode · DNS lockdown ON" },
-        { kind: "out", text: "[display] TigerVNC :99 + noVNC gateway ready (token: gcage display url)" }
+        { kind: "good", text: "[gcage] Container running (glasscage-dev, local access only)" },
+        { kind: "good", text: "[glassgate] Outbound firewall active in ENFORCE mode" },
+        { kind: "out", text: "[display] Browser desktop ready (link: gcage display url)" }
       ]
     };
   }
@@ -119,7 +119,7 @@
     var id = el("div", "win-id");
     id.appendChild(el("span", "win-dot"));
     id.appendChild(el("span", "win-title", "Glasscage Control Panel"));
-    id.appendChild(el("span", "win-address", "https://127.0.0.1:49312/  (simulated preview)"));
+    id.appendChild(el("span", "win-address", "local preview"));
     bar.appendChild(id);
 
     var tools = el("div", "win-tools");
@@ -213,7 +213,7 @@
   });
 
   var COMMANDS = [
-    { cmd: "gcage up", desc: "Start the isolated container and probe free loopback ports" },
+    { cmd: "gcage up", desc: "Start the isolated container and assign free local ports" },
     { cmd: "gcage panel", desc: "Launch the interactive Web Control Panel preview" },
     { cmd: "gcage display url", desc: "Print the local TigerVNC / noVNC desktop URL" },
     { cmd: "gcage egress status", desc: "Check outbound policy mode and per-process rules" },
@@ -249,15 +249,6 @@
     logEl.appendChild(row);
   }
 
-  function appendPanelButton() {
-    var row = el("div", "term-row");
-    var btn = el("button", "term-action-btn", "Open Web Control Panel Preview");
-    btn.type = "button";
-    btn.addEventListener("click", function () { openPanelModal(btn); });
-    row.appendChild(btn);
-    logEl.appendChild(row);
-  }
-
   function runCommand(raw) {
     var cleaned = (raw || "").trim();
     if (!cleaned) return;
@@ -277,23 +268,21 @@
     } else if (cmd === "gcage" || cmd === "gcage panel" || cmd === "gcage panel --tls") {
       appendRow("pre",
         "  Glasscage Control Panel  [glasscage]\n" +
-        "  ──────────────────────────────────────────────────────────\n" +
-        "  Open URL   : https://127.0.0.1:49312/open?token=9f3a...e7c1\n" +
-        "  Security   : TLS 1.3 · X25519MLKEM768 · 100% offline assets\n" +
-        "  Status     : container " + (demoState.running ? "running" : "stopped") + " · profile " + demoState.profile
+        "  --------------------------------------------\n" +
+        "  Access   : local sign-in link opened in browser\n" +
+        "  Assets   : offline bundle · zero external calls\n" +
+        "  Status   : container " + (demoState.running ? "running" : "stopped") + " · profile " + demoState.profile
       );
-      appendPanelButton();
       openPanelModal(input);
     } else if (cmd === "gcage up") {
       demoState.running = true;
       demoState.desktopRunning = true;
       demoState.sentinelRunning = demoState.tools.sentinel;
-      pushDemoLog("good", "[gcage] Container started via terminal demo (127.0.0.1 only)");
+      pushDemoLog("good", "[gcage] Container started via terminal demo");
       saveState("up");
-      appendRow("out", "[gcage] Probing loopback ports: 8317 free, 7900 free, 8090 free");
+      appendRow("out", "[gcage] Checking local ports and starting services...");
       appendRow("good", "[gcage] Container running (profile: " + demoState.profile + ", egress: " + demoState.egressMode.toUpperCase() + ")");
-      appendRow("out", "[display] Virtual desktop ready - tokenized link via gcage display url");
-      appendPanelButton();
+      appendRow("out", "[display] Browser desktop ready (run 'gcage display url' for sign-in link)");
     } else if (cmd === "gcage down") {
       demoState.running = false;
       demoState.desktopRunning = false;
@@ -306,8 +295,8 @@
       if (!demoState.running) {
         appendRow("warn", "Container is stopped. Run 'gcage up' first.");
       } else {
-        appendRow("good", "Virtual desktop (TigerVNC + noVNC gateway, token auth): :7900");
-        appendRow("note", "Dynamic window resize and clipboard sync are enabled. GUI apps share display :99.");
+        appendRow("good", "Sign-in link ready: open in your browser to launch the desktop");
+        appendRow("note", "Dynamic window resize and clipboard sync active. Extra tabs open as viewers.");
       }
     } else if (cmd === "gcage egress status") {
       appendRow("good", "Egress Inspector · mode=" + demoState.egressMode.toUpperCase() + " · DNS lockdown=ON");
@@ -470,8 +459,7 @@
 
   updateHeaderStatus();
   appendRow("cmd", "gcage up");
-  appendRow("out", "[gcage] Probing loopback ports: 8317 free, 7900 free, 8090 free");
-  appendRow("good", "[gcage] Container running · virtual desktop :7900 · network inspector :8090");
-  appendRow("note", "Try any command below, or type 'gcage panel' to open the interactive Web Control Panel.");
-  appendPanelButton();
+  appendRow("out", "[gcage] Checking free local ports and starting container...");
+  appendRow("good", "[gcage] Container running · browser desktop ready · outbound firewall active");
+  appendRow("note", "Click any command chip below, or click 'Open Web Panel' in the top bar.");
 })();
