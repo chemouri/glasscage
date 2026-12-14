@@ -76,8 +76,8 @@ at create time**, so publishing anything new normally costs a rebuild.
 
 #### Worked example: a noVNC screen from the container
 
-1. Something is listening inside the container - here `websockify --web
-   /usr/share/novnc 7900 localhost:5900`. Confirm it:
+1. Something is listening inside the container - here the authenticated noVNC
+   gateway `novnc-gate.py --port 7900`. Confirm it:
 
    ```
    gcage exec ss -lnt | grep 7900
@@ -91,8 +91,12 @@ at create time**, so publishing anything new normally costs a rebuild.
    [+] Answering now - HTTP 200 at http://127.0.0.1:7900/
    ```
 
-3. Open `http://localhost:7900/vnc.html` on the host. (noVNC serves a directory
-   listing at `/`; the client itself is `vnc.html`.)
+3. Open the authenticated link on the host. The desktop gateway refuses bare
+   URLs, so fetch a tokenized one first:
+
+   ```
+   ./scripts/gcage display url    # http://127.0.0.1:7900/open?token=...
+   ```
 
 4. Optional - make it permanent, so no relay is needed after the next rebuild:
 

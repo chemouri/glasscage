@@ -23,10 +23,13 @@
 #   - Capture & Computer-Use:
 #       * ffmpeg screenshot & MP4 recording (auto-tracks live RandR resolution)
 #       * Full xdotool / wmctrl / xrandr / xclip CLI via desktop-input.sh
-#   - Security:
-#       * VNC server bound strictly to 127.0.0.1
-#       * Optional VNC password auth (DISPLAY_REQUIRE_AUTH=1) + `token` cmd
-#       * View-only URL mode (`url --view-only`)
+#   - Security (always on):
+#       * VNC server on a 0600 Unix socket, never a network listener
+#       * noVNC served by novnc-gate.py behind a capability token: token -> HMAC
+#         session cookie, strict Host/Origin checks, per-peer rate limiting
+#       * one resize owner: viewers are view-only server side, so extra browser
+#         windows can no longer fight over SetDesktopSize
+#       * View-only URL mode (`url --view-only`) and `token` for agent automation
 set -uo pipefail
 
 VD_BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -83,15 +86,17 @@ RECORD_PID_FILE="$LOG_DIR/display-record.pid"
 RECORD_META_FILE="$LOG_DIR/display-record.meta"
 RECORD_LOG_FILE="$LOG_DIR/display-record.log"
 BACKEND_STATE_FILE="$LOG_DIR/display-backend.state"
-VNC_PASSWD_FILE="$LOG_DIR/display-vnc.passwd"
 VNC_TOKEN_FILE="$LOG_DIR/display-vnc.token"
+GATE_KEY_FILE="$LOG_DIR/display-gate.key"
+VNC_SOCK_FILE="$LOG_DIR/display-vnc.sock"
+GATE_BIN="$VD_BIN_DIR/novnc-gate.py"
+GATE_PYTHON="${DISPLAY_GATE_PYTHON:-python3}"
 LOG_FILE="$LOG_DIR/display.log"
 
 DISPLAY_BACKEND="${DISPLAY_BACKEND:-auto}"
 DISPLAY_NUM="${DISPLAY_NUM:-:99}"
 RESOLUTION="${DISPLAY_RESOLUTION:-1920x1080x24}"
 DISPLAY_FPS="${DISPLAY_FPS:-30}"
-DISPLAY_REQUIRE_AUTH="${DISPLAY_REQUIRE_AUTH:-0}"
 BG_COLOR="${DISPLAY_BG_COLOR:-#141821}"
 WALLPAPER="${DISPLAY_WALLPAPER:-$VD_ASSETS_DIR/wallpaper.png}"
 APPS_ICON="${DISPLAY_APPS_ICON:-$VD_ASSETS_DIR/apps-icon.png}"
@@ -192,42 +197,62 @@ is_novnc_running() {
   if [ -f "$NOVNC_PID_FILE" ] && kill -0 "$(cat "$NOVNC_PID_FILE" 2>/dev/null)" 2>/dev/null; then
     return 0
   fi
-  pgrep -f "(websockify|novnc-serve\.py).*$NOVNC_PORT" >/dev/null 2>&1
+  pgrep -f "novnc-gate\.py.*--port $NOVNC_PORT" >/dev/null 2>&1
 }
 
 is_running() {
   is_tigervnc_running || is_xvfb_running
 }
 
-# --- VNC auth token (opt-in via DISPLAY_REQUIRE_AUTH=1) ----------------------
+# --- Capability token + gateway HMAC key (both 0600, always on) -------------
 
-ensure_vnc_auth() {
-  [ "$DISPLAY_REQUIRE_AUTH" = "1" ] || return 0
+write_hex_secret() {
+  local file="$1" bytes="$2"
+  local tmp
+  tmp="$(mktemp)"
+  head -c "$bytes" /dev/urandom | od -An -tx1 | tr -d ' \n' > "$tmp"
+  chmod 600 "$tmp"
+  mv "$tmp" "$file"
+}
+
+ensure_gate_secrets() {
   ensure_dirs
-  local token=""
-  if [ -s "$VNC_TOKEN_FILE" ]; then
-    token="$(cat "$VNC_TOKEN_FILE" 2>/dev/null)"
-  else
-    token="$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)"
-    local tmp
-    tmp="$(mktemp)"
-    printf '%s' "$token" > "$tmp"
-    chmod 600 "$tmp"
-    mv "$tmp" "$VNC_TOKEN_FILE"
+  if [ ! -s "$VNC_TOKEN_FILE" ] || [ "$(stat -c %a "$VNC_TOKEN_FILE" 2>/dev/null)" != "600" ]; then
+    write_hex_secret "$VNC_TOKEN_FILE" 16
   fi
-  if command -v vncpasswd >/dev/null 2>&1; then
-    local tmp
-    tmp="$(mktemp)"
-    printf '%s\n' "$token" | vncpasswd -f > "$tmp" 2>/dev/null
-    chmod 600 "$tmp"
-    mv "$tmp" "$VNC_PASSWD_FILE"
-  elif command -v x11vnc >/dev/null 2>&1; then
-    local tmp
-    tmp="$(mktemp)"
-    x11vnc -storepasswd "$token" "$tmp" >/dev/null 2>&1 || true
-    chmod 600 "$tmp"
-    mv "$tmp" "$VNC_PASSWD_FILE"
+  if [ ! -s "$GATE_KEY_FILE" ] || [ "$(stat -c %a "$GATE_KEY_FILE" 2>/dev/null)" != "600" ]; then
+    write_hex_secret "$GATE_KEY_FILE" 32
   fi
+}
+
+gate_token() {
+  ensure_gate_secrets
+  cat "$VNC_TOKEN_FILE" 2>/dev/null
+}
+
+rotate_gate_token() {
+  ensure_dirs
+  write_hex_secret "$VNC_TOKEN_FILE" 16
+  # stderr: `token --rotate` must stay pipeable (stdout = the new token only).
+  echo "[display] token rotated; previously issued links no longer open the desktop" >&2
+}
+
+# VNC listens on a 0600 Unix socket when the server supports it, so there is no
+# TCP surface at all. Fallback keeps the old loopback-only TCP behaviour.
+vnc_unix_socket_supported() {
+  [ -n "$VNC_SOCK_FILE" ] || return 1
+  case "${DISPLAY_VNC_UNIX:-auto}" in
+    0|no|false) return 1 ;;
+    1|yes|true) return 0 ;;
+  esac
+  # Xtigervnc prints its option list without leading dashes and exits non-zero,
+  # so capture the text instead of trusting a `pipefail` pipeline status.
+  local help
+  help="$(Xtigervnc --help 2>&1 || true)"
+  case "$help" in
+    *rfbunixpath*) return 0 ;;
+  esac
+  return 1
 }
 
 # --- Display server backends -------------------------------------------------
@@ -246,7 +271,7 @@ do_start_tigervnc() {
     do_stop >/dev/null 2>&1 || true
   fi
   ensure_dirs
-  ensure_vnc_auth
+  ensure_gate_secrets
 
   local lock_num="${DISPLAY_NUM#:}"
   rm -f "/tmp/.X${lock_num}-lock" "/tmp/.X11-unix/X${lock_num}" 2>/dev/null || true
@@ -256,9 +281,15 @@ do_start_tigervnc() {
   [[ "$geom" =~ ^[0-9]+x[0-9]+$ ]] || geom="1920x1080"
   [[ "$depth" =~ ^[0-9]+$ ]] || depth="24"
 
-  local sec_args=(-SecurityTypes None)
-  if [ "$DISPLAY_REQUIRE_AUTH" = "1" ] && [ -s "$VNC_PASSWD_FILE" ]; then
-    sec_args=(-SecurityTypes VncAuth -PasswordFile "$VNC_PASSWD_FILE")
+  # RFB exposure: a 0600 Unix socket when available (no TCP surface at all),
+  # otherwise loopback-only TCP. The gateway is the only client either way.
+  local listen_args=()
+  rm -f "$VNC_SOCK_FILE" 2>/dev/null || true
+  if vnc_unix_socket_supported; then
+    # rfbunixmode is decimal: 384 == 0600.
+    listen_args=(-rfbunixpath "$VNC_SOCK_FILE" -rfbunixmode 384)
+  else
+    listen_args=(-rfbport "$VNC_PORT" -localhost yes)
   fi
 
   local desktop_name="${DISPLAY_DESKTOP_NAME:-$(hostname 2>/dev/null || echo virtual-desktop)}"
@@ -267,8 +298,8 @@ do_start_tigervnc() {
       -geometry "$geom" \
       -depth "$depth" \
       -dpi 96 \
-      -rfbport "$VNC_PORT" \
-      -localhost yes \
+      "${listen_args[@]}" \
+      -SecurityTypes None \
       -AlwaysShared \
       -AcceptSetDesktopSize=1 \
       -AcceptCutText=1 \
@@ -276,7 +307,6 @@ do_start_tigervnc() {
       -FrameRate "$DISPLAY_FPS" \
       -CompareFB 2 \
       -pn \
-      "${sec_args[@]}" \
       </dev/null >>"$LOG_FILE" 2>&1 ) &
   echo $! > "$SERVER_PID_FILE"
   echo "tigervnc" > "$BACKEND_STATE_FILE"
@@ -346,12 +376,16 @@ do_start_x11vnc() {
     return 0
   fi
   ensure_dirs
-  ensure_vnc_auth
-  local auth_args=(-nopw)
-  if [ "$DISPLAY_REQUIRE_AUTH" = "1" ] && [ -s "$VNC_PASSWD_FILE" ]; then
-    auth_args=(-rfbauth "$VNC_PASSWD_FILE")
+  ensure_gate_secrets
+  local listen_args=(-rfbport "$VNC_PORT" -listen 127.0.0.1)
+  rm -f "$VNC_SOCK_FILE" 2>/dev/null || true
+  local vnc_help
+  vnc_help="$(x11vnc -help 2>&1 || true)"
+  if [ "${vnc_help#*-unixsock}" != "$vnc_help" ]; then
+    listen_args=(-unixsock "$VNC_SOCK_FILE")
   fi
-  ( exec setsid nohup x11vnc -display "$DISPLAY_NUM" -forever -shared "${auth_args[@]}" -noxdamage -rfbport "$VNC_PORT" -listen 127.0.0.1 </dev/null >>"$LOG_FILE" 2>&1 ) &
+  ( exec setsid nohup x11vnc -display "$DISPLAY_NUM" -forever -shared -nopw -noxdamage \
+      "${listen_args[@]}" </dev/null >>"$LOG_FILE" 2>&1 ) &
   echo $! > "$X11VNC_PID_FILE"
   sleep 1
 }
@@ -932,30 +966,51 @@ do_start_wm() {
 }
 
 do_start_novnc() {
-  if ! command -v websockify >/dev/null 2>&1 || [ ! -d "$NOVNC_DIR" ]; then
-    warn "websockify or novnc web files not found - noVNC web desktop skipped"
+  if [ ! -d "$NOVNC_DIR" ] || [ ! -f "$GATE_BIN" ]; then
+    warn "noVNC web files or novnc-gate.py not found - web desktop skipped"
     return 0
   fi
   if is_novnc_running; then
     return 0
   fi
   ensure_dirs
-  # novnc-serve.py = websockify + Cache-Control: no-cache, so browsers never
-  # pair a stale cached app/ui.js with a newer vnc.html after noVNC upgrades.
-  local ws_cmd=(websockify)
-  if python3 -c 'import websockify.websocketproxy' >/dev/null 2>&1; then
-    ws_cmd=(python3 "$VD_BIN_DIR/novnc-serve.py")
+  ensure_gate_secrets
+  # The gateway serves the noVNC assets itself (no-cache) and is the only
+  # listener: the token -> HMAC session cookie, Host/Origin checks and the
+  # single-resize-owner filter all live there.
+  local upstream
+  if [ -S "$VNC_SOCK_FILE" ]; then
+    upstream="unix:$VNC_SOCK_FILE"
+  else
+    upstream="tcp:127.0.0.1:$VNC_PORT"
   fi
-  ( exec setsid nohup "${ws_cmd[@]}" --web "$NOVNC_DIR" "${NOVNC_BIND}:${NOVNC_PORT}" "127.0.0.1:$VNC_PORT" </dev/null >>"$LOG_FILE" 2>&1 ) &
+  ( exec setsid nohup env \
+      VD_GATE_BIND="$NOVNC_BIND" \
+      VD_GATE_PORT="$NOVNC_PORT" \
+      VD_GATE_WEB_ROOT="$NOVNC_DIR" \
+      VD_GATE_ASSET_DIRS="$VD_WEB_DIR:$VD_ASSETS_DIR" \
+      VD_GATE_UPSTREAM="$upstream" \
+      VD_GATE_TOKEN_FILE="$VNC_TOKEN_FILE" \
+      VD_GATE_KEY_FILE="$GATE_KEY_FILE" \
+      VD_GATE_RESIZE_INTERVAL="${DISPLAY_RESIZE_INTERVAL:-0.35}" \
+      "$GATE_PYTHON" "$GATE_BIN" --bind "$NOVNC_BIND" --port "$NOVNC_PORT" </dev/null >>"$LOG_FILE" 2>&1 ) &
   echo $! > "$NOVNC_PID_FILE"
   sleep 1
   if ! is_novnc_running; then
-    warn "noVNC did not come up - retrying once"
-    ( exec setsid nohup "${ws_cmd[@]}" --web "$NOVNC_DIR" "${NOVNC_BIND}:${NOVNC_PORT}" "127.0.0.1:$VNC_PORT" </dev/null >>"$LOG_FILE" 2>&1 ) &
+    warn "noVNC gateway did not come up - retrying once"
+    ( exec setsid nohup env \
+        VD_GATE_BIND="$NOVNC_BIND" \
+        VD_GATE_PORT="$NOVNC_PORT" \
+        VD_GATE_WEB_ROOT="$NOVNC_DIR" \
+        VD_GATE_ASSET_DIRS="$VD_WEB_DIR:$VD_ASSETS_DIR" \
+        VD_GATE_UPSTREAM="$upstream" \
+        VD_GATE_TOKEN_FILE="$VNC_TOKEN_FILE" \
+        VD_GATE_KEY_FILE="$GATE_KEY_FILE" \
+        "$GATE_PYTHON" "$GATE_BIN" --bind "$NOVNC_BIND" --port "$NOVNC_PORT" </dev/null >>"$LOG_FILE" 2>&1 ) &
     echo $! > "$NOVNC_PID_FILE"
     sleep 2
   fi
-  is_novnc_running || warn "noVNC still not running - see $LOG_FILE"
+  is_novnc_running || warn "noVNC gateway still not running - see $LOG_FILE"
 }
 
 do_start() {
@@ -1005,7 +1060,10 @@ do_stop() {
       rm -f "$p"
     fi
   done
-  pkill -f "(websockify|novnc-serve\.py).*$NOVNC_PORT" 2>/dev/null || true
+  pkill -f "novnc-gate\.py.*--port $NOVNC_PORT" 2>/dev/null || true
+  # Older stacks ran websockify on the same port; make sure nothing survives.
+  pkill -f "websockify.*$NOVNC_PORT" 2>/dev/null || true
+  rm -f "$VNC_SOCK_FILE" 2>/dev/null || true
   pkill -x "$(basename "$PANEL_BIN")" 2>/dev/null || true
   pkill -x autocutsel 2>/dev/null || true
   pkill -f "vncconfig.*$DISPLAY_NUM" 2>/dev/null || true
@@ -1025,7 +1083,9 @@ cmd_start() {
     info "starting virtual display on $DISPLAY_NUM ($(resolve_backend), $RESOLUTION)..."
   fi
   do_start || return 1
-  info "display stack up ($(active_backend) $DISPLAY_NUM, VNC 127.0.0.1:$VNC_PORT, noVNC :$NOVNC_PORT)"
+  local vnc_where="127.0.0.1:$VNC_PORT"
+  [ -S "$VNC_SOCK_FILE" ] && vnc_where="unix:$VNC_SOCK_FILE"
+  info "display stack up ($(active_backend) $DISPLAY_NUM, VNC $vnc_where, noVNC :$NOVNC_PORT token-auth)"
   cmd_status
 }
 
@@ -1056,14 +1116,22 @@ cmd_status() {
       local spid
       spid="$(cat "$SERVER_PID_FILE" 2>/dev/null || pgrep -f "Xtigervnc $DISPLAY_NUM" | head -1 || echo '?')"
       info "running (Xtigervnc pid $spid) on DISPLAY=$DISPLAY_NUM [dynamic resize + UTF-8 clipboard]"
-      info "VNC server   : 127.0.0.1:$VNC_PORT (integrated, auth=$([ "$DISPLAY_REQUIRE_AUTH" = "1" ] && echo VncAuth || echo none))"
+      if [ -S "$VNC_SOCK_FILE" ]; then
+        info "VNC server   : unix:$VNC_SOCK_FILE (integrated, mode $(stat -c %a "$VNC_SOCK_FILE" 2>/dev/null || echo '?'), no TCP listener)"
+      else
+        info "VNC server   : 127.0.0.1:$VNC_PORT (integrated, loopback only)"
+      fi
     else
       local xpid vpid
       xpid="$(cat "$XVFB_PID_FILE" 2>/dev/null || echo '?')"
       info "running (Xvfb pid $xpid) on DISPLAY=$DISPLAY_NUM"
       if is_x11vnc_running; then
         vpid="$(cat "$X11VNC_PID_FILE" 2>/dev/null || echo '?')"
-        info "VNC server   : 127.0.0.1:$VNC_PORT (x11vnc pid $vpid)"
+        if [ -S "$VNC_SOCK_FILE" ]; then
+          info "VNC server   : unix:$VNC_SOCK_FILE (x11vnc pid $vpid)"
+        else
+          info "VNC server   : 127.0.0.1:$VNC_PORT (x11vnc pid $vpid)"
+        fi
       else
         info "VNC server   : stopped"
       fi
@@ -1087,7 +1155,8 @@ cmd_status() {
     if is_novnc_running; then
       local npid
       npid="$(cat "$NOVNC_PID_FILE" 2>/dev/null || echo '?')"
-      info "noVNC Web UI : $VNC_URL_HOST (pid $npid)"
+      info "noVNC Web UI : $VNC_URL_HOST (gateway pid $npid, token auth required)"
+      info "desktop link : gcage display url    (token side channel)"
     else
       info "noVNC Web UI : stopped"
     fi
@@ -1100,33 +1169,35 @@ cmd_status() {
   fi
 }
 
+# Authenticated entry point: /open?token=... exchanges the token for a session
+# cookie and redirects into vnc.html. Bare vnc.html links no longer work.
 cmd_url() {
-  local view_only=0 with_auth=0
+  local view_only=0 host="127.0.0.1"
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --view-only) view_only=1 ;;
-      --auth)      with_auth=1 ;;
-      *) err "unknown url option: $1 (use --view-only | --auth)"; return 1 ;;
+      --auth) : ;;  # accepted for compatibility: auth is always on now
+      --host) shift; host="${1:-127.0.0.1}" ;;
+      *) err "unknown url option: $1 (use --view-only | --host <addr>)"; return 1 ;;
     esac
     shift
   done
-  local resize_mode="remote"
-  [ "$(active_backend)" = "xvfb" ] && resize_mode="scale"
-  local params="autoconnect=true&resize=$resize_mode"
-  [ "$view_only" -eq 1 ] && params="${params}&view_only=true"
-  if [ "$with_auth" -eq 1 ] && [ -s "$VNC_TOKEN_FILE" ]; then
-    params="${params}&password=$(cat "$VNC_TOKEN_FILE" 2>/dev/null)"
+  local token
+  token="$(gate_token)"
+  if [ -z "$token" ]; then
+    err "no capability token available"; return 1
   fi
-  echo "http://127.0.0.1:${NOVNC_PORT}/vnc.html?${params}"
+  local suffix=""
+  [ "$view_only" -eq 1 ] && suffix="&role=view"
+  echo "http://${host}:${NOVNC_PORT}/open?token=${token}${suffix}"
 }
 
 cmd_token() {
-  if [ "$DISPLAY_REQUIRE_AUTH" != "1" ]; then
-    info "VNC auth is off (loopback-only). Set DISPLAY_REQUIRE_AUTH=1 and restart to enable."
-    return 0
-  fi
-  ensure_vnc_auth
-  [ -s "$VNC_TOKEN_FILE" ] && cat "$VNC_TOKEN_FILE"
+  case "${1:-}" in
+    "")        gate_token ;;
+    --rotate)  rotate_gate_token; gate_token ;;
+    *)         err "unknown token option: $1 (use --rotate)"; return 1 ;;
+  esac
 }
 
 cmd_logs() {
@@ -1395,7 +1466,7 @@ case "${1:-}" in
   restart)    cmd_restart ;;
   status)     cmd_status ;;
   url)        shift; cmd_url "$@" ;;
-  token)      cmd_token ;;
+  token)      shift; cmd_token "$@" ;;
   logs)       cmd_logs ;;
   browser)    shift; cmd_browser "$@" ;;
   screenshot) shift; cmd_screenshot "$@" ;;
@@ -1410,8 +1481,8 @@ Usage: display-ctl.sh <command> [args...]
 
 Lifecycle & streaming:
   start | stop | restart | status
-  url [--view-only] [--auth]        Print auto-connecting noVNC URL
-  token                             Print VNC auth token (when DISPLAY_REQUIRE_AUTH=1)
+  url [--view-only] [--host ADDR]   Print tokenized desktop link (/open?token=...)
+  token [--rotate]                  Print (or rotate) the capability token
   logs                              Follow display stack log
   browser [url]                     Launch default desktop browser on :99
 

@@ -137,7 +137,8 @@ Tooling in this sandbox:
                         logs|browser|screenshot|record|geometry|mouse-pos|move|
                         click|double-click|right-click|drag|scroll|type|key|
                         windows|focus|resize|clipboard|open
-                        (host VNC: http://127.0.0.1:7900/)
+                        (token-protected noVNC on :7900; `display url` prints
+                        an /open?token=... link, `display token` the raw token)
     egress <args>       Sentinel Egress Whitelist & Anti-Exfiltration Guard:
                         status|enforce|audit|logs|test <domain> [process]
                         (declarative policy: shared/egress.yaml)
@@ -165,20 +166,20 @@ Tooling in this sandbox:
                         running on the virtual display :99 in the container:
                         ensure|start|stop|restart|status|login|open|logs|
                         backup|restore|update|version|home  (login = sign in
-                        with your personal trae.ai account via noVNC
-                        http://127.0.0.1:7900/vnc.html; automation = CDP on
+                        with your personal trae.ai account via the noVNC link
+                        from `gcage display url`; automation = CDP on
                         127.0.0.1:9335; works in /scratchpad/trae)
     openwork <args>     Control OpenWork (different-ai/openwork, /opt/openwork +
                         bundled opencode/opencode2) on the virtual display :99:
                         ensure|start|stop|restart|status|login|open|logs|
-                        backup|restore|update|version|home  (human UI via noVNC
-                        http://127.0.0.1:7900/vnc.html; automation = CDP on
+                        backup|restore|update|version|home  (human UI via the
+                        noVNC link from `gcage display url`; automation = CDP on
                         127.0.0.1:9336; works in /scratchpad/openwork)
     t3-code <args>      Control T3 Code (pingdotgg/t3code coding-agent control
                         plane, /opt/t3-code + bundled server on :3773) on the
                         virtual display :99: ensure|start|stop|restart|status|
                         login|open|logs|backup|restore|update|version|home
-                        (human UI via noVNC http://127.0.0.1:7900/vnc.html;
+                        (human UI via the noVNC link from `gcage display url`;
                         automation = CDP on 127.0.0.1:9338; profile: coder;
                         works in /scratchpad/t3-code)
     desktop <app> <args>  Generic controller for desktop apps on the virtual

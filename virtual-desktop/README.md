@@ -9,7 +9,17 @@ layer designed to drop into any Docker, Compose, or DevContainer project.
   - Native X11 + RFB server in one C++ process (`-CompareFB 2`, `-FrameRate 30`).
   - True **dynamic browser-window resolution resizing** (`-AcceptSetDesktopSize=1` + noVNC `resize=remote`) with automatic wallpaper re-fitting.
   - Native **RFB ExtendedClipboard (UTF-8)** via `vncconfig`.
-  - Strict loopback-only VNC binding (`-localhost yes`), plus opt-in `VncAuth` password protection (`DISPLAY_REQUIRE_AUTH=1`).
+  - **Authenticated noVNC gateway** (`bin/novnc-gate.py`, stdlib only): the only
+    listener. A capability token (`bin/display-ctl.sh token`) is exchanged for an
+    `HttpOnly; SameSite=Strict` HMAC session cookie; the WebSocket needs the
+    cookie, a same-origin `Origin` and a signed per-tab client id; `/open` is
+    rate limited per peer. Nothing is served without it.
+  - **No VNC TCP listener**: TigerVNC/`x11vnc` bind a `0600` Unix socket, so the
+    desktop cannot be reached by port scanning.
+  - **One resize owner**: extra windows connect as view-only viewers (input,
+    clipboard and `SetDesktopSize` are dropped in the gateway) and can claim
+    control from the on-screen pill. Controllers get resize requests coalesced,
+    which ends the two-watch-fight that made apps resize back and forth.
 - **Tier 1 Desktop UX**:
   - **Openbox** window manager (~15 MB RAM) + sleek dark diagonal-beam wallpaper (`feh`).
   - **tint2** bottom dock with clickable **Applications** grid menu, **Web Browser**, **Files** (`pcmanfm`), **Terminal** (`xfce4-terminal` with dark theme & tabs), and auto-discovered managed apps.
@@ -33,14 +43,15 @@ Copy `virtual-desktop/` into any repo and run:
 docker compose -f virtual-desktop/docker-compose.yml up --build -d
 ```
 
-Open `http://127.0.0.1:7900/` in your browser.
-
-With VNC authentication enabled:
+Then open the authenticated link printed by:
 
 ```bash
-DISPLAY_REQUIRE_AUTH=1 docker compose -f virtual-desktop/docker-compose.yml up -d
-docker compose -f virtual-desktop/docker-compose.yml exec virtual-desktop virtual-desktop url --auth
+docker compose -f virtual-desktop/docker-compose.yml exec virtual-desktop virtual-desktop url
+# http://127.0.0.1:7900/open?token=<rotating capability token>
 ```
+
+Opening `http://127.0.0.1:7900/` without that link shows an authentication page.
+Rotate the token any time with `virtual-desktop token --rotate`.
 
 Watch an agent drive the desktop safely in view-only mode:
 
@@ -69,7 +80,8 @@ docker compose -f virtual-desktop/docker-compose.yml exec virtual-desktop virtua
    - `DISPLAY_BACKEND=auto|tigervnc|xvfb` (default `auto`)
    - `DISPLAY_RESOLUTION=1920x1080x24`
    - `DISPLAY_FPS=30`
-   - `DISPLAY_REQUIRE_AUTH=0|1`
+   - `NOVNC_BIND` / `NOVNC_PORT` (gateway listener, default `0.0.0.0:7900`)
+  - `DISPLAY_VNC_UNIX=auto|0|1` (0600 Unix socket for RFB, no TCP listener)
    - `DISPLAY_WALLPAPER=/path/to/wallpaper.png`
    - `DESKTOP_APPS_DIR=/path/to/desktop-apps` (auto-adds `.conf` apps to dock, Openbox menu, and XDG URI handlers)
    - `DESKTOP_CTL_BIN=/path/to/desktop-ctl.sh`

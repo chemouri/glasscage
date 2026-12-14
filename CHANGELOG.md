@@ -3,6 +3,49 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
+## [Unreleased]
+
+### Security
+
+- **The virtual desktop now requires authentication.** noVNC was served by a bare
+  `websockify` static server: `http://127.0.0.1:7900/vnc.html` returned the client
+  and `/websockify` answered `101` with no credential, so any local process or
+  browser tab that knew the port had full input on the desktop while the rest of
+  the sandbox was token-protected. It is now fronted by
+  `virtual-desktop/bin/novnc-gate.py` (stdlib only):
+  - `GET /open?token=...` exchanges the `0600` capability token for an
+    `HttpOnly; SameSite=Strict` HMAC session cookie; the token never appears in a
+    page, a redirect target or a log line.
+  - Every static asset, `/session`, `/control` and the `/websockify` upgrade
+    requires that cookie; the upgrade additionally requires a same-origin
+    `Origin` and a signed per-tab client id (`403` otherwise).
+  - Strict `Host` allowlist (anti DNS-rebinding), per-client CSRF on `/control`,
+    constant-time comparisons, and a per-peer failure budget with `429` lockout.
+  - TigerVNC/`x11vnc` now listen on a `0600` Unix socket instead of a TCP port,
+    so there is no RFB listener to scan (loopback TCP remains only as a fallback
+    on servers without `-rfbunixpath`).
+  - `DISPLAY_REQUIRE_AUTH` is gone: authentication is not optional any more.
+    `gcage display token [--rotate]` and `gcage display url` are the CLI side
+    channel for humans and agents.
+
+### Fixed
+
+- **Extra browser windows no longer fight over the desktop size.** Each window
+  used to negotiate its own `SetDesktopSize`, so two tabs (or a tab plus a second
+  browser) resized the XRandR desktop back and forth continuously, making apps
+  like Qoder re-layout and the view blink. The gateway now enforces a single
+  owner of input and remote resize, drops `KeyEvent`, `PointerEvent`,
+  `ClientCutText`, `SetDesktopSize` and QEMU key events from viewers *server
+  side*, coalesces controller resizes (350 ms), and the in-page pill exposes
+  "Take control" for the other windows. Closing the owner promotes the remaining
+  window back to control.
+- The Control Panel desktop buttons now mint a tokenized link through
+  `gcage display url` instead of linking `http://127.0.0.1:7900/`.
+- `display stop` is scoped to its own `NOVNC_PORT`, so stopping one display
+  stack no longer kills another stack's gateway.
+- Static assets reached through the injected-script symlinks are served again
+  (the gateway serves the noVNC tree itself, with `Cache-Control: no-cache`).
+
 ## [0.3.0] - 2026-12-14
 
 Initial public release of Glasscage.

@@ -20,7 +20,7 @@ gcage trae-ide logs|backup|restore|version|home
 gcage trae-ide run -- <args>  # pass args straight to the IDE binary
 ```
 
-- **Human use**: open `http://127.0.0.1:7900/vnc.html` (noVNC, published by
+- **Human use**: open the tokenized link from `gcage display url` (noVNC, published by
   the devcontainer on the host at the same port) and sign in inside the Trae
   window with your **personal trae.ai account** (`trae://` OAuth callbacks
   route back via XDG `devc-app-trae-ide.desktop` -> `desktop-ctl.sh trae-ide open-url`).
