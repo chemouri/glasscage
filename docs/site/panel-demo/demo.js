@@ -25,9 +25,9 @@
         sentinel: true
       },
       logs: [
-        { kind: "good", text: "[gcage] Container running (glasscage-dev, loopback 127.0.0.1 only)" },
-        { kind: "good", text: "[glassgate] Active in ENFORCE mode · DNS lockdown ON" },
-        { kind: "out", text: "[display] TigerVNC :99 + noVNC gateway ready (token: gcage display url)" }
+        { kind: "good", text: "[gcage] Container running (glasscage-dev, local access only)" },
+        { kind: "good", text: "[glassgate] Outbound firewall active in ENFORCE mode" },
+        { kind: "out", text: "[display] Browser desktop ready (gcage display url)" }
       ]
     };
   }
@@ -94,12 +94,12 @@
   var TOOL_META = [
     { id: "claude", label: "Claude Code", desc: "Terminal coding agent in /scratchpad/claude" },
     { id: "cursor", label: "Cursor CLI", desc: "Terminal agent in /scratchpad/cursor" },
-    { id: "openwork", label: "OpenWork Desktop", desc: "GUI workspace on virtual display :99" },
-    { id: "trae", label: "Trae IDE", desc: "Desktop IDE on virtual display :99" },
+    { id: "openwork", label: "OpenWork Desktop", desc: "GUI workspace on the browser desktop" },
+    { id: "trae", label: "Trae IDE", desc: "Desktop IDE on the browser desktop" },
     { id: "kimi", label: "Kimi Code", desc: "Terminal agent + optional web UI" },
     { id: "grok", label: "Grok CLI", desc: "Terminal agent in /scratchpad/grok" },
-    { id: "gateway", label: "Local API Gateway", desc: "Loopback OpenAI/Anthropic bridge (:8317+)" },
-    { id: "sentinel", label: "Egress Inspector", desc: "Transparent TLS inspection and allowlist (:8090)" }
+    { id: "gateway", label: "Local API Gateway", desc: "Local OpenAI/Anthropic model bridge" },
+    { id: "sentinel", label: "Egress Inspector", desc: "Outbound HTTPS inspection and allowlist" }
   ];
 
   var NAV = [
@@ -135,7 +135,7 @@
     if (state.running) {
       state.desktopRunning = true;
       state.sentinelRunning = state.tools.sentinel;
-      pushLog("good", "[gcage] Container started on loopback 127.0.0.1 (port " + state.gatewayPort + " free)");
+      pushLog("good", "[gcage] Container started (local ports assigned automatically)");
     } else {
       state.desktopRunning = false;
       state.sentinelRunning = false;
@@ -180,7 +180,7 @@
     brand.appendChild(img);
     var bt = el("div");
     bt.appendChild(el("span", "brand-name", "Glasscage"));
-    bt.appendChild(el("span", "brand-sub", "127.0.0.1 · interactive demo"));
+    bt.appendChild(el("span", "brand-sub", "interactive preview"));
     brand.appendChild(bt);
     sb.appendChild(brand);
 
@@ -205,8 +205,8 @@
 
     var foot = el("div", "sb-foot");
     var sec = el("div", "sec-badge");
-    sec.appendChild(el("span", "", "PQ-TLS 1.3 · Offline"));
-    sec.appendChild(el("span", "", "127.0.0.1"));
+    sec.appendChild(el("span", "", "Local only"));
+    sec.appendChild(el("span", "", "Offline UI"));
     foot.appendChild(sec);
     foot.appendChild(el("p", "demo-note", "Simulated Control Panel. Changes here stay synced with the terminal demo on the page."));
     sb.appendChild(foot);
@@ -218,7 +218,7 @@
     var cpuVal = state.running ? (state.desktopRunning ? "14.2%" : "3.8%") : "0.0%";
     var memPct = state.running ? (state.profile === "lean" ? 18 : 34) : 0;
     var items = [
-      { label: "Container", val: state.running ? "Running" : "Stopped", sub: "Ubuntu 26.04 · loopback only" },
+      { label: "Container", val: state.running ? "Running" : "Stopped", sub: "Ubuntu 26.04 · local only" },
       { label: "CPU", val: cpuVal, sub: state.running ? "42 active processes" : "Idle" },
       { label: "Memory", val: state.running ? (state.profile === "lean" ? "0.9 GiB" : "1.8 GiB") : "0 B", sub: "of 8.0 GiB limit", pct: memPct },
       { label: "Egress Policy", val: state.egressMode.toUpperCase(), sub: state.sentinelRunning ? "TLS inspection active" : "Inspector stopped" }
@@ -241,15 +241,15 @@
 
     var svcCard = el("section", "card");
     var head = el("div", "card-head");
-    head.appendChild(el("h2", "card-title", "Local Services (Loopback Only)"));
-    head.appendChild(el("span", "subtle", "Bound strictly to 127.0.0.1"));
+    head.appendChild(el("h2", "card-title", "Local Services"));
+    head.appendChild(el("span", "subtle", "Private to this machine · ports auto-assigned"));
     svcCard.appendChild(head);
 
     var rows = el("div", "rows");
     var services = [
-      { name: "Virtual Desktop (TigerVNC + noVNC)", addr: "127.0.0.1:7900 · gcage display url", up: state.running && state.desktopRunning, onToggle: function () { state.desktopRunning = !state.desktopRunning; pushLog("out", "[display] Virtual desktop " + (state.desktopRunning ? "started on :99" : "stopped")); saveState("display"); render(); } },
-      { name: "Egress Inspector Web UI", addr: "http://127.0.0.1:8090", up: state.running && state.sentinelRunning, onToggle: function () { state.sentinelRunning = !state.sentinelRunning; pushLog("out", "[glassgate] Inspector " + (state.sentinelRunning ? "started" : "stopped")); saveState("sentinel"); render(); } },
-      { name: "Local API Gateway", addr: "http://127.0.0.1:" + state.gatewayPort + "/", up: state.running && state.tools.gateway, onToggle: function () { state.tools.gateway = !state.tools.gateway; pushLog("out", "[gateway] Local bridge " + (state.tools.gateway ? "enabled" : "disabled")); saveState("gateway"); render(); } }
+      { name: "Browser Desktop", addr: "gcage display url", up: state.running && state.desktopRunning, onToggle: function () { state.desktopRunning = !state.desktopRunning; pushLog("out", "[display] Browser desktop " + (state.desktopRunning ? "started" : "stopped")); saveState("display"); render(); } },
+      { name: "Egress Inspector UI", addr: "gcage sentinel url", up: state.running && state.sentinelRunning, onToggle: function () { state.sentinelRunning = !state.sentinelRunning; pushLog("out", "[glassgate] Inspector " + (state.sentinelRunning ? "started" : "stopped")); saveState("sentinel"); render(); } },
+      { name: "Local API Gateway", addr: "gcage cliproxy url", up: state.running && state.tools.gateway, onToggle: function () { state.tools.gateway = !state.tools.gateway; pushLog("out", "[gateway] Local bridge " + (state.tools.gateway ? "enabled" : "disabled")); saveState("gateway"); render(); } }
     ];
     services.forEach(function (s) {
       var r = el("div", "row");
@@ -277,7 +277,7 @@
   function renderDesktop(container) {
     var card = el("section", "card");
     var head = el("div", "card-head");
-    head.appendChild(el("h2", "card-title", "Built-in Virtual Desktop (:99)"));
+    head.appendChild(el("h2", "card-title", "Built-in Browser Desktop"));
     var shotBtn = el("button", "btn btn-primary", "Simulate Screenshot");
     shotBtn.type = "button";
     shotBtn.disabled = !(state.running && state.desktopRunning);
@@ -291,14 +291,14 @@
 
     var mock = el("div", "desktop-mock");
     var bar = el("div", "desktop-bar");
-    bar.appendChild(el("span", "", "noVNC · 127.0.0.1:7900 · " + (state.running && state.desktopRunning ? "1920x1080 Dynamic Resize" : "Display stopped")));
+    bar.appendChild(el("span", "", state.running && state.desktopRunning ? "Browser Desktop · Dynamic Resize" : "Display stopped"));
     bar.appendChild(el("span", "", "Clipboard Sync: ON"));
     mock.appendChild(bar);
 
     var scr = el("div", "desktop-screen");
     var w1 = el("div", "desk-win");
-    w1.appendChild(el("div", "desk-win-title", "Desktop IDE / Browser (:99)"));
-    w1.appendChild(el("div", "", state.running && state.desktopRunning ? "GUI apps run isolated inside the container with per-app CDP debugging ports." : "Start the container and virtual desktop to launch GUI apps."));
+    w1.appendChild(el("div", "desk-win-title", "Desktop IDE / Browser"));
+    w1.appendChild(el("div", "", state.running && state.desktopRunning ? "GUI apps run isolated inside the container with browser automation support." : "Start the container and desktop to launch GUI apps."));
     var w2 = el("div", "desk-win");
     w2.appendChild(el("div", "desk-win-title", "Terminal (/scratchpad)"));
     w2.appendChild(el("div", "", "$ gcage display click 420 280"));

@@ -65,6 +65,29 @@ class ArchitectureGuardTests(unittest.TestCase):
         self.assertIn('package-ecosystem: "github-actions"', txt)
         self.assertIn("cooldown:", txt)
 
+    def test_landing_site_has_mobile_nav_and_zero_ai_jargon(self):
+        html = (ROOT / "docs" / "site" / "index.html").read_text(encoding="utf-8")
+        css = (ROOT / "docs" / "site" / "site.css").read_text(encoding="utf-8")
+        self.assertIn('id="nav-toggle"', html)
+        self.assertIn("overflow-x: clip", css)
+        # Never re-introduce crypto buzzwords, hardcoded ports, 127.0.0.1 spam,
+        # duplicate preview buttons, or AI-slop filler on the public landing page.
+        for banned in (
+            "X25519MLKEM768",
+            "Post-Quantum",
+            "WAL-safe",
+            "127.0.0.1",
+            ":7900",
+            ":8090",
+            ":99",
+            "Runs 100% locally",
+            "Preview panel",
+            "seamless",
+            "pivotal",
+            "delve",
+        ):
+            self.assertNotIn(banned.lower(), html.lower(), f"Banned marketing jargon in site HTML: {banned}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,4 @@
-/* Glasscage site behaviour: theme toggle, copy buttons, and install tabs.
+/* Glasscage site behaviour: theme toggle, mobile nav drawer, copy buttons, and install tabs.
    Zero network requests, strict CSP compatible. */
 (function () {
   "use strict";
@@ -44,6 +44,28 @@
   if (toggle) {
     toggle.addEventListener("click", function () {
       applyTheme(currentTheme() === "dark" ? "light" : "dark", true);
+    });
+  }
+
+  /* ---- mobile navigation toggle ---- */
+  var navBtn = document.getElementById("nav-toggle");
+  var siteNav = document.getElementById("site-nav");
+  function closeNav() {
+    if (!navBtn || !siteNav) return;
+    navBtn.setAttribute("aria-expanded", "false");
+    siteNav.classList.remove("is-open");
+  }
+  if (navBtn && siteNav) {
+    navBtn.addEventListener("click", function () {
+      var open = navBtn.getAttribute("aria-expanded") === "true";
+      navBtn.setAttribute("aria-expanded", open ? "false" : "true");
+      siteNav.classList.toggle("is-open", !open);
+    });
+    Array.prototype.forEach.call(siteNav.querySelectorAll("a"), function (link) {
+      link.addEventListener("click", closeNav);
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") closeNav();
     });
   }
 
