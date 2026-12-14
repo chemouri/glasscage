@@ -35,7 +35,7 @@
       logs: [
         { kind: "good", text: "[gcage] Container running (glasscage-dev, loopback 127.0.0.1 only)" },
         { kind: "good", text: "[glassgate] Active in ENFORCE mode · DNS lockdown ON" },
-        { kind: "out", text: "[display] TigerVNC :99 + noVNC ready at http://127.0.0.1:7900/" }
+        { kind: "out", text: "[display] TigerVNC :99 + noVNC gateway ready (token: gcage display url)" }
       ]
     };
   }
@@ -292,7 +292,7 @@
       saveState("up");
       appendRow("out", "[gcage] Probing loopback ports: 8317 free, 7900 free, 8090 free");
       appendRow("good", "[gcage] Container running (profile: " + demoState.profile + ", egress: " + demoState.egressMode.toUpperCase() + ")");
-      appendRow("out", "[display] Virtual desktop ready at http://127.0.0.1:7900/");
+      appendRow("out", "[display] Virtual desktop ready - tokenized link via gcage display url");
       appendPanelButton();
     } else if (cmd === "gcage down") {
       demoState.running = false;
@@ -306,7 +306,7 @@
       if (!demoState.running) {
         appendRow("warn", "Container is stopped. Run 'gcage up' first.");
       } else {
-        appendRow("good", "Virtual desktop (TigerVNC + noVNC): http://127.0.0.1:7900/");
+        appendRow("good", "Virtual desktop (TigerVNC + noVNC gateway, token auth): :7900");
         appendRow("note", "Dynamic window resize and clipboard sync are enabled. GUI apps share display :99.");
       }
     } else if (cmd === "gcage egress status") {

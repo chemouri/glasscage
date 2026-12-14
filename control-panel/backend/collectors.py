@@ -473,7 +473,7 @@ bf = pathlib.Path("/shared/logs/display-backend.state")
 if bf.is_file():
     disp_backend = bf.read_text(errors="replace").strip() or disp_backend
 disp_pid = pid_alive("/shared/logs/display-server.pid", "Xtigervnc :99") or pid_alive("/shared/logs/display-xvfb.pid", "Xvfb :99")
-novnc_pid = pid_alive("/shared/logs/display-novnc.pid", "websockify.*7900")
+novnc_pid = pid_alive("/shared/logs/display-novnc.pid", "novnc-gate\\.py")
 res_str = ""
 if disp_pid:
     try:
@@ -831,11 +831,12 @@ PY
             {
                 "id": "desktop",
                 "label": "Virtual Desktop",
-                "sub": "noVNC :7900 · TigerVNC",
+                "sub": "noVNC :7900 · TigerVNC · token",
                 "url": "http://127.0.0.1:7900/",
                 "port": 7900,
                 "up": bool((snap.get("display") or {}).get("running")) if snap else _probe_tcp(7900),
                 "kind": "desktop",
+                "needs_auth_url": True,
             },
             {
                 "id": "sentinel",

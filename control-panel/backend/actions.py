@@ -441,6 +441,23 @@ class ActionDispatcher:
         job = self.jobs.start_job(f"lifecycle:{action}", label, argv, exclusive_lifecycle=exclusive)
         return {"ok": True, "job": job}
 
+    # ---- On-demand authenticated desktop link ---------------------------
+
+    def get_desktop_open_url(self) -> dict[str, Any]:
+        """Mint a tokenized noVNC link through the CLI side channel.
+
+        The desktop gateway serves nothing without a capability token, so the
+        panel asks `gcage display url` for a fresh `/open?token=...` link
+        instead of hard-coding http://127.0.0.1:7900/.
+        """
+        rc, out = self._run_sync([self.gcage, "display", "url"], timeout=12.0)
+        if rc != 0:
+            raise ActionError(500, out or "Unable to retrieve desktop link (is the display running?)")
+        m = re.search(r"(https?://127\.0\.0\.1:\d+/open\?token=[A-Za-z0-9._~-]+\S*)", out)
+        if not m:
+            raise ActionError(500, "Desktop link not found in output")
+        return {"ok": True, "url": m.group(1)}
+
     # ---- On-demand Sentinel Web UI authenticated URL ----
 
     def get_sentinel_open_url(self) -> dict[str, Any]:

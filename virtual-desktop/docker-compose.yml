@@ -10,8 +10,9 @@
 #   - Non-root user (`desktop`)
 #   - Loopback-only host port binding (`127.0.0.1:7900:7900`)
 #   - `cap_drop: [ALL]` + `no-new-privileges:true`
-#   - Optional VNC auth: set `DISPLAY_REQUIRE_AUTH=1` and run
-#     `docker compose -f virtual-desktop/docker-compose.yml exec virtual-desktop virtual-desktop token`
+#   - Authenticated noVNC gateway: the desktop URL is
+#     `virtual-desktop url` -> http://127.0.0.1:7900/open?token=...
+#     (rotatable with `virtual-desktop token --rotate`)
 
 services:
   virtual-desktop:
@@ -32,7 +33,6 @@ services:
       DISPLAY_BACKEND: "${DISPLAY_BACKEND:-auto}"
       DISPLAY_RESOLUTION: "${DISPLAY_RESOLUTION:-1920x1080x24}"
       DISPLAY_FPS: "${DISPLAY_FPS:-30}"
-      DISPLAY_REQUIRE_AUTH: "${DISPLAY_REQUIRE_AUTH:-0}"
       NOVNC_PORT: "7900"
       VNC_PORT: "5900"
     volumes:

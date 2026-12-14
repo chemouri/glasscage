@@ -272,5 +272,50 @@ class ConfigCollectorsTests(unittest.TestCase):
             self.assertEqual(by_cp_live[8317]["host_port"], 8319)
 
 
+class DesktopLinkTests(unittest.TestCase):
+    """The desktop must be opened through the CLI token side channel."""
+
+    def _actions(self, stdout: str, returncode: int = 0):
+        from backend.actions import ActionDispatcher, JobManager
+        from backend.collectors import SandboxCollector
+
+        workspace = pathlib.Path(REPO_ROOT)
+        jobs = JobManager(workspace, lambda kind, payload: None, lambda: None)
+        collector = SandboxCollector(workspace)
+        actions = ActionDispatcher(workspace, collector, jobs)
+        seen: list[list[str]] = []
+
+        def fake_run(argv, *, timeout=20.0):
+            seen.append(list(argv))
+            return returncode, stdout
+
+        actions._run_sync = fake_run
+        actions.seen = seen  # type: ignore[attr-defined]
+        return actions
+
+    def test_desktop_link_comes_from_display_url(self):
+        url = "http://127.0.0.1:7900/open?token=abc123def456"
+        actions = self._actions(url + "\n")
+        res = actions.get_desktop_open_url()
+        self.assertEqual(res["url"], url)
+        self.assertEqual(actions.seen[-1][-2:], ["display", "url"])  # type: ignore[attr-defined]
+
+    def test_desktop_link_failure_is_reported(self):
+        from backend.actions import ActionError
+
+        actions = self._actions("display not running", returncode=1)
+        with self.assertRaises(ActionError):
+            actions.get_desktop_open_url()
+
+    def test_desktop_quick_link_requires_auth_url(self):
+        """The desktop tile must mint a tokenized link, never a bare href."""
+        source = (PANEL_ROOT / "backend" / "collectors.py").read_text()
+        block = source.split('"id": "desktop"', 1)[1].split("},", 1)[0]
+        self.assertIn('"needs_auth_url": True', block)
+        app_js = (PANEL_ROOT / "assets" / "app.js").read_text()
+        self.assertNotIn('href="http://127.0.0.1:7900/"', app_js)
+        self.assertIn('data-open-url="desktop"', app_js)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

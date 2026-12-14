@@ -117,7 +117,9 @@ gcage shell                          # Interactive shell inside the container
 gcage exec <cmd>                     # Run a single command inside the container
 
 # Virtual Desktop & Desktop Apps
-gcage display status | url           # Open TigerVNC + noVNC web desktop (:7900)
+gcage display url                    # Tokenized noVNC desktop link (:7900, auth)
+gcage display token [--rotate]       # Capability token for agents/automation
+gcage display status                 # TigerVNC + noVNC gateway health
 gcage display screenshot             # Capture a PNG of the virtual desktop
 gcage desktop list                   # List registered desktop GUI apps
 gcage desktop <app> start | status   # Control a GUI app on display :99

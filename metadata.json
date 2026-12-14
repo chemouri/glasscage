@@ -33,7 +33,7 @@
       "version": "0.5.0",
       "source": "virtual-desktop/, scripts/display-ctl.sh, scripts/desktop-browser.sh",
       "runs_from": "startup.d/10-display.sh; standalone via virtual-desktop/docker-compose.yml",
-      "description": "Portable virtual X11 desktop on DISPLAY=:99 (TigerVNC + dynamic XRandR resize + noVNC on 127.0.0.1:7900, Xvfb fallback) with Openbox, tint2 dock, clipboard bridge, screenshot/MP4 recording, and CLI input helpers (`gcage display`)."
+      "description": "Portable virtual X11 desktop on DISPLAY=:99 (TigerVNC + dynamic XRandR resize + authenticated noVNC gateway on 127.0.0.1:7900, 0600 Unix-socket RFB, one resize owner, Xvfb fallback) with Openbox, tint2 dock, clipboard bridge, screenshot/MP4 recording, and CLI input helpers (`gcage display`)."
     },
     "desktop": {
       "version": "0.2.0",
