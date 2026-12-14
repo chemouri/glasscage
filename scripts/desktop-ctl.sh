@@ -11,7 +11,7 @@
 # this script with the app name).
 #
 # Display stack (scripts/display-ctl.sh): Xvfb :99, x11vnc 127.0.0.1:5900,
-# noVNC http://127.0.0.1:7900/vnc.html. Apps that speak CDP get
+# the tokenized noVNC link from `gcage display url`. Apps that speak CDP get
 # --remote-debugging-address=127.0.0.1 --remote-debugging-port=$DESKTOP_CDP_PORT
 # (loopback only). Humans drive the app through noVNC; automation through CDP.
 #

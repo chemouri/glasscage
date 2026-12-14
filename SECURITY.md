@@ -5,7 +5,8 @@
 Glasscage is designed to **contain, observe, and audit** AI coding agents running inside a local Docker devcontainer:
 
 ### What Glasscage enforces by default
-- **Loopback-only service exposure**: All container `appPort` mappings, dynamic `glasscage forward` relays, the local Control Panel (`control-panel/`), and noVNC (`:7900`) bind strictly to `127.0.0.1` — never `0.0.0.0`.
+- **Loopback-only service exposure**: All container `appPort` mappings, dynamic `glasscage forward` relays, and the local Control Panel (`control-panel/`) bind strictly to `127.0.0.1` — never `0.0.0.0`.
+- **Authenticated virtual desktop**: noVNC (`:7900`) is served by `virtual-desktop/bin/novnc-gate.py`, not by a bare `websockify` static server. Nothing — not even a static asset — is returned without a capability token exchanged for an `HttpOnly; SameSite=Strict` HMAC session cookie; the WebSocket additionally requires a same-origin `Origin` and a signed per-tab client id. The RFB server itself listens on a `0600` Unix socket (no TCP listener) when TigerVNC supports it. See [Virtual desktop access control](#virtual-desktop-access-control).
 - **Transparent L7 Egress Inspection & Policy Guard**: Outbound TCP traffic from the container is redirected through **Glassgate** (`glassgate`), which enforces declarative per-process domain/URI allowlists and blocklists (`/shared/egress.yaml`), captures pre-drop blocked payloads, and prevents DNS tunneling (`SENTINEL_DNS`).
 - **Host firewall isolation**: The container cannot reach host services unless explicitly opened per-port via `glasscage host-port add <port>` (scoped `socat` + `ufw` rule on the Docker bridge).
 - **Local Control Panel hardening**: Ephemeral loopback binding, strict `Host` header allowlist (anti-DNS-rebinding), 256-bit capability token -> `HttpOnly; SameSite=Strict` HMAC-SHA3-256 session cookie, per-session 256-bit CSRF + Origin checks, optional Post-Quantum Hybrid TLS 1.3 (`--tls`, `X25519MLKEM768`), 100% offline CSP (`default-src 'none'`), and zero arbitrary shell execution.
@@ -16,6 +17,33 @@ Glasscage is designed to **contain, observe, and audit** AI coding agents runnin
 - **`CAP_NET_ADMIN` / `NET_RAW` / `/dev/net/tun`**: Required inside the container for iptables transparent proxying, packet capture, and optional VPN routing. Rootless/non-root agent processes (`vscode`) cannot alter iptables without `sudo`.
 - **Opt-in `profile security` (Strix / Decepticon)**: Security-testing agents are **disabled by default** (`INSTALL_STRIX=0`, `INSTALL_DECEPTION=0`). Mounting the host Docker socket (`/var/run/docker.sock`) grants effective host-root privileges — only enable it on disposable machines or dedicated VMs.
 - **Decrypted capture files**: `shared/captures/sslkeylog.log`, `.pcap` files, and `scratchpad/cliproxy/logs/` contain plaintext API keys, cookies, and prompts. Treat them as sensitive credentials and never commit or share them.
+
+### Virtual desktop access control
+
+The desktop is a full input channel into the container, so it is treated as a
+privileged surface rather than a static file share:
+
+- **Token -> session**: `gcage display url` prints `http://127.0.0.1:7900/open?token=...`.
+  The token (32 hex chars, `0600`, rotatable with `gcage display token --rotate`)
+  is exchanged once for a session cookie and immediately disappears from the URL.
+  Bare `vnc.html` bookmarks, bare `/` and bare `/websockify` upgrades are refused.
+- **Transport**: TigerVNC listens on `display-vnc.sock` with mode `0600`. There is
+  no VNC TCP port to find, scan, or reach from a browser extension.
+- **Same-origin only**: strict `Host` allowlist (anti DNS-rebinding via
+  `VD_GATE_ALLOWED_HOSTS`) and an `Origin` check on the WebSocket upgrade and on
+  `/control`, plus a per-client CSRF token.
+- **Guessing is useless**: constant-time comparison plus a per-peer failure budget
+  with lockout (`429`) on `/open`.
+- **One resize owner**: exactly one connection owns input and remote resize.
+  Viewers have `KeyEvent`, `PointerEvent`, `ClientCutText`, `SetDesktopSize` and
+  QEMU key events dropped *in the gateway*, so a patched client cannot bypass it.
+  Controllers get their resize requests coalesced (350 ms). This is what stopped
+  extra browser windows from resizing the XRandR desktop — and the apps on it —
+  back and forth indefinitely.
+- **Residual scope**: any process already able to use `DISPLAY=:99` inside the
+  container (`gcage display click`, `xdotool`) can drive the desktop by design.
+  The gateway protects the *remote* path (browser, host, other containers), not
+  the container's own process isolation, which is the devcontainer's trust border.
 
 ## Reporting a Vulnerability
 

@@ -491,6 +491,9 @@ class ControlPanelServer:
                     if route == "/api/sentinel/open-url":
                         self._send_json(200, panel.actions.get_sentinel_open_url())
                         return
+                    if route == "/api/desktop/open-url":
+                        self._send_json(200, panel.actions.get_desktop_open_url())
+                        return
                     if route == "/api/security-tools/control":
                         self._send_json(200, panel.actions.control_security_tool(body))
                         return

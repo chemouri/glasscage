@@ -79,7 +79,7 @@ everything the tool opened.
 
 Point the browser at `http://host.docker.internal:PORT`, not `localhost`.
 
-- Run headless for automated Playwright scripts, or use the virtual X11 display (`DISPLAY=:99`, `gcage display browser http://host.docker.internal:PORT`, `xdg-open`) for interactive inspection on noVNC (`http://127.0.0.1:7900/vnc.html`).
+- Run headless for automated Playwright scripts, or use the virtual X11 display (`DISPLAY=:99`, `gcage display browser http://host.docker.internal:PORT`, `xdg-open`) for interactive inspection on noVNC (link from `gcage display url`).
 - Chromium wants a large `/dev/shm`; the container allocates `--shm-size=2g`, and Electron/Chromium wrappers pass `--disable-dev-shm-usage`.
 - Browser traffic goes through `glassgate` like everything else, so a
   browser run is also a decrypted network trace - see the

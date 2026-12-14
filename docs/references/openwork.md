@@ -22,7 +22,7 @@ gcage openwork logs|backup|restore|version|home
 gcage openwork run -- <args>  # pass args straight to /opt/openwork/openwork
 ```
 
-- **Human use**: open `http://127.0.0.1:7900/vnc.html` (or `http://127.0.0.1:7900/`)
+- **Human use**: open the tokenized link from `gcage display url`
   and use the OpenWork window directly. On first launch, `desktop_seed_openwork`
   seeds the default workspace at `/scratchpad/openwork` (`Scratchpad (openwork)`)
   so all files and `.opencode/` state live on the host-mounted scratchpad rather

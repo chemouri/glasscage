@@ -457,6 +457,16 @@ Steps:
     });
   }
 
+  async function openDesktopWithToken() {
+    await runBusy('desktop:open', async () => {
+      const res = await apiPost('/api/desktop/open-url', {});
+      if (res.url) {
+        window.open(res.url, '_blank', 'noopener,noreferrer');
+        toast('Opened Virtual Desktop (tokenized link)', 'good');
+      }
+    });
+  }
+
   // ---- Inline SVG Sparkline ----
   function renderSparkline(values, colorVar = 'var(--accent)') {
     const pts = values.length ? values : [0];
@@ -525,8 +535,9 @@ Steps:
       </div>`;
 
     const links = (ov.quick_links || []).map((q) => {
+      const busyKey = `${q.id}:open`;
       const openBtn = q.needs_auth_url
-        ? `<button class="btn btn-sm ${q.up ? 'btn-primary' : ''}" data-open-sentinel ${state.busyKeys.has('sentinel:open') ? 'disabled' : ''}>${state.busyKeys.has('sentinel:open') ? '<span class="spinner"></span>' : ''}Open ${ICONS.external}</button>`
+        ? `<button class="btn btn-sm ${q.up ? 'btn-primary' : ''}" data-open-url="${esc(q.id)}" ${state.busyKeys.has(busyKey) ? 'disabled' : ''}>${state.busyKeys.has(busyKey) ? '<span class="spinner"></span>' : ''}Open ${ICONS.external}</button>`
         : `<a class="btn btn-sm ${q.up ? 'btn-primary' : ''}" href="${esc(q.url)}" target="_blank" rel="noopener noreferrer">Open ${ICONS.external}</a>`;
       return `<div class="launch-tile">
         <div class="launch-info">
@@ -610,7 +621,7 @@ Steps:
             <div class="row-desc mono">${esc(a.scratch_dir)}${a.pid ? ` · pid ${a.pid}` : ''}</div>
           </div>
         </div>
-        ${!a.enabled_in_tools ? '<button class="btn btn-sm" data-nav="tools">Enable in Tools</button>' : (a.rebuild_needed ? '<button class="btn btn-sm btn-warn" data-confirm-life="rebuild">Rebuild</button>' : svcActionButtons(`desktop:${a.id}`, a.running, `<a class="btn btn-sm" href="http://127.0.0.1:7900/" target="_blank" rel="noopener noreferrer">View on :99</a>${a.update_supported && a.update_available ? `<button class="btn btn-sm" data-update-tool="${esc(a.id)}" data-pinned="${a.update_pinned}">${a.update_pinned ? 'Review update' : 'Update'}</button>` : ''}`))}
+        ${!a.enabled_in_tools ? '<button class="btn btn-sm" data-nav="tools">Enable in Tools</button>' : (a.rebuild_needed ? '<button class="btn btn-sm btn-warn" data-confirm-life="rebuild">Rebuild</button>' : svcActionButtons(`desktop:${a.id}`, a.running, `<button class="btn btn-sm" data-open-url="desktop">View on :99</button>${a.update_supported && a.update_available ? `<button class="btn btn-sm" data-update-tool="${esc(a.id)}" data-pinned="${a.update_pinned}">${a.update_pinned ? 'Review update' : 'Update'}</button>` : ''}`))}
       </div>`).join('');
 
     const gwRows = (sv.gateways || []).map((g) => `
@@ -696,7 +707,7 @@ Steps:
         <div class="card-head">
           <h2 class="card-title">Virtual Desktop &amp; GUI Apps</h2>
           <div class="row-actions">
-            <a class="btn btn-sm btn-primary" href="http://127.0.0.1:7900/" target="_blank" rel="noopener noreferrer">Open Desktop ${ICONS.external}</a>
+            <button class="btn btn-sm btn-primary" data-open-url="desktop">Open Desktop ${ICONS.external}</button>
           </div>
         </div>
         <div class="row-list">
@@ -708,7 +719,7 @@ Steps:
                   <span class="badge ${disp.running ? 'badge-good' : 'badge-warn'}">${disp.running ? 'Active' : 'Stopped'}</span>
                   <span class="badge mono">${esc(disp.backend || 'tigervnc')} · ${esc(disp.resolution || '1920x1080')}</span>
                 </div>
-                <div class="row-desc">Dynamic XRandR resize, UTF-8 clipboard bridge &amp; tint2 dock on http://127.0.0.1:7900/</div>
+                <div class="row-desc">Token-protected noVNC gateway (:7900), single resize owner, UTF-8 clipboard bridge &amp; tint2 dock</div>
               </div>
             </div>
             ${svcActionButtons('display', disp.running)}
@@ -1549,6 +1560,11 @@ Steps:
         return;
       }
       if (target.hasAttribute('data-open-sentinel')) { openSentinelWithToken(); return; }
+      if (target.dataset.openUrl) {
+        if (target.dataset.openUrl === 'desktop') openDesktopWithToken();
+        else openSentinelWithToken();
+        return;
+      }
       if (target.dataset.svc && target.dataset.act) { triggerService(target.dataset.svc, target.dataset.act); return; }
       if (target.dataset.vpn) { triggerVpn(target.dataset.vpn); return; }
       if (target.hasAttribute('data-vpn-switch')) {

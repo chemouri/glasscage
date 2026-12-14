@@ -7,6 +7,8 @@
  *   - "In control" / "View only" live toggle (safe observation while an AI
  *     agent drives the desktop via CDP or xdotool)
  *   - "Dynamic" (1:1 XRandR remote resize via TigerVNC) vs "Fit" (scale) toggle
+ *   - "Take control" for extra windows: the gateway allows exactly one resize
+ *     owner, so a second window starts as a viewer and can claim control
  *   - Collapse / expand handle so it never blocks work
  *
  * Loaded as an ES module from /usr/share/novnc/vnc.html right after app/ui.js.
@@ -17,8 +19,12 @@ import UI from './ui.js';
   'use strict';
 
   const STORAGE_COLLAPSED = 'devc_vd_overlay_collapsed';
+  const SID = new URLSearchParams(window.location.search).get('vd_sid') || '';
   let hookedRfb = null;
   let lastSize = '';
+  let role = 'controller';   // viewer | controller, authoritative value is the gateway's
+  let csrf = '';
+  let lastAppliedRole = null;
 
   const style = document.createElement('style');
   style.textContent = `
@@ -126,6 +132,7 @@ import UI from './ui.js';
     <span class="devc-vd-dot" id="devc_vd_dot"></span>
     <span class="devc-vd-full devc-vd-res" id="devc_vd_res">Connecting...</span>
     <button type="button" class="devc-vd-full" id="devc_vd_ctrl" title="Toggle interactive control vs view-only observation">In control</button>
+    <button type="button" class="devc-vd-full" id="devc_vd_take" title="This window is view-only; click to take over input and resize" style="display:none">Take control</button>
     <button type="button" class="devc-vd-full" id="devc_vd_resize" title="Toggle dynamic 1:1 remote resize vs scaled viewport">Dynamic</button>
     <button type="button" class="devc-vd-full devc-vd-icon-btn" id="devc_vd_hide" title="Minimize control bar" aria-label="Minimize control bar">&times;</button>
     <button type="button" class="devc-vd-mini devc-vd-icon-btn" id="devc_vd_show" title="Show virtual desktop controls" aria-label="Show virtual desktop controls">Desktop</button>
@@ -153,11 +160,87 @@ import UI from './ui.js';
     }
   }
 
+  function setViewOnly(value) {
+    const checkbox = document.getElementById('noVNC_setting_view_only');
+    if (UI && UI.rfb) UI.rfb.viewOnly = value;
+    if (checkbox) {
+      checkbox.checked = value;
+      // noVNC >= 1.5 re-derives rfb.viewOnly inside updateViewOnly(), so the
+      // checkbox change event is the only write path that sticks.
+      checkbox.dispatchEvent(new Event('change'));
+    }
+  }
+
+  function setDynamicResize(dynamic) {
+    if (!UI || !UI.rfb) return;
+    UI.rfb.resizeSession = dynamic;
+    UI.rfb.scaleViewport = !dynamic;
+    const sel = document.getElementById('noVNC_setting_resize');
+    if (sel) sel.value = dynamic ? 'remote' : 'scale';
+    if (typeof UI.saveSetting === 'function') {
+      try { UI.saveSetting('resize', dynamic ? 'remote' : 'scale'); } catch (_) {}
+    }
+  }
+
+  // A viewer must never request a desktop resize: two windows negotiating their
+  // own sizes is what made the desktop and its apps resize back and forth.
+  function applyRole(force) {
+    if (!UI || !UI.rfb || !UI.connected) return;
+    const changed = force || role !== lastAppliedRole;
+    if (role === 'viewer') {
+      if (changed || !UI.rfb.viewOnly) setViewOnly(true);
+      if (changed || UI.rfb.resizeSession) setDynamicResize(false);
+    } else if (changed) {
+      setViewOnly(false);
+      setDynamicResize(true);
+    }
+    lastAppliedRole = role;
+  }
+
+  async function refreshRole() {
+    if (!SID) return;
+    try {
+      const res = await fetch('/session?vd_sid=' + encodeURIComponent(SID), {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data && data.role) {
+        role = data.role;
+        csrf = data.csrf || csrf;
+        applyRole(false);
+        updateState();
+      }
+    } catch (_) {}
+  }
+
+  async function takeControl() {
+    if (!SID || !csrf) return;
+    try {
+      const res = await fetch('/control', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', 'X-VD-CSRF': csrf },
+        body: JSON.stringify({ sid: SID, action: 'take', csrf }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        role = data.role || 'controller';
+        applyRole(true);
+        updateState();
+        restoreCanvasFocus();
+      }
+    } catch (_) {}
+  }
+
   function updateState() {
     const dot = document.getElementById('devc_vd_dot');
     const resEl = document.getElementById('devc_vd_res');
     const ctrlBtn = document.getElementById('devc_vd_ctrl');
     const resizeBtn = document.getElementById('devc_vd_resize');
+    const takeBtn = document.getElementById('devc_vd_take');
     if (!dot || !resEl || !ctrlBtn || !resizeBtn) return;
 
     const connected = Boolean(UI && UI.connected && UI.rfb);
@@ -167,20 +250,28 @@ import UI from './ui.js';
       resEl.textContent = 'Disconnected';
       ctrlBtn.disabled = true;
       resizeBtn.disabled = true;
+      if (takeBtn) takeBtn.disabled = true;
       return;
     }
 
     ctrlBtn.disabled = false;
     resizeBtn.disabled = false;
     const viewOnly = Boolean(UI.rfb.viewOnly);
-    dot.classList.add(viewOnly ? 'viewonly' : 'ok');
+    const isViewer = role === 'viewer';
+    dot.classList.add(isViewer || viewOnly ? 'viewonly' : 'ok');
     ctrlBtn.textContent = viewOnly ? 'View only' : 'In control';
     ctrlBtn.classList.toggle('viewonly', viewOnly);
     ctrlBtn.classList.toggle('active', !viewOnly);
+    if (takeBtn) {
+      takeBtn.style.display = isViewer ? '' : 'none';
+      takeBtn.disabled = false;
+      takeBtn.classList.toggle('active', isViewer);
+    }
 
     const dynamic = Boolean(UI.rfb.resizeSession);
     resizeBtn.textContent = dynamic ? 'Dynamic' : 'Fit';
     resizeBtn.classList.toggle('active', dynamic);
+    resizeBtn.disabled = isViewer;
 
     const canvas = document.querySelector('#noVNC_container canvas');
     if (canvas && canvas.width > 0 && canvas.height > 0) {
@@ -198,30 +289,13 @@ import UI from './ui.js';
     const target = e.target;
     if (!target || !target.id) return;
     if (target.id === 'devc_vd_ctrl' && UI && UI.rfb) {
-      const next = !UI.rfb.viewOnly;
-      UI.rfb.viewOnly = next;
-      // noVNC >= 1.5 re-derives rfb.viewOnly from the persisted 'view_only'
-      // setting inside updateViewOnly(), so flipping the RFB flag alone is
-      // reset by the next updateViewOnly() call (e.g. on reconnect). The
-      // checkbox's change event is noVNC's own write path: it runs
-      // saveSetting('view_only') first and updateViewOnly() second, keeping
-      // the RFB flag, the settings panel and localStorage in agreement.
-      const checkbox = document.getElementById('noVNC_setting_view_only');
-      if (checkbox) {
-        checkbox.checked = next;
-        checkbox.dispatchEvent(new Event('change'));
-      }
+      setViewOnly(!UI.rfb.viewOnly);
       updateState();
       restoreCanvasFocus();
+    } else if (target.id === 'devc_vd_take') {
+      takeControl();
     } else if (target.id === 'devc_vd_resize' && UI && UI.rfb) {
-      const nextDynamic = !UI.rfb.resizeSession;
-      UI.rfb.resizeSession = nextDynamic;
-      UI.rfb.scaleViewport = !nextDynamic;
-      const sel = document.getElementById('noVNC_setting_resize');
-      if (sel) sel.value = nextDynamic ? 'remote' : 'scale';
-      if (typeof UI.saveSetting === 'function') {
-        try { UI.saveSetting('resize', nextDynamic ? 'remote' : 'scale'); } catch (_) {}
-      }
+      setDynamicResize(!UI.rfb.resizeSession);
       updateState();
       restoreCanvasFocus();
     } else if (target.id === 'devc_vd_hide') {
@@ -235,10 +309,32 @@ import UI from './ui.js';
     }
   });
 
+  // Trailing debounce on the controller's own resize requests. noVNC already
+  // rate-limits to one per 100ms; a 350ms settle means the final window size
+  // wins instead of every intermediate one reaching the X server.
+  function patchResizeDebounce(rfb) {
+    if (!rfb || rfb.__devcResizePatched || typeof rfb._requestRemoteResize !== 'function') return;
+    const original = rfb._requestRemoteResize;
+    let timer = null;
+    rfb._requestRemoteResize = function (...args) {
+      if (role !== 'controller') return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        try { original.apply(this, args); } catch (_) {}
+      }, 350);
+    };
+    rfb.__devcResizePatched = true;
+  }
+
   function attachRfb() {
     if (!UI || !UI.rfb || UI.rfb === hookedRfb) return;
     hookedRfb = UI.rfb;
-    hookedRfb.addEventListener('connect', updateState);
+    patchResizeDebounce(hookedRfb);
+    hookedRfb.addEventListener('connect', () => {
+      updateState();
+      refreshRole();
+    });
     hookedRfb.addEventListener('disconnect', updateState);
     updateState();
   }
@@ -247,7 +343,9 @@ import UI from './ui.js';
     attachRfb();
     updateState();
   }, 800);
+  window.setInterval(refreshRole, 2000);
   attachRfb();
+  refreshRole();
   updateState();
 
   // Fix TigerVNC + noVNC QEMUExtendedKeyEvent NumLock desync:
