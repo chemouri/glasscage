@@ -1,0 +1,24 @@
+{
+  "id": "decepticon",
+  "label": "Decepticon",
+  "version": "2.2.2",
+  "release_base": "https://github.com/BitterSecurity/Decepticon/releases/download/v2.2.2",
+  "runtime": "incus-vm-offline",
+  "architectures": {
+    "x86_64": {
+      "artifact": "decepticon-linux-amd64",
+      "format": "binary",
+      "sha256": "0916498688d10eafd751d1a11a4c153fe01c056c3945d607c06c8e6c6dfd7f93"
+    },
+    "aarch64": {
+      "artifact": "decepticon-linux-arm64",
+      "format": "binary",
+      "sha256": "67bb96929ffd2268c8a797fc7508924412479cf199b4c9b910998ca8ae404b60"
+    }
+  },
+  "guest_binary": "/opt/gcage-security/decepticon",
+  "cpu": 2,
+  "memory": "2GiB",
+  "disk": "8GiB",
+  "scan_ready": false
+}

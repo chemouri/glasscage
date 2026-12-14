@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Glasscage logo">
+  <title>Glasscage</title>
+  <!-- Outer isometric containment cube (translucent glass frame) -->
+  <polygon points="32,4 56,18 56,46 32,60 8,46 8,18" fill="none" stroke="#15171c" stroke-width="3" stroke-linejoin="round"/>
+  <!-- Top facet highlight -->
+  <polygon points="32,4 56,18 32,32 8,18" fill="#0f6b3f" fill-opacity="0.14"/>
+  <!-- Inner vertical axis & facet seams -->
+  <polyline points="8,18 32,32 56,18" fill="none" stroke="#15171c" stroke-width="2.5" stroke-linejoin="round"/>
+  <line x1="32" y1="32" x2="32" y2="60" stroke="#15171c" stroke-width="2.5" stroke-linecap="round"/>
+  <!-- Inner L7 inspection prism / core -->
+  <polygon points="32,16 44,23 44,39 32,46 20,39 20,23" fill="#0f6b3f" fill-opacity="0.22" stroke="#0f6b3f" stroke-width="2.5" stroke-linejoin="round"/>
+  <!-- Proven seal dot -->
+  <circle cx="32" cy="31" r="4" fill="#0f6b3f"/>
+</svg>

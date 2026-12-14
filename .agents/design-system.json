@@ -1,0 +1,9 @@
+{
+  "security": {
+    "schema_version": 1,
+    "scan_scope": {
+      "include": ["**"],
+      "exclude": ["scratchpad/**", "links/**"]
+    }
+  }
+}

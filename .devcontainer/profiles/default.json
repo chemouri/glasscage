@@ -1,0 +1,12 @@
+{
+  "label": "Default",
+  "summary": "Daily workspace: gateways, CLIs, desktop apps and Glassgate.",
+  "include": "*",
+  "exclude": [
+    "strix",
+    "decepticon",
+    "qoder-cli",
+    "qoder-ide",
+    "t3-code"
+  ]
+}

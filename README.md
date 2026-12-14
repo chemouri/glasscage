@@ -1,0 +1,230 @@
+<p align="center">
+  <img src="assets/logo.svg" alt="Glasscage" width="72" height="72" />
+</p>
+
+<h1 align="center">Glasscage</h1>
+
+<p align="center">
+  <strong>An isolated, observable local workstation for CLI tools, coding agents, desktop IDEs, and browsers.</strong>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-0f6b3f.svg" /></a>
+  <a href="https://github.com/chemouri/glasscage/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/chemouri/glasscage/actions/workflows/ci.yml/badge.svg" /></a>
+  <a href="SECURITY.md"><img alt="Local-First" src="https://img.shields.io/badge/exposure-127.0.0.1%20only-15171c.svg" /></a>
+</p>
+
+Glasscage builds its own Ubuntu 26.04 LTS devcontainer image locally so your host machine stays out of reach unless you explicitly mount a folder. Every outbound connection passes through a transparent inspection layer with global and per-process allowlists, Find & Block rules, QUIC/IPv6 bypass prevention, DNS lockdown, and live traffic logs. You can run terminal tools side by side with full GUI apps on a built-in TigerVNC/noVNC desktop, drive everything from the primary `gcage` CLI (`glasscage` and `devc` remain compatibility aliases), or manage it from a 100% offline local Web Control Panel.
+
+The setup is tool-agnostic. Popular CLI agents and desktop IDEs work out of the box (including Claude Code, Cursor CLI, Kimi Code, Grok CLI, Kiro, Mistral Vibe, Antigravity, Trae IDE, OpenWork, T3 Code, and Qoder), and every tool can be switched on or off in `.devcontainer/tools.env` (or git-ignored `.devcontainer/tools.local.env`). Start small with `gcage profile lean`, group up with `gcage profile coder`, or extend the workstation with your own CLI/TUI or desktop apps.
+
+- **Inventory & Versions**: [`metadata.json`](metadata.json)
+- **Changelog**: [`CHANGELOG.md`](CHANGELOG.md)
+- **Agent Conventions**: [`AGENTS.md`](AGENTS.md)
+- **Security & Threat Model**: [`SECURITY.md`](SECURITY.md)
+- **Contributing & Adding Tools**: [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- **License & Attribution**: [`LICENSE`](LICENSE) (Apache-2.0) · [`NOTICE`](NOTICE)
+
+> **Educational & Authorized Use Disclaimer**: Glasscage is provided strictly for educational purposes, defensive engineering, local observability, and authorized testing on systems and networks you own or have explicit written permission to inspect. Provided "AS IS" under Apache-2.0; **the author and contributors accept no responsibility or liability for misuse, unauthorized traffic interception, policy violations, or damage caused by this software.**
+
+---
+
+## Prerequisites
+
+Install these on your host machine before building the container:
+
+- **Docker**: Docker Engine, Docker Desktop, or OrbStack (running daemon)
+- **Node.js 20+ & DevContainer CLI**: `npm install -g @devcontainers/cli` (the one-line installers install this automatically when `npm` is available)
+- **Python 3.10+**: runs the local Web Control Panel and container setup scripts
+- **Git**: clones the repository and handles updates
+- **Windows users**: WSL2 (recommended) or Git Bash so the launcher scripts can run
+- **Optional**: Wireshark on Linux (`sudo usermod -aG wireshark $USER`) if you want live packet streams in the Wireshark GUI
+
+---
+
+## Install
+
+### Option 1: Hand it to your coding agent
+
+Paste this prompt into Claude Code, Codex, Cursor, or a similar agent. It reads the installer before running it, builds the container, and checks that everything came up, without printing any secrets:
+
+```text
+Install Glasscage from https://github.com/chemouri/glasscage on this machine:
+1. Read README.md and install.sh first and tell me what they will do before running anything.
+2. Check the prerequisites: a running Docker daemon, Node.js 20+, Python 3.10+, and Git.
+3. Run install.sh (add --no-deps if I already have @devcontainers/cli) and make sure `gcage` is on my PATH.
+4. Optionally run `gcage profile lean` for a smaller first build, then `gcage up`.
+5. Verify with `gcage status` and `gcage egress status`, and confirm the ports bind to 127.0.0.1 only.
+6. Never print, log, or paste tokens, API keys, cookies, or files under secrets/.
+```
+
+### Option 2: macOS & Linux
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/chemouri/glasscage/main/install.sh | bash
+```
+
+### Option 3: Windows (PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/chemouri/glasscage/main/install.ps1 | iex
+```
+
+### Option 4: From source
+
+```bash
+git clone https://github.com/chemouri/glasscage.git
+cd glasscage
+./scripts/gcage self-install         # Links `gcage`, `glasscage`, and `devc` + completions
+gcage profile lean                   # Optional: minimal image before first build
+gcage up                             # Build and start container (~5 min first time)
+gcage                                # Open the offline local Web Control Panel
+```
+
+After your first `gcage up`, log in to the tools you plan to use inside the container (`gcage shell`, or via the virtual desktop for GUI apps), then snapshot your credentials to the host:
+
+```bash
+gcage backup-secrets                 # Saves logins into git-ignored host secrets/ (chmod 600)
+```
+
+Future rebuilds restore those credentials automatically.
+
+Optional host helpers:
+
+```bash
+gcage host-port defaults             # Expose common local dev ports to the container
+sudo usermod -aG wireshark $USER     # Optional: live Wireshark capture on Linux
+```
+
+---
+
+## Everyday Workflow
+
+`gcage` is the primary command. `glasscage` and `devc` remain compatibility aliases.
+The implementation and completions live in `scripts/gcage` and `scripts/gcage-completion.*`;
+`devc` is only a compatibility symlink.
+
+Rebuilds now build and preflight while your services keep running, then perform
+an interruption-bounded cutover with readiness checks and named-volume rollback.
+See [safe rebuild and recovery](docs/references/rebuild.md) for guarantees and limits.
+
+```bash
+# Lifecycle & Local Web Control Panel
+gcage                                # Open the offline Web Control Panel
+gcage panel --tls                    # Start Control Panel with PQ Hybrid TLS 1.3
+gcage up | down | status | rebuild
+gcage shell                          # Interactive shell inside the container
+gcage exec <cmd>                     # Run a single command inside the container
+
+# Virtual Desktop & Desktop Apps
+gcage display status | url           # Open TigerVNC + noVNC web desktop (:7900)
+gcage display screenshot             # Capture a PNG of the virtual desktop
+gcage desktop list                   # List registered desktop GUI apps
+gcage desktop <app> start | status   # Control a GUI app on display :99
+
+# Profiles
+gcage profile lean | default | full | coder | security  # Switch active toolset preset in tools.env
+
+# Network Transparency & Egress Guard
+gcage sentinel url                   # Open the Glassgate Web Inspector (:8090)
+gcage egress status | enforce | audit
+gcage egress test <host> [process]   # Check whether a process can reach a host
+gcage inspect --stdout               # Stream live decrypted HTTP/DNS traffic
+gcage inspect --stats                # Show upload/download totals by endpoint
+gcage inspect                        # Open live capture in Wireshark
+
+# Port Bridges, Repos & Skills
+gcage host-port add <port>           # Expose a host port to the container
+gcage forward add <port>             # Expose a container port to 127.0.0.1
+gcage link add <path>                # Mount a host repository at /links/<name>
+gcage sync-skills                    # Push skills/ updates into the running container
+```
+
+---
+
+## Screenshots
+
+| Virtual Desktop with CDP Automation (`:99` + noVNC) |
+| :---: |
+| <img src="docs/assets/screenshots/virtual-desktop.png" alt="Built-in Virtual Desktop with CDP automation (TigerVNC + noVNC + Openbox)" width="820" /> |
+
+| Control Panel — Tools & Profiles | Control Panel — Vitals & Processes |
+| --- | --- |
+| <img src="docs/assets/screenshots/control-panel-tools.png" alt="Offline Web Control Panel — Tools and Profiles (light theme)" width="400" /> | <img src="docs/assets/screenshots/control-panel-vitals.png" alt="Offline Web Control Panel — Vitals and Processes (light theme)" width="400" /> |
+
+---
+
+## Architecture & Layout
+
+```
+.devcontainer/
+  devcontainer.json       Container definition: ports, mounts, volumes, lifecycle hooks
+  Dockerfile              Self-built image (Ubuntu 26.04 LTS), zero third-party devcontainer base
+  post_install.py         postCreateCommand: credentials, CA trust, skills sync
+  startup.sh              postStartCommand: starts sentinel, desktop, background sync
+  sentinel/               Transparent L7 proxy, egress guard, DNS lockdown
+  tools.env               Feature toggles for optional tools (override in tools.local.env)
+AGENTS.md                 Conventions and boundaries read by tools inside the sandbox
+skills/                   Reusable tool and workflow skills synced via `gcage sync-skills`
+scripts/                  Lifecycle, desktop app, backup, and forwarding scripts
+control-panel/            Offline local Web Control Panel SPA (`gcage panel`)
+virtual-desktop/          Portable TigerVNC + noVNC + Openbox desktop layer
+secrets/                  Backed-up credentials (git-ignored, chmod 600)
+shared/                   Bind-mounted at /shared (captures, logs, egress.yaml)
+scratchpad/               Bind-mounted at /scratchpad (per-tool working directories)
+links/                    Bookkeeping and mounts for explicitly linked host repos
+docs/                     Architecture guides, deep references, and project site
+```
+
+---
+
+## Virtual Desktop
+
+**Virtual Desktop & noVNC (`:7900`, `virtual-desktop/`)**: Runs `Xtigervnc` with dynamic browser window resizing and clipboard sync (plus `Xvfb` fallback), Openbox, `tint2` app dock, terminal, file manager, Firefox/Chrome, and a CLI for screenshots, video recording, window focus, and input automation (`gcage display ...`). Also available as a standalone Docker Compose layer in [`virtual-desktop/`](virtual-desktop/README.md).
+
+---
+
+## Network Transparency & Egress Guard
+
+Glassgate (`INSTALL_SENTINEL=1` by default) sits transparently in front of outbound traffic from the container:
+
+- **TLS decryption**: Outbound TCP passes through the Rust `glassgate` proxy using a local container-trusted root CA (`/usr/local/share/ca-certificates/glassgate-ca.crt`). Session keys write to `shared/captures/sslkeylog.log` for Wireshark.
+- **Per-process allowlist**: Rules live in `/shared/egress.yaml`. Switch between `audit` (log everything) and `enforce` (block unlisted hosts per process) at any time.
+- **DNS lockdown**: Firewall rules prevent direct UDP port 53 tunneling around the proxy.
+- **Inspection views**: Open the browser UI (`gcage sentinel url`), stream live requests in the terminal (`gcage inspect --stdout`), inspect per-endpoint byte totals (`gcage inspect --stats`), or open Wireshark (`gcage inspect`).
+
+See [`docs/egress-whitelist-architecture.md`](docs/egress-whitelist-architecture.md) and [`docs/references/sentinel-ui.md`](docs/references/sentinel-ui.md) for the full threat model and UI guide.
+
+---
+
+## Extending Glasscage
+
+Glasscage separates core container isolation from individual tools so you can add almost any CLI/TUI tool or desktop/IDE app without rewriting the sandbox:
+
+- **CLI / TUI tools**: Add a toggle in `.devcontainer/tools.env`, install the binary in `.devcontainer/Dockerfile`, and add a lightweight helper script in `scripts/`. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+- **Desktop / IDE apps**: Drop a single config file in `scripts/desktop-apps/<app>.conf` to get launch, stop, status, logs, backup/restore, noVNC access, and an isolated Chrome DevTools port automatically via `gcage desktop <app> ...`. See [`docs/references/desktop-apps.md`](docs/references/desktop-apps.md).
+- **Skills**: Place reusable agent/tool instructions under `skills/` and push them live without rebuilding via `gcage sync-skills`. The upstream Glassgate runbook is vendored at `skills/glassgate/SKILL.md` and can be refreshed anytime via `./scripts/update-glassgate-bin.sh --sync-skill`.
+
+---
+
+## Scratchpads & Linked Repositories
+
+- **Scratchpads**: Tools run in separate folders under `/scratchpad/<tool>` (bind-mounted from host `scratchpad/`), so files survive container restarts and rebuilds.
+- **Linked repositories**: Share a host repository into `/links/<name>` with `gcage link add /path/to/repo`. Your host `~/.gitconfig` is mounted read-only for commit attribution; pushing from inside the container is disabled by default.
+
+---
+
+## Documentation & References
+
+- **VPN Egress Routing**: [`docs/references/vpn.md`](docs/references/vpn.md)
+- **Port Forwarding (Host <-> Container)**: [`docs/references/port-forwarding.md`](docs/references/port-forwarding.md)
+- **Kimi Code & Grok CLI Integration**: [`docs/references/kimi-and-grok.md`](docs/references/kimi-and-grok.md)
+- **Kiro CLI**: [`docs/references/kiro.md`](docs/references/kiro.md)
+- **Mistral Vibe CLI & Cursor CLI**: [`docs/references/vibe-and-cursor.md`](docs/references/vibe-and-cursor.md)
+- **Desktop Apps on the Virtual Display (`gcage desktop`, Trae IDE, OpenWork, T3 Code)**: [`docs/references/desktop-apps.md`](docs/references/desktop-apps.md), [`docs/references/trae-ide.md`](docs/references/trae-ide.md), [`docs/references/openwork.md`](docs/references/openwork.md), [`docs/references/t3-code.md`](docs/references/t3-code.md)
+- **Coding Agents (opt-in via `gcage profile coder`: Qoder CLI/IDE, T3 Code)**: [`docs/references/qoder.md`](docs/references/qoder.md)
+- **Security-Testing Agents (opt-in via `gcage profile security`)**: [`docs/references/security-agents.md`](docs/references/security-agents.md)
+- **Multica Runtime Management**: [`docs/references/multica.md`](docs/references/multica.md)
+- **Glassgate Web UI & Packet Explorer**: [`docs/references/sentinel-ui.md`](docs/references/sentinel-ui.md)
+- **Egress Whitelisting & Threat Model**: [`docs/egress-whitelist-architecture.md`](docs/egress-whitelist-architecture.md)
+- **Egress & Telemetry Audit Example**: [`docs/agy-egress-telemetry-analysis.md`](docs/agy-egress-telemetry-analysis.md)

@@ -1,0 +1,90 @@
+{
+  "name": "glasscage",
+  "version": "0.3.0",
+  "license": "Apache-2.0",
+  "repository": "https://github.com/chemouri/glasscage",
+  "description": "Isolated, transparent local devcontainer workstation for CLI tools, desktop IDEs, browsers, and local gateways.",
+  "changelog": "CHANGELOG.md",
+  "components": {
+    "cli": {
+      "version": "0.3.0",
+      "source": "scripts/gcage, scripts/glasscage, scripts/devc (compatibility alias)",
+      "description": "Host lifecycle CLI (`glasscage` / `gcage`) with bash/zsh completions, profile presets, port bridges, and secret snapshots. Lifecycle helpers adapted from trailofbits/claude-code-devcontainer (see NOTICE).",
+      "upstream": "https://github.com/trailofbits/claude-code-devcontainer"
+    },
+    "control-panel": {
+      "version": "1.0.0",
+      "source": "control-panel/",
+      "runs_from": "Host, via `gcage` or `gcage panel`",
+      "description": "100% offline local Web Control Panel bound strictly to 127.0.0.1 with Host/Origin/CSRF protection, HMAC-SHA3-256 session cookies, optional PQ Hybrid TLS 1.3 (`--tls`, X25519MLKEM768), strict CSP, and allowlisted actions only."
+    },
+    "sentinel": {
+      "version": "0.2.1",
+      "source": ".devcontainer/sentinel/",
+      "runs_from": ".devcontainer/sentinel/ (read-only mount)",
+      "description": "Transparent TLS inspection proxy, global and per-process egress allowlists (`/shared/egress.yaml`), DNS lockdown, QUIC/IPv6 bypass prevention, Match & Replace + Find & Block (`/shared/rewrites.yaml`), PCAP recording, and offline Web UI on 127.0.0.1:8090."
+    },
+    "egress": {
+      "version": "0.3.0",
+      "source": "scripts/egress-ctl.sh, .devcontainer/sentinel/egress.yaml",
+      "description": "CLI interface (`gcage egress`) for toggling enforce/audit mode, inspecting violations, and dry-run testing domains against `/shared/egress.yaml`."
+    },
+    "display": {
+      "version": "0.5.0",
+      "source": "virtual-desktop/, scripts/display-ctl.sh, scripts/desktop-browser.sh",
+      "runs_from": "startup.d/10-display.sh; standalone via virtual-desktop/docker-compose.yml",
+      "description": "Portable virtual X11 desktop on DISPLAY=:99 (TigerVNC + dynamic XRandR resize + noVNC on 127.0.0.1:7900, Xvfb fallback) with Openbox, tint2 dock, clipboard bridge, screenshot/MP4 recording, and CLI input helpers (`gcage display`)."
+    },
+    "desktop": {
+      "version": "0.2.0",
+      "source": "scripts/desktop-ctl.sh, scripts/desktop-apps/*.conf",
+      "runs_from": "startup.d/39-desktop.sh",
+      "description": "Generic controller (`gcage desktop`) for GUI and Electron apps on virtual display :99 with per-app loopback CDP ports, credential backups, and crash recovery."
+    },
+    "gateways": {
+      "version": "0.2.0",
+      "source": "scripts/cliproxy-ctl.sh, scripts/omniroute-ctl.sh",
+      "runs_from": "startup.d/20-cliproxy.sh, startup.d/25-omniroute.sh",
+      "description": "Optional local OpenAI/Anthropic/Gemini-compatible API gateways bound strictly to 127.0.0.1 with automatic host-port probing (`8317+` for CLIProxyAPI, `20128` for OmniRoute) and WAL-safe credential backups."
+    },
+    "port-bridges": {
+      "version": "0.2.0",
+      "source": "scripts/host-port.sh, scripts/forward-port.sh",
+      "runs_from": "Host, via `gcage host-port` and `gcage forward`",
+      "description": "Explicit single-port host <-> container bridges bound strictly to 127.0.0.1 or the Docker bridge interface."
+    },
+    "skills": {
+      "version": "0.3.0",
+      "source": "skills/",
+      "description": "Local agent skills synced via `gcage sync-skills`: glassgate (synced from upstream), sentinel-network-monitor, host-webapp-access, and desktop-ui-tools."
+    },
+    "startup": {
+      "version": "0.2.0",
+      "source": ".devcontainer/startup.sh",
+      "description": "Container postStartCommand orchestrator running core services and executable drop-ins in `startup.d/`."
+    }
+  },
+  "runtime": {
+    "base_image": "mcr.microsoft.com/devcontainers/base:ubuntu26.04",
+    "glassgate": "0.2.1 (dual-arch Linux amd64/arm64 binaries in .devcontainer/sentinel/bin/)",
+    "sqlite3": "3.45.x (apt, WAL-safe database backups)",
+    "tshark": "4.4.x (apt, packet inspection)"
+  },
+  "conventions": {
+    "shared_layout": {
+      "egress.yaml": "seeded once from .devcontainer/sentinel/egress.yaml, then user-owned",
+      "rewrites.yaml": "seeded once from .devcontainer/sentinel/rewrites.yaml, then user-owned",
+      "captures/": "pcaps and TLS keylogs (git-ignored, sensitive)",
+      "logs/": "service logs and pidfiles (git-ignored)"
+    },
+    "git_ignored_sensitive": [
+      "secrets/",
+      "shared/captures/",
+      "shared/logs/",
+      "links/",
+      ".devcontainer/tools.local.env",
+      ".devcontainer/brand.local.env"
+    ],
+    "default_host_ports": "3000 4200 5000 5173 8000 8080 8081 9000 (gcage host-port defaults)"
+  }
+}
