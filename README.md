@@ -204,7 +204,7 @@ See [`docs/egress-whitelist-architecture.md`](docs/egress-whitelist-architecture
 Glasscage separates core container isolation from individual tools so you can add almost any CLI/TUI tool or desktop/IDE app without rewriting the sandbox:
 
 - **CLI / TUI tools**: Add a toggle in `.devcontainer/tools.env`, install the binary in `.devcontainer/Dockerfile`, and add a lightweight helper script in `scripts/`. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
-- **Desktop / IDE apps**: Drop a single config file in `scripts/desktop-apps/<app>.conf` to get launch, stop, status, logs, backup/restore, noVNC access, and an isolated Chrome DevTools port automatically via `gcage desktop <app> ...`. See [`docs/references/desktop-apps.md`](docs/references/desktop-apps.md).
+- **Desktop / IDE apps**: Drop a single config file in `scripts/desktop-apps/<app>.conf` to get launch, stop, status, logs, backup/restore, noVNC access, and an isolated Chrome DevTools port automatically via `gcage desktop <app> ...`. See [`docs/references/desktop-apps.md`](docs/references/desktop-apps.md). The desktop's token-auth entry point (`gcage display url`), resize ownership and agent automation are documented in [`docs/references/virtual-desktop.md`](docs/references/virtual-desktop.md).
 - **Skills**: Place reusable agent/tool instructions under `skills/` and push them live without rebuilding via `gcage sync-skills`. The upstream Glassgate runbook is vendored at `skills/glassgate/SKILL.md` and can be refreshed anytime via `./scripts/update-glassgate-bin.sh --sync-skill`.
 
 ---
@@ -223,6 +223,7 @@ Glasscage separates core container isolation from individual tools so you can ad
 - **Kimi Code & Grok CLI Integration**: [`docs/references/kimi-and-grok.md`](docs/references/kimi-and-grok.md)
 - **Kiro CLI**: [`docs/references/kiro.md`](docs/references/kiro.md)
 - **Mistral Vibe CLI & Cursor CLI**: [`docs/references/vibe-and-cursor.md`](docs/references/vibe-and-cursor.md)
+- **Virtual Desktop Access & Automation (token, resize owner, Playwright/CDP)**: [`docs/references/virtual-desktop.md`](docs/references/virtual-desktop.md)
 - **Desktop Apps on the Virtual Display (`gcage desktop`, Trae IDE, OpenWork, T3 Code)**: [`docs/references/desktop-apps.md`](docs/references/desktop-apps.md), [`docs/references/trae-ide.md`](docs/references/trae-ide.md), [`docs/references/openwork.md`](docs/references/openwork.md), [`docs/references/t3-code.md`](docs/references/t3-code.md)
 - **Coding Agents (opt-in via `gcage profile coder`: Qoder CLI/IDE, T3 Code)**: [`docs/references/qoder.md`](docs/references/qoder.md)
 - **Security-Testing Agents (opt-in via `gcage profile security`)**: [`docs/references/security-agents.md`](docs/references/security-agents.md)
