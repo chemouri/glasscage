@@ -113,6 +113,16 @@ class DesktopSeamTests(unittest.TestCase):
         bridge = (ROOT / "virtual-desktop" / "web" / "clipboard-bridge.js").read_text()
         self.assertIn("viewOnly", bridge)
 
+    def test_standalone_dockerfile_uses_shared_injector(self):
+        dockerfile = (ROOT / "virtual-desktop" / "Dockerfile").read_text()
+        self.assertIn("/opt/virtual-desktop/bin/novnc-inject.py", dockerfile)
+        self.assertNotIn('needle = \'<script type="module"', dockerfile)
+
+    def test_desktop_ctl_never_prints_unauthenticated_vnc_html(self):
+        ctl = (ROOT / "scripts" / "desktop-ctl.sh").read_text()
+        self.assertNotIn("/vnc.html", ctl)
+        self.assertIn("display url", ctl)
+
 
 if __name__ == "__main__":
     unittest.main()

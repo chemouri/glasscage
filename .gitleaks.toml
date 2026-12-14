@@ -1,0 +1,11 @@
+title = "Glasscage Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Synthetic unit-test fixtures (dummy capability tokens and RFC6455 sample nonces)"
+paths = [
+  '''^scripts/tests/test_display_gate\.py$''',
+  '''^control-panel/tests/test_backend\.py$''',
+]

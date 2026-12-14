@@ -237,6 +237,12 @@ rotate_gate_token() {
   echo "[display] token rotated; previously issued links no longer open the desktop" >&2
 }
 
+revoke_gate_sessions() {
+  ensure_dirs
+  write_hex_secret "$GATE_KEY_FILE" 32
+  echo "[display] session HMAC key rotated; issued cookies and tab client ids revoked" >&2
+}
+
 # VNC listens on a 0600 Unix socket when the server supports it, so there is no
 # TCP surface at all. Fallback keeps the old loopback-only TCP behaviour.
 vnc_unix_socket_supported() {
@@ -349,7 +355,7 @@ do_start_xvfb() {
   local lock_num="${DISPLAY_NUM#:}"
   rm -f "/tmp/.X${lock_num}-lock" "/tmp/.X11-unix/X${lock_num}" 2>/dev/null || true
 
-  ( exec setsid nohup Xvfb "$DISPLAY_NUM" -screen 0 "$RESOLUTION" -listen tcp -ac </dev/null >>"$LOG_FILE" 2>&1 ) &
+  ( exec setsid nohup Xvfb "$DISPLAY_NUM" -screen 0 "$RESOLUTION" -nolisten tcp -ac </dev/null >>"$LOG_FILE" 2>&1 ) &
   echo $! > "$XVFB_PID_FILE"
   echo "xvfb" > "$BACKEND_STATE_FILE"
   local i
@@ -382,9 +388,11 @@ do_start_x11vnc() {
   local vnc_help
   vnc_help="$(x11vnc -help 2>&1 || true)"
   if [ "${vnc_help#*-unixsock}" != "$vnc_help" ]; then
-    listen_args=(-unixsock "$VNC_SOCK_FILE")
+    # x11vnc -unixsock still opens TCP 5900+ unless -rfbport 0 is passed.
+    listen_args=(-unixsock "$VNC_SOCK_FILE" -rfbport 0)
   fi
-  ( exec setsid nohup x11vnc -display "$DISPLAY_NUM" -forever -shared -nopw -noxdamage \
+  ( umask 0077
+    exec setsid nohup x11vnc -display "$DISPLAY_NUM" -forever -shared -nopw -noxdamage \
       "${listen_args[@]}" </dev/null >>"$LOG_FILE" 2>&1 ) &
   echo $! > "$X11VNC_PID_FILE"
   sleep 1
@@ -1193,11 +1201,18 @@ cmd_url() {
 }
 
 cmd_token() {
-  case "${1:-}" in
-    "")        gate_token ;;
-    --rotate)  rotate_gate_token; gate_token ;;
-    *)         err "unknown token option: $1 (use --rotate)"; return 1 ;;
-  esac
+  local rotate=0 revoke=0
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --rotate)          rotate=1 ;;
+      --revoke-sessions) revoke=1 ;;
+      *) err "unknown token option: $1 (use --rotate [--revoke-sessions])"; return 1 ;;
+    esac
+    shift
+  done
+  [ "$rotate" -eq 1 ] && rotate_gate_token
+  [ "$revoke" -eq 1 ] && revoke_gate_sessions
+  gate_token
 }
 
 cmd_logs() {
@@ -1482,7 +1497,8 @@ Usage: display-ctl.sh <command> [args...]
 Lifecycle & streaming:
   start | stop | restart | status
   url [--view-only] [--host ADDR]   Print tokenized desktop link (/open?token=...)
-  token [--rotate]                  Print (or rotate) the capability token
+  token [--rotate] [--revoke-sessions]
+                                    Print (or rotate/revoke) the capability token
   logs                              Follow display stack log
   browser [url]                     Launch default desktop browser on :99
 

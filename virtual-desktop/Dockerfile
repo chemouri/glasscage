@@ -14,7 +14,7 @@
 #   docker build -t virtual-desktop -f virtual-desktop/Dockerfile virtual-desktop
 # Compose:
 #   docker compose -f virtual-desktop/docker-compose.yml up --build
-FROM ubuntu:26.04
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 
 ARG DESKTOP_USER=desktop
 ARG DESKTOP_UID=1000
@@ -40,25 +40,14 @@ RUN set -eu; \
 COPY --chown=root:root assets/ /opt/virtual-desktop/assets/
 COPY --chown=root:root bin/ /opt/virtual-desktop/bin/
 COPY --chown=root:root web/ /opt/virtual-desktop/web/
-RUN chmod 0755 /opt/virtual-desktop/bin/*.sh && \
+RUN chmod 0755 /opt/virtual-desktop/bin/*.sh /opt/virtual-desktop/bin/*.py && \
     ln -sfn /opt/virtual-desktop/bin/display-ctl.sh /usr/local/bin/virtual-desktop && \
     ln -sfn /opt/virtual-desktop/bin/desktop-input.sh /usr/local/bin/desktop-input && \
     # Pre-wire noVNC web assets at image build time so the non-root runtime needs zero root privileges
     cp /opt/virtual-desktop/web/index.html /usr/share/novnc/index.html && \
     ln -sfn /opt/virtual-desktop/web/clipboard-bridge.js /usr/share/novnc/app/devc-clipboard.js && \
     ln -sfn /opt/virtual-desktop/web/desktop-overlay.js /usr/share/novnc/app/devc-overlay.js && \
-    python3 - <<'PY'
-p = "/usr/share/novnc/vnc.html"
-html = open(p, "r", encoding="utf-8").read()
-needle = '<script type="module" crossorigin="anonymous" src="app/ui.js"></script>'
-inject = (
-    needle
-    + '\n    <script type="module" crossorigin="anonymous" src="app/devc-clipboard.js"></script>'
-    + '\n    <script type="module" crossorigin="anonymous" src="app/devc-overlay.js"></script>'
-)
-if needle in html and 'app/devc-clipboard.js' not in html:
-    open(p, "w", encoding="utf-8").write(html.replace(needle, inject, 1))
-PY
+    (python3 /opt/virtual-desktop/bin/novnc-inject.py /usr/share/novnc/vnc.html /usr/share/novnc/vnc.html || [ "$?" -eq 3 ])
 
 ENV DISPLAY=:99 \
     DISPLAY_BACKEND=auto \

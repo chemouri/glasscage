@@ -1580,7 +1580,7 @@ cmd_complete() {
     case "$sub" in
       record)    printf '%s\n' start stop status ;;
       url)       printf '%s\n' --view-only --host --auth ;;
-      token)     printf '%s\n' --rotate ;;
+      token)     printf '%s\n' --rotate --revoke-sessions ;;
       clipboard) printf '%s\n' get set ;;
       windows)   printf '%s\n' --json ;;
       "")        printf '%s\n' start stop restart status url token logs browser screenshot record geometry mouse-pos move click double-click right-click drag scroll type key windows focus resize clipboard open ;;
