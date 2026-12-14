@@ -15,9 +15,10 @@ browser ──HTTP/WS──▶ novnc-gate.py :7900 ──RFB──▶ Xtigervnc 
 
 ```bash
 gcage display url              # http://127.0.0.1:7900/open?token=...  <- paste this
-gcage display url --view-only  # observer link: never takes control
+gcage display url --view-only  # observer link: never takes control (enforced server-side)
 gcage display token            # the raw 32-hex token (agents, scripts)
 gcage display token --rotate   # retire every previously issued link, no restart
+gcage display token --rotate --revoke-sessions  # also invalidate live cookies & tab ids
 gcage display status           # stack, socket/TCP mode, gateway pid, resolution
 ```
 
@@ -38,11 +39,15 @@ or resize — even with a modified client.
 
 - The control pill (bottom centre) shows `In control` / `View only` and
   `Dynamic` / `Fit`, plus the live resolution.
-- A viewer shows **Take control**: one click moves input and sizing to that
-  window; the previous owner drops to `View only` within a couple of seconds.
-- Closing the owner promotes the longest-waiting window back to control.
-- Controller resize requests are coalesced (350 ms) so dragging a window does not
-  resize the X server on every intermediate pixel.
+- A secondary controller-capable window shows **Take control**: one click moves
+  input and sizing to that window; the previous owner drops to `View only`
+  within a couple of seconds. Links minted with `--view-only` (`role=view`) are
+  cryptographically scoped to observation and cannot claim control.
+- Closing the owner promotes the longest-waiting controller-capable window back
+  to control.
+- Controller resize requests are coalesced (350 ms) with trailing-edge flush so
+  dragging a window never resizes the X server on every intermediate pixel while
+  guaranteeing the final window dimensions take effect.
 
 Before this existed, every window negotiated its own size, so two tabs (or two
 browsers) resized the desktop back and forth forever — apps like Qoder/Trae
@@ -83,8 +88,9 @@ Notes for automation:
   OpenWork `:9336`, T3 Code `:9338`); `gcage desktop <app> status` prints it.
   Those ports are separate from the desktop gateway and stay loopback-only.
 - The token is a credential: do not paste it into logs, screenshots or tickets.
-  Rotate with `gcage display token --rotate` when in doubt; live sessions keep
-  working, new link exchanges are refused.
+  Rotate with `gcage display token --rotate` when in doubt (live sessions keep
+  working, new link exchanges are refused), or add `--revoke-sessions` to
+  invalidate all issued cookies and signed tab ids immediately.
 
 ## Standalone (outside Glasscage)
 

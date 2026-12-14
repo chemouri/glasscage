@@ -23,6 +23,7 @@ import UI from './ui.js';
   let hookedRfb = null;
   let lastSize = '';
   let role = 'controller';   // viewer | controller, authoritative value is the gateway's
+  let canControl = true;     // false when opened via a strictly `--view-only` link
   let csrf = '';
   let lastAppliedRole = null;
 
@@ -208,6 +209,9 @@ import UI from './ui.js';
       const data = await res.json();
       if (data && data.role) {
         role = data.role;
+        if (typeof data.can_control === 'boolean') {
+          canControl = data.can_control;
+        }
         csrf = data.csrf || csrf;
         applyRole(false);
         updateState();
@@ -254,7 +258,7 @@ import UI from './ui.js';
       return;
     }
 
-    ctrlBtn.disabled = false;
+    ctrlBtn.disabled = !canControl;
     resizeBtn.disabled = false;
     const viewOnly = Boolean(UI.rfb.viewOnly);
     const isViewer = role === 'viewer';
@@ -263,9 +267,9 @@ import UI from './ui.js';
     ctrlBtn.classList.toggle('viewonly', viewOnly);
     ctrlBtn.classList.toggle('active', !viewOnly);
     if (takeBtn) {
-      takeBtn.style.display = isViewer ? '' : 'none';
-      takeBtn.disabled = false;
-      takeBtn.classList.toggle('active', isViewer);
+      takeBtn.style.display = (isViewer && canControl) ? '' : 'none';
+      takeBtn.disabled = !canControl;
+      takeBtn.classList.toggle('active', isViewer && canControl);
     }
 
     const dynamic = Boolean(UI.rfb.resizeSession);
