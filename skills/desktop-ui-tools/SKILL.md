@@ -3,7 +3,7 @@ name: desktop-ui-tools
 description: Add, configure, or launch GUI/TUI tools on the sandbox virtual X11 desktop (:99 / noVNC :7900), Openbox context menu, default desktop browser ($BROWSER / xdg-open), and custom URI protocol handlers. Trigger when asked to add a desktop app, add an item to the Openbox right-click menu, register an OAuth URI handler, or debug GUI apps/browsers in noVNC.
 ---
 
-This devcontainer provides a persistent, portable virtual X11 desktop on `DISPLAY=:99` backed by the standalone `virtual-desktop/` module (`Xtigervnc` with dynamic XRandR resizing & UTF-8 clipboard + `Xvfb` fallback, `openbox`, `tint2` clickable dock, dark wallpaper via `feh`, `xfce4-terminal`, `pcmanfm`, `xdotool`/`wmctrl`, persistent D-Bus + unlocked `gnome-keyring`, and noVNC at `http://127.0.0.1:7900/`).
+This devcontainer provides a persistent, portable virtual X11 desktop on `DISPLAY=:99` backed by the standalone `virtual-desktop/` module (`Xtigervnc` with dynamic XRandR resizing & UTF-8 clipboard + `Xvfb` fallback, `openbox`, `tint2` clickable dock, dark wallpaper via `feh`, `xfce4-terminal`, `pcmanfm`, `xdotool`/`wmctrl`, persistent D-Bus + unlocked `gnome-keyring`, and an authenticated noVNC gateway on `127.0.0.1:7900` - open the tokenized link from `gcage display url`, never a bare `http://127.0.0.1:7900/`).
 
 ## 1. Adding a Managed Desktop App (Full GUI / Electron / Qt / GTK)
 
@@ -50,7 +50,7 @@ Example `scripts/desktop-apps/openbox-menu.d/cli-tools.xml`:
   - Never use bare `setsid ... &` when launching GUI windows from `devc` / `devcontainer exec`; `desktop-browser.sh` double-forks (`os.fork` + `os.setsid`) so PTY `SIGHUP` on exec teardown cannot kill the browser.
 - **Crash vs clean-close**: `scripts/desktop-ctl.sh` tracks the app's exit code; closing a desktop app window cleanly (`exit 0`) leaves it closed, while non-zero crashes auto-heal.
 - **Clipboard**: `autocutsel` + `vncconfig` + `virtual-desktop/web/clipboard-bridge.js` (symlinked at `scripts/novnc-clipboard.js`) syncs `CLIPBOARD` bidirectionally with Firefox, Chrome, and Safari (intercepts `Ctrl+V`/`Cmd+V`/`Shift+Insert` natively and flushes `Ctrl+C` on `keyup`/`pointerup`).
-- **Control Pill & View-Only Mode**: `virtual-desktop/web/desktop-overlay.js` adds a floating bottom-center pill to switch live between `"In control"` and `"View only"` (or open `gcage display url --view-only`) and between `"Dynamic"` (1:1 XRandR resize) and `"Fit"` scaling.
+- **Control Pill, One Resize Owner & View-Only Mode**: `virtual-desktop/web/desktop-overlay.js` adds a floating bottom-center pill to switch live between `"In control"` and `"View only"` (or open `gcage display url --view-only`) and between `"Dynamic"` (1:1 XRandR resize) and `"Fit"` scaling. Exactly one window owns input and desktop size; extra windows are server-side view-only and show **Take control**. To open the desktop as an agent, take the token from the CLI (`gcage display token`) and load `http://127.0.0.1:7900/open?token=...` in the automation browser - see `docs/references/virtual-desktop.md`.
 - **Computer-Use & Visual QA (`gcage display ...`)**:
   - Input & windows (`xdotool` / `wmctrl` / `xrandr` / `xclip`): `geometry`, `mouse-pos`, `move <x> <y>`, `click [x y]`, `double-click`, `right-click`, `drag`, `scroll`, `type`, `key`, `windows [--json]`, `focus <id|title>`, `resize <WxH>`, `clipboard [get|set]`, `open <path|url>`.
   - `gcage display screenshot [output.png] [--size WxH]` captures live `:99` dimensions via `ffmpeg -f x11grab` (staged in `/tmp`, written to `/shared/captures/`).

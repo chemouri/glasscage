@@ -3,6 +3,9 @@
 A self-contained, security-hardened, high-performance Linux virtual desktop
 layer designed to drop into any Docker, Compose, or DevContainer project.
 
+> Full operator manual (token flow, resize ownership, agent automation,
+> troubleshooting): [`docs/references/virtual-desktop.md`](../docs/references/virtual-desktop.md).
+
 ## What's Included
 
 - **Tier 2 Display Engine (`Xtigervnc`, with `Xvfb + x11vnc` fallback)**:

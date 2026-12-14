@@ -3,7 +3,7 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-14
 
 ### Security
 
@@ -27,6 +27,18 @@ Versioning follows [Semantic Versioning](https://semver.org/); the current relea
   - `DISPLAY_REQUIRE_AUTH` is gone: authentication is not optional any more.
     `gcage display token [--rotate]` and `gcage display url` are the CLI side
     channel for humans and agents.
+
+### Added
+
+- **Virtual desktop manual (`docs/references/virtual-desktop.md`)** covering the
+  new invocation end to end: token -> cookie exchange, `gcage display url` /
+  `display token [--rotate]`, the single resize owner and "Take control", agent
+  automation recipes (CLI token side channel + Playwright/CDP), standalone
+  Compose use, environment variables, and a troubleshooting table.
+- Bash/zsh completion for `gcage display url --view-only --host` and
+  `gcage display token --rotate` (`scripts/gcage __complete`).
+- Version bumped to `0.4.0` (`display` 0.6.0, `cli` 0.4.0, `control-panel`
+  1.0.1, `skills` 0.3.1) because the desktop URL and auth model changed.
 
 ### Fixed
 
