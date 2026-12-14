@@ -60,6 +60,14 @@ class GlassgateTests(unittest.TestCase):
         self.assertIn('"GLASSGATE_CREDS_DIR=$CREDS_DIR"', wrapper)
         self.assertIn('"SENTINEL_CREDS_DIR=$CREDS_DIR"', wrapper)
 
+    def test_sentinel_enforces_all_ports_dns_lockdown_and_ipv6_guard(self):
+        wrapper = (ROOT / ".devcontainer/sentinel/sentinel.sh").read_text()
+        self.assertIn('ALL_PORTS="${SENTINEL_ALL_PORTS:-1}"', wrapper)
+        self.assertIn("ip6tables", wrapper)
+        self.assertIn("GLASSGATE_V6", wrapper)
+        policy = (ROOT / ".devcontainer/sentinel/egress.yaml").read_text()
+        self.assertIn("block_dns_tunneling: true", policy)
+
 
 if __name__ == "__main__":
     unittest.main()

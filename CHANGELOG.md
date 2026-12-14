@@ -13,20 +13,35 @@ Versioning follows [Semantic Versioning](https://semver.org/); the current relea
   browser tab that knew the port had full input on the desktop while the rest of
   the sandbox was token-protected. It is now fronted by
   `virtual-desktop/bin/novnc-gate.py` (stdlib only):
-  - `GET /open?token=...` exchanges the `0600` capability token for an
-    `HttpOnly; SameSite=Strict` HMAC session cookie; the token never appears in a
-    page, a redirect target or a log line.
-  - Every static asset, `/session`, `/control` and the `/websockify` upgrade
-    requires that cookie; the upgrade additionally requires a same-origin
-    `Origin` and a signed per-tab client id (`403` otherwise).
-  - Strict `Host` allowlist (anti DNS-rebinding), per-client CSRF on `/control`,
-    constant-time comparisons, and a per-peer failure budget with `429` lockout.
-  - TigerVNC/`x11vnc` now listen on a `0600` Unix socket instead of a TCP port,
-    so there is no RFB listener to scan (loopback TCP remains only as a fallback
-    on servers without `-rfbunixpath`).
-  - `DISPLAY_REQUIRE_AUTH` is gone: authentication is not optional any more.
-    `gcage display token [--rotate]` and `gcage display url` are the CLI side
-    channel for humans and agents.
+    - `GET /open?token=...` exchanges the `0600` capability token for a
+      role-bound `HttpOnly; SameSite=Strict` HMAC session cookie (`--view-only`
+      links are confined to viewer role server-side and cannot claim control);
+      the token never appears in a page, a redirect target or a log line.
+    - Every static asset, `/session`, `/control` and the `/websockify` upgrade
+      requires that cookie; the upgrade additionally requires a same-origin
+      `Origin` and a signed per-tab client id (`403` otherwise).
+    - Strict `Host` allowlist (anti DNS-rebinding), per-client CSRF on `/control`,
+      constant-time comparisons, bounded per-peer failure tracking with `429`
+      lockout, and rate-limited `401 /websockify` reconnect logging.
+    - TigerVNC/`x11vnc` listen on a `0600` Unix socket instead of a TCP port
+      (`x11vnc` passes `-rfbport 0` under `umask 0077`, and fallback `Xvfb` uses
+      `-nolisten tcp`), so there is no unauthenticated RFB or X11 TCP listener.
+    - `DISPLAY_REQUIRE_AUTH` is gone: authentication is not optional any more.
+      `gcage display token [--rotate] [--revoke-sessions]` and `gcage display url`
+      are the CLI side channel for humans and agents (`--revoke-sessions`
+      hot-rotates `display-gate.key` to invalidate active cookies and tab ids).
+- **Egress & sibling-runtime boundary hardening.**
+  - In-container Glassgate defaults to `--all-ports`, enables
+    `block_dns_tunneling: true` in `.devcontainer/sentinel/egress.yaml`, and
+    applies an `ip6tables` non-loopback IPv6 egress guard (`GLASSGATE_V6`).
+  - Sibling security-tool containers (`gcage-sec-strix`, `gcage-sec-decepticon`)
+    disconnect from Docker's default `bridge` network after provisioning so
+    outbound traffic routes exclusively through `gcage-sec-router`, and `status`
+    never reports `scan_ready: true` when raw `/var/run/docker.sock` is mounted.
+  - Pinned GitHub Actions to full 40-char commit SHAs, scoped `pages: write` to
+    the deploy job, pinned Dockerfile `FROM` images by `@sha256:` digest, added
+    `.github/dependabot.yml`, and documented the untrusted-data prompt-injection
+    boundary in `AGENTS.md`.
 
 ### Added
 
@@ -46,11 +61,16 @@ Versioning follows [Semantic Versioning](https://semver.org/); the current relea
   used to negotiate its own `SetDesktopSize`, so two tabs (or a tab plus a second
   browser) resized the XRandR desktop back and forth continuously, making apps
   like Qoder re-layout and the view blink. The gateway now enforces a single
-  owner of input and remote resize, drops `KeyEvent`, `PointerEvent`,
-  `ClientCutText`, `SetDesktopSize` and QEMU key events from viewers *server
-  side*, coalesces controller resizes (350 ms), and the in-page pill exposes
-  "Take control" for the other windows. Closing the owner promotes the remaining
+  owner of input and remote resize, drops `KeyEvent`, `PointerEvent` (including
+  7-byte `ExtendedPointerEvent`), `ClientCutText`, `xvpOp`, `SetDesktopSize` and
+  QEMU key events from viewers *server side*, coalesces controller resizes
+  (350 ms with trailing-edge flush), and the in-page pill exposes "Take control"
+  for controller-capable windows. Closing the owner promotes the remaining
   window back to control.
+- Standalone `virtual-desktop/Dockerfile` now invokes `novnc-inject.py` so
+  noVNC >= 1.5 builds on Ubuntu 26.04 load the clipboard bridge and control pill.
+- `scripts/desktop-ctl.sh` (`gcage desktop <app> login|status|open`) now resolves
+  the tokenized link via `display-ctl.sh url` instead of printing bare `/vnc.html`.
 - The Control Panel desktop buttons now mint a tokenized link through
   `gcage display url` instead of linking `http://127.0.0.1:7900/`.
 - `display stop` is scoped to its own `NOVNC_PORT`, so stopping one display

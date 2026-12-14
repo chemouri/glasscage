@@ -10,7 +10,7 @@ log_file: "/shared/logs/egress-violations.log"
 
 # Mitigations against proxy escape / bypass techniques
 mitigations:
-  block_dns_tunneling: false    # When true, restricts outbound UDP:53 to configured nameservers
+  block_dns_tunneling: true     # Restricts outbound UDP/TCP:53 to configured nameservers
   block_direct_ip: true         # Blocks outbound TLS connections lacking an SNI / hostname
   enforce_sni_host_match: true  # Prevents domain fronting: TLS SNI must match HTTP Host header
 
