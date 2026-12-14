@@ -1,0 +1,372 @@
+#!/bin/bash
+# Sentinel control CLI (pure-Rust Glassgate single-binary engine).
+# /usr/local/bin/sentinel is a symlink to this file, so edits take effect
+# immediately. BASH_SOURCE would resolve to the symlink rather than here,
+# so sibling scripts are referenced by absolute path.
+set -uo pipefail
+
+SHARED_ROOT="${SENTINEL_SHARED_ROOT:-/shared}"
+SENTINEL_SRC_DIR="${SENTINEL_SRC_DIR:-/workspace/.devcontainer/sentinel}"
+TOOLS_SH="/workspace/scripts/_tools.sh"
+
+CONFIG_DIR="${SENTINEL_CONFIG_DIR:-/var/lib/sentinel}"
+CREDS_DIR="${SENTINEL_CREDS_DIR:-$CONFIG_DIR/creds}"
+POLICY_FILE="${SENTINEL_POLICY_FILE:-$SHARED_ROOT/egress.yaml}"
+REWRITES_FILE="${SENTINEL_REWRITES_FILE:-$SHARED_ROOT/rewrites.yaml}"
+CAPTURE_DIR="$SHARED_ROOT/captures"
+LOG_DIR="$SHARED_ROOT/logs"
+DAEMON_LOG="$LOG_DIR/daemon.log"
+TOKEN_FILE="$CREDS_DIR/ui.token"
+UI_PORT="${SENTINEL_UI_PORT:-8090}"
+UI_HOST_PORT="${SENTINEL_UI_HOST_PORT:-8090}"
+HTTP_PORT="${SENTINEL_HTTP_PORT:-8080}"
+SOCKS_PORT="${SENTINEL_SOCKS_PORT:-1080}"
+TRANSPARENT_PORT="${SENTINEL_TRANSPARENT_PORT:-8443}"
+INTERCEPT_PORTS="${SENTINEL_INTERCEPT_PORTS:-}"
+ALL_PORTS="${SENTINEL_ALL_PORTS:-0}"
+
+# Load tool_enabled() helper if present (handles INSTALL_SENTINEL=0 cleanly).
+if [ -f "$TOOLS_SH" ]; then
+    # shellcheck source=/workspace/scripts/_tools.sh
+    . "$TOOLS_SH"
+fi
+type tool_enabled >/dev/null 2>&1 || tool_enabled() { return 0; }
+
+resolve_rust_bin() {
+    if [ -n "${GLASSGATE_BIN:-}" ] && [ -x "$GLASSGATE_BIN" ]; then
+        echo "$GLASSGATE_BIN"
+        return 0
+    fi
+    if [ -x /usr/local/bin/glassgate ]; then
+        echo /usr/local/bin/glassgate
+        return 0
+    fi
+    local arch
+    arch="$(dpkg --print-architecture 2>/dev/null || uname -m)"
+    [ "$arch" = "x86_64" ] && arch="amd64"
+    [ "$arch" = "aarch64" ] && arch="arm64"
+    local vendored="$SENTINEL_SRC_DIR/bin/glassgate-linux-${arch}"
+    if [ -x "$vendored" ]; then
+        echo "$vendored"
+        return 0
+    fi
+    return 1
+}
+
+rust_daemon_pid() {
+    local pid_file="$SHARED_ROOT/daemon.pid"
+    if [ -f "$pid_file" ]; then
+        local pid
+        pid="$(jq -r '.pid // empty' "$pid_file" 2>/dev/null || true)"
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            local comm
+            comm="$(ps -p "$pid" -o comm= 2>/dev/null | tr -d ' ' || true)"
+            if [ "$comm" = "glassgate" ]; then
+                echo "$pid"
+                return 0
+            fi
+        fi
+    fi
+    local pg
+    pg="$(pgrep -x glassgate 2>/dev/null | head -1 || true)"
+    if [ -n "$pg" ]; then
+        echo "$pg"
+        return 0
+    fi
+    return 1
+}
+
+rust_daemon_active() {
+    rust_daemon_pid >/dev/null 2>&1
+}
+
+if ! tool_enabled sentinel; then
+    case "${1:-status}" in
+        status|ui|url|token|start|restart|logs|log|stream)
+            echo "[*] In-container Sentinel is disabled (INSTALL_SENTINEL=0 in .devcontainer/tools.env)."
+            echo "    Enable: ./scripts/gcage tools enable sentinel && ./scripts/gcage rebuild"
+            echo "    (Or inspect via host-side Glassgate Transparent+Containers mode.)"
+            [ "${1:-status}" = "status" ] && exit 0
+            exit 1
+            ;;
+    esac
+fi
+
+RUST_BIN="$(resolve_rust_bin || true)"
+if [ -z "$RUST_BIN" ]; then
+    echo "[!] glassgate binary not found (expected /usr/local/bin/glassgate)." >&2
+    exit 1
+fi
+
+# Invoke glassgate as root with isolated root-only credentials dir
+# (/var/lib/sentinel/creds, mode 0700/0600) and shared editable policy/cache
+# under /shared so host operators & `gcage egress` see live state while vscode
+# agents cannot read ui.token or ca.key.
+run_sentinel_root() {
+    local -a cmd=(
+        env
+        "GLASSGATE_CONTAINER=1"
+        "GLASSGATE_CONFIG_DIR=$CONFIG_DIR"
+        "GLASSGATE_CREDS_DIR=$CREDS_DIR"
+        "GLASSGATE_CACHE_DIR=$SHARED_ROOT"
+        "GLASSGATE_POLICY_FILE=$POLICY_FILE"
+        "GLASSGATE_REWRITES_FILE=$REWRITES_FILE"
+        "SENTINEL_CONTAINER=1"
+        "SENTINEL_CONFIG_DIR=$CONFIG_DIR"
+        "SENTINEL_CREDS_DIR=$CREDS_DIR"
+        "SENTINEL_CACHE_DIR=$SHARED_ROOT"
+        "SENTINEL_POLICY_FILE=$POLICY_FILE"
+        "SENTINEL_REWRITES_FILE=$REWRITES_FILE"
+        "$RUST_BIN"
+        "--no-banner"
+        "$@"
+    )
+    if [ "$(id -u)" -eq 0 ]; then
+        "${cmd[@]}"
+    else
+        sudo "${cmd[@]}"
+    fi
+}
+
+ensure_shared_files() {
+    mkdir -p "$CAPTURE_DIR" "$LOG_DIR"
+    if [ ! -f "$POLICY_FILE" ] && [ -f "$SENTINEL_SRC_DIR/egress.yaml" ]; then
+        cp "$SENTINEL_SRC_DIR/egress.yaml" "$POLICY_FILE" 2>/dev/null || true
+    fi
+    if [ ! -f "$REWRITES_FILE" ] && [ -f "$SENTINEL_SRC_DIR/rewrites.yaml" ]; then
+        cp "$SENTINEL_SRC_DIR/rewrites.yaml" "$REWRITES_FILE" 2>/dev/null || true
+    fi
+}
+
+ensure_ca_trusted() {
+    local ca_target="/usr/local/share/ca-certificates/glassgate-ca.crt"
+    if [ ! -f "$ca_target" ]; then
+        run_sentinel_root ca install >/dev/null 2>&1 || true
+    fi
+    local removed=0
+    for legacy_target in \
+        "/usr/local/share/ca-certificates/mitmproxy.crt" \
+        "/usr/local/share/ca-certificates/egress-sentinel-ca.crt" \
+        "/usr/local/share/ca-certificates/egress-sentinel-host-ca.crt"; do
+        if [ -f "$legacy_target" ]; then
+            if [ "$(id -u)" -eq 0 ]; then
+                rm -f "$legacy_target" || true
+            else
+                sudo rm -f "$legacy_target" || true
+            fi
+            removed=1
+        fi
+    done
+    if [ "$removed" -eq 1 ]; then
+        if [ "$(id -u)" -eq 0 ]; then
+            update-ca-certificates --fresh >/dev/null 2>&1 || true
+        else
+            sudo update-ca-certificates --fresh >/dev/null 2>&1 || true
+        fi
+    fi
+}
+
+stale_clients() {
+    local sentinel_age
+    sentinel_age=$(pgrep -x glassgate 2>/dev/null | head -1 \
+        | xargs -r -I{} ps -o etimes= -p {} 2>/dev/null | tr -d " ")
+    [ -z "$sentinel_age" ] && return 0
+    ss -tnHp state established 2>/dev/null \
+        | grep -v "127\.0\.0\.1" \
+        | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u \
+        | while read -r pid; do
+            local age name
+            age=$(ps -o etimes= -p "$pid" 2>/dev/null | tr -d " ")
+            [ -z "$age" ] && continue
+            if [ "$age" -gt "$sentinel_age" ]; then
+                name=$(ps -o comm= -p "$pid" 2>/dev/null | tr -d " ")
+                echo "  - $name (pid $pid, connected $((age - sentinel_age))s before capture started)"
+            fi
+        done
+}
+
+start_daemon() {
+    if ! tool_enabled sentinel; then
+        echo "[*] Sentinel disabled (INSTALL_SENTINEL=0 in .devcontainer/tools.env), skipping."
+        return 0
+    fi
+    local running_pid
+    if running_pid="$(rust_daemon_pid 2>/dev/null)"; then
+        echo "[*] Glassgate already running (pid $running_pid)."
+        return 0
+    fi
+    ensure_shared_files
+    ensure_ca_trusted
+    echo "[*] Starting Glassgate (pure-Rust transparent L7 proxy + Web UI :$UI_PORT)..."
+    local -a extra_args=()
+    if [ -n "$INTERCEPT_PORTS" ]; then
+        extra_args+=(--intercept-ports "$INTERCEPT_PORTS")
+    fi
+    if [ "$ALL_PORTS" = "1" ] || [ "$ALL_PORTS" = "true" ]; then
+        extra_args+=(--all-ports)
+    fi
+    run_sentinel_root start -d \
+        --ui-bind 0.0.0.0 \
+        --ui-port "$UI_PORT" \
+        --http-port "$HTTP_PORT" \
+        --socks-port "$SOCKS_PORT" \
+        --transparent-port "$TRANSPARENT_PORT" \
+        --transparent \
+        --strict-ports \
+        "${extra_args[@]}"
+    local rc=$?
+    if [ $rc -ne 0 ]; then
+        return $rc
+    fi
+    local stale
+    stale=$(stale_clients)
+    if [ -n "$stale" ]; then
+        echo
+        echo "[!] These already had connections open, so their existing TLS sessions"
+        echo "    cannot be decrypted (the keys predate this capture):"
+        echo "$stale"
+        echo "    Run 'sentinel reconnect' to bounce them through the proxy."
+    fi
+}
+
+stop_daemon() {
+    echo "[*] Stopping Glassgate..."
+    run_sentinel_root stop || true
+    run_sentinel_root mode off >/dev/null 2>&1 || true
+    echo "[+] Glassgate stopped."
+}
+
+case "${1:-status}" in
+    start)
+        start_daemon
+        ;;
+    stop)
+        stop_daemon
+        ;;
+    restart)
+        stop_daemon
+        sleep 0.5
+        start_daemon
+        ;;
+    status)
+        run_sentinel_root status
+        STALE=$(stale_clients)
+        if [ -n "$STALE" ]; then
+            echo
+            echo "Clients whose existing TLS sessions predate Sentinel:"
+            echo "$STALE"
+            echo "  Run 'sentinel reconnect' to bounce them."
+        fi
+        ;;
+    doctor)
+        shift
+        run_sentinel_root doctor "$@"
+        ;;
+    version)
+        shift
+        run_sentinel_root version "$@"
+        ;;
+    logs|log)
+        shift
+        if [ $# -eq 0 ]; then
+            if [ -f "$DAEMON_LOG" ]; then
+                tail -f -n 50 "$DAEMON_LOG"
+            else
+                echo "No daemon log yet at $DAEMON_LOG."
+            fi
+        else
+            run_sentinel_root logs "$@"
+        fi
+        ;;
+    token)
+        if [ "$(id -u)" -ne 0 ]; then
+            echo "Error: sentinel token is root-only; run from host via 'gcage sentinel token'." >&2
+            exit 1
+        fi
+        if [ "${2:-}" = "rotate" ] || [ "${2:-}" = "--rotate" ]; then
+            run_sentinel_root token rotate >/dev/null
+            if rust_daemon_active; then
+                stop_daemon >/dev/null
+                sleep 0.5
+                start_daemon >/dev/null
+            fi
+        fi
+        if [ ! -f "$TOKEN_FILE" ]; then
+            run_sentinel_root token show >/dev/null 2>&1 || true
+        fi
+        cat "$TOKEN_FILE"
+        ;;
+    url)
+        if [ "$(id -u)" -ne 0 ]; then
+            echo "http://127.0.0.1:${UI_HOST_PORT}/  (run 'gcage sentinel url' on host for tokenized URL)"
+            exit 0
+        fi
+        if [ ! -f "$TOKEN_FILE" ]; then
+            run_sentinel_root token show >/dev/null 2>&1 || true
+        fi
+        TOK="$(tr -d '\r\n' < "$TOKEN_FILE" 2>/dev/null || true)"
+        if [ -n "$TOK" ]; then
+            echo "http://127.0.0.1:${UI_HOST_PORT}/?token=${TOK}"
+        else
+            echo "No token file at $TOKEN_FILE" >&2
+            exit 1
+        fi
+        ;;
+    ui)
+        case "${2:-status}" in
+            start)   start_daemon ;;
+            stop)    stop_daemon ;;
+            restart) stop_daemon; sleep 0.5; start_daemon ;;
+            status)
+                if ui_pid="$(rust_daemon_pid 2>/dev/null)"; then
+                    echo "Glassgate Web UI: running (glassgate pid $ui_pid, port :$UI_PORT, host :$UI_HOST_PORT)"
+                else
+                    echo "Glassgate Web UI: stopped"
+                fi
+                ;;
+            logs)
+                [ -f "$DAEMON_LOG" ] && tail -f -n 50 "$DAEMON_LOG" || echo "No daemon log yet."
+                ;;
+            token)
+                shift 2
+                exec "$0" token "$@"
+                ;;
+            url)
+                exec "$0" url
+                ;;
+            *)
+                echo "Usage: sentinel ui {start|stop|restart|status|logs|url|token}" >&2
+                exit 1
+                ;;
+        esac
+        ;;
+    reconnect)
+        echo "[*] Reconnecting long-lived clients so their TLS goes through Glassgate..."
+        if command -v multica >/dev/null 2>&1; then
+            multica daemon restart 2>&1 | sed "s/^/    /"
+        fi
+        echo "[+] Done. Anything else holding an old connection needs its own restart."
+        ;;
+    mode|ca|cache|manifest|rollback)
+        run_sentinel_root "$@"
+        ;;
+    env|run)
+        env GLASSGATE_CONTAINER=1 \
+            GLASSGATE_CONFIG_DIR="$CONFIG_DIR" \
+            GLASSGATE_CACHE_DIR="$SHARED_ROOT" \
+            GLASSGATE_POLICY_FILE="$POLICY_FILE" \
+            GLASSGATE_REWRITES_FILE="$REWRITES_FILE" \
+            SENTINEL_CONTAINER=1 \
+            SENTINEL_CONFIG_DIR="$CONFIG_DIR" \
+            SENTINEL_CACHE_DIR="$SHARED_ROOT" \
+            "$RUST_BIN" --no-banner "$@"
+        ;;
+    stream)
+        echo "[*] Glassgate captures live L7 decrypted flows directly in the Web UI (http://127.0.0.1:${UI_HOST_PORT}) and via the PCAP Session Recorder."
+        echo "[*] Run 'gcage sentinel url' on the host to inspect live decrypted traffic, or 'sentinel logs -f' for daemon output."
+        ;;
+    *)
+        echo "Usage: sentinel {start|stop|restart|status|doctor|version|reconnect|ui <cmd>|url|token|logs|mode|ca|rollback|env|run}"
+        exit 1
+        ;;
+esac

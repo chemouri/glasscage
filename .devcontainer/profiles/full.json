@@ -1,0 +1,5 @@
+{
+  "label": "Full",
+  "summary": "Every optional tool and service enabled.",
+  "include": "*"
+}

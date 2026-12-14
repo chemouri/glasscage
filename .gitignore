@@ -1,0 +1,61 @@
+# Extracted credentials / reinstall secrets - never commit
+secrets/
+
+# Host-specific link registry + bookkeeping symlinks (absolute host paths,
+# meaningless on another machine) - see scripts/link-folder.py
+links/
+
+# Scratchpad: per-agent working dirs (see scratchpad/README.md). The layout is
+# tracked so a fresh clone has it; everything agents write into it is not.
+scratchpad/*
+!scratchpad/README.md
+!scratchpad/claude/
+!scratchpad/agy/
+!scratchpad/common/
+!scratchpad/multica/
+!scratchpad/kimi/
+!scratchpad/grok/
+!scratchpad/vpn/
+scratchpad/*/*
+!scratchpad/*/.gitkeep
+
+# Sentinel runtime state under /shared (see shared/README.md):
+#   captures/   - pcaps + TLS keylog: decrypted traffic, tokens, cookies
+#   logs/       - process output + pidfile
+#   config.yaml - seeded from .devcontainer/sentinel/config.yaml, then yours
+#                 to edit; host-specific, so not tracked
+shared/captures/
+shared/logs/
+shared/archived-flows/
+shared/backups/
+shared/scratch/
+shared/dns/
+shared/daemon.pid
+shared/config.yaml
+shared/egress.yaml
+shared/rewrites.yaml
+shared/dissector_rules.json
+
+# Optional Claude Code version pin - a per-machine choice managed by
+# `devc pin-claude`, not something to force on every clone.
+.devcontainer/claude-version
+
+# Optional per-repo/per-machine overrides (keeps forks/cutovers syncable)
+.devcontainer/brand.local.env
+.devcontainer/tools.local.env
+
+# Local host artifacts
+.claude/
+*.local
+.DS_Store
+__pycache__/
+*.pyc
+
+qa-report/
+tmp/
+
+# Temporary local conveniences and logs
+.convient/
+
+# Personal / out-of-tree cliproxy plugins (see scripts/cliproxy-ctl.sh)
+.devcontainer/cliproxy/plugins.local/

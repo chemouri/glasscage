@@ -1,0 +1,349 @@
+{
+  "$schema": "https://raw.githubusercontent.com/devcontainers/spec/main/schemas/devContainer.schema.json",
+  "name": "Claude Code Sandbox",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": "..",
+    "args": {
+      "TZ": "${localEnv:TZ:UTC}",
+      "GIT_DELTA_VERSION": "0.20.1",
+      "ZSH_IN_DOCKER_VERSION": "1.2.1",
+      // Optional Claude Code version pin (empty = latest). `devc up`/`rebuild`
+      // export this from .devcontainer/claude-version; manage it with
+      // `devc pin-claude <version>` / `devc pin-claude off`.
+      "CLAUDE_CODE_VERSION": "${localEnv:CLAUDE_CODE_VERSION:}",
+      // Optional CLIProxyAPI (AI Gateway) version pin. Empty installs the latest
+      // release at build time; set CLI_PROXY_API_VERSION to pin (e.g. 7.2.133).
+      "CLI_PROXY_API_VERSION": "${localEnv:CLI_PROXY_API_VERSION:}",
+      // Same, for the OmniRoute AI Gateway (npm package). Empty installs the
+      // latest at build time; set OMNIROUTE_VERSION to pin (e.g. 3.8.49).
+      "OMNIROUTE_VERSION": "${localEnv:OMNIROUTE_VERSION:}",
+      // OMNIROUTE_PRUNE_ML=1 strips OmniRoute's ~620 MB ML runtime from the
+      // image. Only the LLMLingua-2 compression engine uses it (and it
+      // fail-opens without it); every other engine is pure JS. Unset = keep
+      // the full feature set.
+      "OMNIROUTE_PRUNE_ML": "${localEnv:OMNIROUTE_PRUNE_ML:}",
+      // Optional AIStudio2API (Google AI Studio gateway) version pin.
+      "AISTUDIO2API_VERSION": "${localEnv:AISTUDIO2API_VERSION:}",
+      // Same, for the three extra agent CLIs. Empty installs the latest at
+      // build time; set KIMI_CODE_VERSION / GROK_CLI_VERSION / KIRO_CLI_VERSION
+      // to pin (e.g. 0.38.0 / 1.0.5 / 3.8.2). All self-update and all are
+      // refreshed by `devc upgrade`.
+      "KIMI_CODE_VERSION": "${localEnv:KIMI_CODE_VERSION:}",
+      "GROK_CLI_VERSION": "${localEnv:GROK_CLI_VERSION:}",
+      "KIRO_CLI_VERSION": "${localEnv:KIRO_CLI_VERSION:}",
+      // Mistral Vibe CLI version pin (a uv tool; empty = latest). The Cursor
+      // CLI has no version pin - its install always takes the latest release.
+      "VIBE_VERSION": "${localEnv:VIBE_VERSION:}",
+      // Trae IDE (intl/SG desktop build) version pin; matches Dockerfile sha256.
+      "TRAE_IDE_VERSION": "${localEnv:TRAE_IDE_VERSION:2.3.106769}",
+      // OpenWork (different-ai/openwork) desktop build version pin; matches Dockerfile sha256.
+      "OPENWORK_VERSION": "${localEnv:OPENWORK_VERSION:0.18.76}",
+      // T3 Code (pingdotgg/t3code) coding-agent control plane version pin; matches Dockerfile sha256.
+      "T3_CODE_VERSION": "${localEnv:T3_CODE_VERSION:0.1.16}",
+      // Security-testing agents (opt-in via `devc profile security`):
+      // Strix version pin (a uv tool; empty = latest) and the Decepticon
+      // release pin (empty = latest channel).
+      "STRIX_VERSION": "${localEnv:STRIX_VERSION:}",
+      "DECEPTICON_VERSION": "${localEnv:DECEPTICON_VERSION:}",
+      // Per-tool install switches (1 = install, 0 = leave out of the image).
+      // `devc up`/`rebuild` export these from .devcontainer/tools.env; unset
+      // here means 1, so a plain `devcontainer build` behaves as before.
+      "INSTALL_CLAUDE": "${localEnv:INSTALL_CLAUDE:1}",
+      "INSTALL_MULTICA": "${localEnv:INSTALL_MULTICA:1}",
+      "INSTALL_AGY": "${localEnv:INSTALL_AGY:1}",
+      "INSTALL_DEVIN": "${localEnv:INSTALL_DEVIN:1}",
+      "INSTALL_CLIPROXY": "${localEnv:INSTALL_CLIPROXY:1}",
+      "INSTALL_OMNIROUTE": "${localEnv:INSTALL_OMNIROUTE:1}",
+      "INSTALL_AISTUDIO2API": "${localEnv:INSTALL_AISTUDIO2API:1}",
+      "INSTALL_KIMI": "${localEnv:INSTALL_KIMI:1}",
+      "INSTALL_GROK": "${localEnv:INSTALL_GROK:1}",
+      "INSTALL_KIRO": "${localEnv:INSTALL_KIRO:1}",
+      "INSTALL_VIBE": "${localEnv:INSTALL_VIBE:1}",
+      "INSTALL_CURSOR": "${localEnv:INSTALL_CURSOR:1}",
+      "INSTALL_QODER_CLI": "${localEnv:INSTALL_QODER_CLI:0}",
+      "INSTALL_QODER_IDE": "${localEnv:INSTALL_QODER_IDE:0}",
+      "QODER_CLI_VERSION": "${localEnv:QODER_CLI_VERSION:1.1.111}",
+      "QODER_IDE_VERSION": "${localEnv:QODER_IDE_VERSION:1.44.1}",
+      "INSTALL_TRAE_IDE": "${localEnv:INSTALL_TRAE_IDE:1}",
+      "INSTALL_OPENWORK": "${localEnv:INSTALL_OPENWORK:1}",
+      "INSTALL_T3_CODE": "${localEnv:INSTALL_T3_CODE:0}",
+      "INSTALL_STRIX": "${localEnv:INSTALL_STRIX:1}",
+      "INSTALL_DECEPTION": "${localEnv:INSTALL_DECEPTION:1}",
+      "INSTALL_SENTINEL": "${localEnv:INSTALL_SENTINEL:1}"
+    }
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+  "runArgs": [
+    "--cap-add=NET_ADMIN",
+    "--cap-add=NET_RAW",
+    // Resolves host.docker.internal to the docker bridge gateway. This is DNS
+    // only - it grants no access on its own, since ufw still blocks the bridge.
+    // Use `devc host-port add <port>` to open a single port deliberately.
+    "--add-host=host.docker.internal:host-gateway",
+    // RiseupVPN needs a tun device, and Docker does not expose one by default.
+    // NET_ADMIN / NET_RAW above are already enough for the routing side; this
+    // is only the device node. Like every device mapping it is fixed at
+    // container-create time, so it applies from the next rebuild onward -
+    // until then scripts/vpn-ctl.sh detects the absence and stays inactive.
+    "--device=/dev/net/tun",
+    // Docker's 64 MiB default /dev/shm triggers Chromium/Electron renderer
+    // crashes (SIGTRAP / ERR_INSUFFICIENT_RESOURCES) in Trae IDE and Camoufox.
+    "--shm-size=2g"
+  ],
+  "init": true,
+  // Publish the CLIProxyAPI gateway port, bound to the host loopback only
+  // (127.0.0.1) - reachable from this machine but never from the LAN. This one
+  // port serves the provider-compatible LLM API (/v1/...), the management API
+  // (/v0/management/...) AND the WebUI (/management.html). Inside the
+  // container the gateway listens on 8317; the host side defaults to 8317 and
+  // is auto-probed (8317, 8318, ...) by the CLI wrapper based on available
+  // host ports (or overridden via CLIPROXY_HOST_PORT). Keep CLIPROXY_HOST_PORT
+  // in sync with the host port here. Like all Docker port maps this is fixed
+  // at create time, so it applies from the next rebuild onward.
+  //
+  // Provider OAuth **callback** ports are deliberately NOT published. Each
+  // provider hardcodes its own callback port (e.g. Claude 1455, Codex 54545) with
+  // no config key, so the browser's post-auth redirect goes to a localhost URL
+  // that wouldn't reach the container. Instead of publishing every such port, we
+  // complete logins by pasting that redirected URL (it carries ?code=&state=)
+  // into POST /v0/management/oauth-callback, which is reachable via the gateway
+  // port below - no extra ports needed. (If you'd rather a provider's login
+  // complete automatically, publish its exact callback port here on the SAME host
+  // port, e.g. "127.0.0.1:1455:1455".)
+  // OmniRoute publishes the same way: one container port (20128) serves the
+  // dashboard, the OpenAI-compatible API (/v1/...), the Anthropic-compatible one
+  // (/v1/messages) and the Gemini-compatible one (/v1beta/...). Nothing on the
+  // host claims 20128, so the numbers match on both sides. Keep
+  // OMNIROUTE_HOST_PORT (containerEnv) in sync. Its live-monitoring WebSocket
+  // (LIVE_WS_PORT 20129) stays bound to container loopback and is not published.
+  // `kimi web` serves Kimi Code's local web UI on container port 58627,
+  // published host-loopback-only on host port 58628. The numbers differ on
+  // purpose: the host-side `kimi` CLI itself always starts a local server on
+  // 58627 (no flag to change it for the TUI), so if this map also claimed
+  // 58627 the container cannot start while any kimi session runs on the host -
+  // docker dies with "failed to bind host port 127.0.0.1:58627/tcp: address
+  // already in use". Two things are needed on top of this map:
+  //   - `kimi web --host` (bind 0.0.0.0). Docker's port map forwards to the
+  //     container's interface, so a default 127.0.0.1 bind is unreachable.
+  //   - nothing for the DNS-rebinding check: Kimi allows localhost, *.localhost
+  //     and any bare IP by default, so http://localhost:58628 passes as-is.
+  // Every route stays behind the bearer token printed at startup (persisted in
+  // ~/.kimi-code/server.token, which is backed up), and on a non-loopback bind
+  // Kimi disables /api/v1/shutdown and the PTY terminal routes unless you opt
+  // back in with --allow-remote-shutdown / --allow-remote-terminals.
+  "appPort": [
+    "127.0.0.1:${localEnv:CLIPROXY_HOST_PORT:8317}:8317",
+    "127.0.0.1:20128:20128",
+    "127.0.0.1:2048:2048",
+    "127.0.0.1:2050:2050",
+    "127.0.0.1:8007:8007",
+    "127.0.0.1:58628:58627",
+    "127.0.0.1:7900:7900",
+    "127.0.0.1:8090:8090"
+  ],
+  "updateRemoteUserUID": true,
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "anthropic.claude-code"
+      ],
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "zsh",
+        "terminal.integrated.profiles.linux": {
+          "bash": {
+            "path": "bash",
+            "icon": "terminal-bash"
+          },
+          "zsh": {
+            "path": "zsh"
+          }
+        },
+        "files.trimTrailingWhitespace": true,
+        "files.insertFinalNewline": true,
+        "files.trimFinalNewlines": true,
+        // Default folder new terminals open in - and therefore where `claude`
+        // and `agy` land by default. The Explorer file tree still shows
+        // /workspace (workspaceFolder, below) so the sandbox repo itself
+        // stays easy to get to; this only changes the terminal's starting cwd.
+        "terminal.integrated.cwd": "/scratchpad"
+      }
+    }
+  },
+  "remoteUser": "vscode",
+  // This array is regenerated by scripts/link-folder.py (core entries defined
+  // there in CORE_MOUNTS, followed by whatever's enabled in links/registry.json).
+  // Don't hand-edit the list below - edit CORE_MOUNTS in the script instead,
+  // or use `link-folder.py add/remove/enable/disable/ro/rw` for dynamic links.
+  "mounts": [
+    "source=${localEnv:HOME}/.gitconfig,target=/home/vscode/.gitconfig,type=bind,readonly",
+    "source=${localWorkspaceFolder}/.devcontainer,target=/workspace/.devcontainer,type=bind,readonly",
+    "source=${localWorkspaceFolder}/.git/config,target=/workspace/.git/config,type=bind,readonly",
+    "source=${localWorkspaceFolder}/.git/hooks,target=/workspace/.git/hooks,type=bind,readonly",
+    "source=devc-${localWorkspaceFolderBasename}-bashhistory-${devcontainerId},target=/commandhistory,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-config-${devcontainerId},target=/home/vscode/.claude,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-gh-${devcontainerId},target=/home/vscode/.config/gh,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-multica-${devcontainerId},target=/home/vscode/.multica,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-gemini-${devcontainerId},target=/home/vscode/.gemini,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-cliproxy-${devcontainerId},target=/home/vscode/.cli-proxy-api,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-omniroute-${devcontainerId},target=/home/vscode/.omniroute,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-aistudio2api-${devcontainerId},target=/home/vscode/.aistudio2api,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-geminiweb-${devcontainerId},target=/home/vscode/.geminiweb,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-kimi-${devcontainerId},target=/home/vscode/.kimi-code,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-grok-${devcontainerId},target=/home/vscode/.grok,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-kiro-${devcontainerId},target=/home/vscode/.kiro,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-kiro-data-${devcontainerId},target=/home/vscode/.local/share/kiro-cli,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-vibe-${devcontainerId},target=/home/vscode/.vibe,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-cursor-${devcontainerId},target=/home/vscode/.cursor,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-trae-${devcontainerId},target=/home/vscode/.trae,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-qoder-cli-${devcontainerId},target=/home/vscode/.config/qoder-cli,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-qoder-ide-${devcontainerId},target=/home/vscode/.config/Qoder,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-qoder-ide-data-${devcontainerId},target=/home/vscode/.qoder,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-trae-ide-${devcontainerId},target=/home/vscode/.config/Trae,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-openwork-${devcontainerId},target=/home/vscode/.config/com.differentai.openwork,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-openwork-config-${devcontainerId},target=/home/vscode/.config/openwork,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-openwork-data-${devcontainerId},target=/home/vscode/.openwork,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-opencode-config-${devcontainerId},target=/home/vscode/.config/opencode,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-opencode-data-${devcontainerId},target=/home/vscode/.local/share/opencode,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-t3-code-config-${devcontainerId},target=/home/vscode/.config/t3code-v2,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-t3-code-data-${devcontainerId},target=/home/vscode/.t3,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-keyrings-${devcontainerId},target=/home/vscode/.local/share/keyrings,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-strix-${devcontainerId},target=/home/vscode/.strix,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-decepticon-${devcontainerId},target=/home/vscode/.decepticon,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-vpn-${devcontainerId},target=/home/vscode/.riseup-vpn,type=volume",
+    "source=${localWorkspaceFolder}/shared,target=/shared,type=bind",
+    "source=${localWorkspaceFolder}/secrets,target=/secrets,type=bind,readonly",
+    "source=${localWorkspaceFolder}/scratchpad,target=/scratchpad,type=bind"
+  ],
+  "containerEnv": {
+    "NODE_OPTIONS": "--max-old-space-size=4096",
+    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
+    "POWERLEVEL9K_DISABLE_GITSTATUS": "true",
+    "GIT_CONFIG_GLOBAL": "/home/vscode/.gitconfig.local",
+    "UV_LINK_MODE": "copy",
+    "NPM_CONFIG_IGNORE_SCRIPTS": "true",
+    "NPM_CONFIG_AUDIT": "true",
+    "NPM_CONFIG_FUND": "false",
+    "NPM_CONFIG_SAVE_EXACT": "true",
+    "NPM_CONFIG_UPDATE_NOTIFIER": "false",
+    "NPM_CONFIG_MINIMUM_RELEASE_AGE": "1440",
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+    // ---- Privacy: telemetry / training opt-outs for the agent CLIs ----
+    // Universal standards first (honored by many Node/Rust/Python CLIs and
+    // toolkits). Note: Trae does NOT read DO_NOT_TRACK. The Trae IDE (intl/SG
+    // desktop build, /opt/trae-ide) is hardened three ways: scripts/desktop-ctl.sh (trae-ide.conf)
+    // seeds ~/.config/Trae/User/settings.json with "telemetry.telemetryLevel": "off"
+    // and "trae.telemetry.enabled": false, the account-level Privacy Mode at
+    // https://docs.trae.ai/ide/privacy-mode (only effective while logged in;
+    // chats/code snippets are then not used for analytics, product improvement
+    // or model training; codebase embeddings are uploaded regardless - disable
+    // indexing in IDE settings for sensitive repos), and the sentinel blocks
+    // the known telemetry hosts (see the "trae-ide" entry in
+    // .devcontainer/sentinel/egress.yaml).
+    "DO_NOT_TRACK": "1",
+    "OTEL_SDK_DISABLED": "true",
+    "ANONYMIZED_TELEMETRY": "false",
+    "SCARF_NO_ANALYTICS": "true",
+    "HF_HUB_DISABLE_TELEMETRY": "1",
+    "DISABLE_TELEMETRY": "1",
+    "DISABLE_ERROR_REPORTING": "1",
+    // Claude Code (Anthropic) - any non-empty value enables these opt-outs
+    // (https://code.claude.com/docs/en/data-usage)
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "DISABLE_FEEDBACK_COMMAND": "1",
+    "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
+    "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
+    // Kimi Code CLI (https://www.kimi.com/code/docs/en/kimi-code-cli/configuration/env-vars.html)
+    "KIMI_DISABLE_TELEMETRY": "1",
+    // Kiro CLI (also listed in the sentinel kiro entry's comments)
+    "KIRO_DISABLE_TELEMETRY": "1",
+    // Gemini CLI (https://geminicli.com/docs/cli/telemetry/)
+    "GEMINI_TELEMETRY_ENABLED": "false",
+    // Qwen Code (https://qwenlm.github.io/qwen-code-docs/en/developers/development/telemetry/)
+    "QWEN_TELEMETRY_ENABLED": "false",
+    // Mistral Vibe CLI - VIBE_<KEY> overrides top-level config.toml keys
+    // (https://docs.mistral.ai/vibe/code/cli/configuration-reference)
+    "VIBE_ENABLE_TELEMETRY": "false",
+    "VIBE_ENABLE_UPDATE_CHECKS": "false",
+    // Aider (https://aider.chat/docs/config/options.html)
+    "AIDER_ANALYTICS": "false",
+    // Goose / Block (https://goose-docs.ai/docs/guides/config-files/)
+    "GOOSE_TELEMETRY_ENABLED": "false",
+    // OpenCode & OpenWork - no CLI/desktop telemetry; block startup update & models.dev
+    "OPENCODE_DISABLE_AUTOUPDATE": "1",
+    "OPENCODE_DISABLE_MODELS_FETCH": "1",
+    "OPENWORK_DESKTOP_SENTRY_DISABLED": "1",
+    "OPENWORK_GOOGLE_WORKSPACE_ALLOW_PLAINTEXT_VAULT": "1",
+    // Kilo Code (https://kilo.ai/docs/getting-started/settings/product-telemetry)
+    "KILO_TELEMETRY_LEVEL": "off",
+    // Crush / Charmbracelet (https://charm.land)
+    "CRUSH_DISABLE_METRICS": "1",
+    // Continue CLI (https://github.com/continuedev/continue/issues/2082)
+    "CONTINUE_CLI_ENABLE_TELEMETRY": "0",
+    // Atomic Agent
+    "ATOMIC_AGENT_ANALYTICS": "off",
+    // AWS Blocks / Amazon Q / AWS Transform CLI
+    "AWS_BLOCKS_DISABLE_TELEMETRY": "1",
+    "ATX_DISABLE_TELEMETRY": "true",
+    // GitHub CLI (https://docs.github.com/en/github-cli/github-cli/github-cli-telemetry)
+    "GH_TELEMETRY": "false",
+    // Glassgate: traffic reaches the pure-Rust transparent proxy via an
+    // isolated iptables chain (EGRESS_SENTINEL), not via HTTP_PROXY env vars.
+    // SSL_CERT_FILE and NODE_EXTRA_CA_CERTS ensure TLS clients trust the
+    // Glassgate Local CA automatically.
+    // Put multica's per-task workspaces alongside the other agents' working
+    // dirs instead of ~/multica_workspaces, so all three follow one convention
+    // and their output is visible on the host.
+    "QODER_CONFIG_DIR": "/home/vscode/.config/qoder-cli",
+    "MULTICA_WORKSPACES_ROOT": "/scratchpad/multica",
+    // Without this the device name defaults to the container hostname, which is
+    // a fresh random ID every rebuild - so multica registered a brand new pair
+    // of runtimes each time and the old ones piled up offline. A stable name
+    // makes it reuse the same records instead.
+    "MULTICA_DAEMON_DEVICE_NAME": "${localWorkspaceFolderBasename}",
+    "SSL_CERT_FILE": "/etc/ssl/certs/ca-certificates.crt",
+    "NODE_EXTRA_CA_CERTS": "/etc/ssl/certs/ca-certificates.crt",
+    // Default GUI browser on the virtual display (:99) for xdg-open / OAuth flows.
+    "BROWSER": "/workspace/scripts/desktop-browser.sh",
+    // Set to "1" by `devc up`/`rebuild` only when Claude Code is pinned (see
+    // .devcontainer/claude-version). post_install.py turns this into
+    // DISABLE_AUTOUPDATER in settings.json - the only supported way to disable
+    // Claude's auto-updater, since there is no boolean settings key for it.
+    // Kept as our own name so Claude never reads an ambiguous empty value.
+    "CLAUDE_DISABLE_AUTOUPDATE": "${localEnv:CLAUDE_DISABLE_AUTOUPDATE:}",
+    // Host-side published port for the CLIProxyAPI gateway (see "appPort" above).
+    // The gateway listens on 8317 inside the container; resolved at container
+    // creation to the first available host loopback port starting at 8317.
+    "CLIPROXY_HOST_PORT": "${localEnv:CLIPROXY_HOST_PORT:8317}",
+    // Host-side published port for the OmniRoute gateway (see "appPort" above).
+    // Same role as CLIPROXY_HOST_PORT: the gateway listens on 20128 inside the
+    // container and this is only so the startup banner prints the URL you
+    // actually open from the host browser. Keep it in sync with "appPort".
+    //
+    // DATA_DIR is deliberately NOT set here. OmniRoute reads that generic name
+    // for its state dir, and ~/.omniroute (the named volume) is already its
+    // default once the directory exists - setting a variable that plain would
+    // risk colliding with unrelated tools in every shell.
+    "OMNIROUTE_HOST_PORT": "20128",
+    // Host-side published port for the AIStudio2API gateway (see "appPort" above).
+    "AISTUDIO2API_HOST_PORT": "2048",
+    "GEMINIWEB_HOST_PORT": "8007",
+    "SENTINEL_UI_HOST_PORT": "8090",
+    // Default virtual X11 display provided by scripts/display-ctl.sh (Xvfb + noVNC).
+    "DISPLAY": ":99"
+  },
+  "remoteEnv": {
+    "CLAUDE_CODE_OAUTH_TOKEN": "${localEnv:CLAUDE_CODE_OAUTH_TOKEN:}",
+    "ANTHROPIC_API_KEY": "${localEnv:ANTHROPIC_API_KEY:}"
+  },
+  "initializeCommand": "test -f \"$HOME/.gitconfig\" || touch \"$HOME/.gitconfig\"; mkdir -p \"${localWorkspaceFolder}/secrets\" \"${localWorkspaceFolder}/shared/captures\" \"${localWorkspaceFolder}/shared/logs\" \"${localWorkspaceFolder}/scratchpad/claude\" \"${localWorkspaceFolder}/scratchpad/agy\" \"${localWorkspaceFolder}/scratchpad/common\" \"${localWorkspaceFolder}/scratchpad/multica\" \"${localWorkspaceFolder}/scratchpad/cliproxy/logs\" \"${localWorkspaceFolder}/scratchpad/cliproxy/backup\" \"${localWorkspaceFolder}/scratchpad/omniroute/logs\" \"${localWorkspaceFolder}/scratchpad/omniroute/backup\" \"${localWorkspaceFolder}/scratchpad/aistudio2api/logs\" \"${localWorkspaceFolder}/scratchpad/aistudio2api/backup\" \"${localWorkspaceFolder}/scratchpad/geminiweb/logs\" \"${localWorkspaceFolder}/scratchpad/geminiweb/backup\" \"${localWorkspaceFolder}/scratchpad/kimi/logs\" \"${localWorkspaceFolder}/scratchpad/kimi/backup\" \"${localWorkspaceFolder}/scratchpad/grok/logs\" \"${localWorkspaceFolder}/scratchpad/grok/backup\" \"${localWorkspaceFolder}/scratchpad/kiro/logs\" \"${localWorkspaceFolder}/scratchpad/kiro/backup\" \"${localWorkspaceFolder}/scratchpad/vibe/logs\" \"${localWorkspaceFolder}/scratchpad/vibe/backup\" \"${localWorkspaceFolder}/scratchpad/cursor/logs\" \"${localWorkspaceFolder}/scratchpad/cursor/backup\" \"${localWorkspaceFolder}/scratchpad/qoder-cli/logs\" \"${localWorkspaceFolder}/scratchpad/qoder-cli/backup\" \"${localWorkspaceFolder}/scratchpad/qoder-ide/logs\" \"${localWorkspaceFolder}/scratchpad/qoder-ide/backup\" \"${localWorkspaceFolder}/scratchpad/trae/logs\" \"${localWorkspaceFolder}/scratchpad/trae/backup\" \"${localWorkspaceFolder}/scratchpad/openwork/logs\" \"${localWorkspaceFolder}/scratchpad/openwork/backup\" \"${localWorkspaceFolder}/scratchpad/t3-code/logs\" \"${localWorkspaceFolder}/scratchpad/t3-code/backup\" \"${localWorkspaceFolder}/scratchpad/strix/logs\" \"${localWorkspaceFolder}/scratchpad/strix/backup\" \"${localWorkspaceFolder}/scratchpad/decepticon/logs\" \"${localWorkspaceFolder}/scratchpad/decepticon/backup\" \"${localWorkspaceFolder}/scratchpad/vpn/logs\" \"${localWorkspaceFolder}/scratchpad/vpn/backup\" \"${localWorkspaceFolder}/links\" \"${localWorkspaceFolder}/startup.d\"",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind,consistency=delegated",
+  "workspaceFolder": "/workspace",
+  "postCreateCommand": "uv run --no-project /opt/post_install.py",
+  // Runs on every container start (not just create). Starts sentinel + the
+  // multica daemon, then anything in startup.d/ - see .devcontainer/startup.sh.
+  "postStartCommand": "bash /workspace/.devcontainer/startup.sh"
+}

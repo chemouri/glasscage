@@ -1,0 +1,698 @@
+#!/bin/bash
+# Control script for the Gemini-Web2API "AI Gateway" + WebUI, which exposes
+# consumer Gemini Web sessions as OpenAI, Anthropic, and Gemini compatible API
+# endpoints.
+#
+# Runs INSIDE the devcontainer (it's on the writable /workspace bind mount).
+# Called on every container start by startup.d/29-geminiweb.sh, and by hand
+# via `devc geminiweb <cmd>`. Everything here is idempotent - safe to re-run.
+#
+# Same shape as cliproxy-ctl.sh and omniroute-ctl.sh:
+#   - One state dir on a named volume (~/.geminiweb)
+#   - One scratchpad folder for logs + backups (/scratchpad/gemini-web2api)
+#   - A 60s background sync loop that doubles as an auto-healing watchdog
+#   - WAL-safe SQLite backups for runtime databases (prompts, requests, states)
+#   - Published host-loopback-only on :8007
+set -uo pipefail
+
+STATE_DIR="${GEMINIWEB_STATE_DIR:-$HOME/.geminiweb}"
+ENV_FILE="$STATE_DIR/.env"
+AUTH_DIR="$STATE_DIR/auth"
+RUNTIME_DIR="$STATE_DIR/runtime"
+
+LOG_DIR="${GEMINIWEB_LOG_DIR:-/shared/logs}"
+PID_FILE="$LOG_DIR/gemini-web2api.pid"
+LOG_FILE="$LOG_DIR/gemini-web2api.log"
+SYNC_PID_FILE="$LOG_DIR/gemini-web2api-sync.pid"
+HEAL_LOG="$LOG_DIR/gemini-web2api-heal.log"
+
+SCRATCH_DIR="${GEMINIWEB_SCRATCH_DIR:-/scratchpad/gemini-web2api}"
+BACKUP_DIR="$SCRATCH_DIR/backup"
+GW_LOG_DIR="$SCRATCH_DIR/logs"
+
+PORT="${GEMINIWEB_PORT:-8007}"
+HOST_PORT="${GEMINIWEB_HOST_PORT:-$PORT}"
+PREVIEW_PORT="${GEMINIWEB_PREVIEW_PORT:-2050}"
+
+UI_URL_HOST="http://127.0.0.1:${HOST_PORT}"
+PREVIEW_URL_HOST="http://127.0.0.1:${PREVIEW_PORT}"
+API_BASE_HOST="http://127.0.0.1:${HOST_PORT}"
+API_BASE_LOCAL="http://127.0.0.1:${PORT}"
+
+SYNC_INTERVAL="${GEMINIWEB_SYNC_INTERVAL:-60}"
+HEAL="${GEMINIWEB_HEAL:-1}"
+HEAL_MAX="${GEMINIWEB_HEAL_MAX:-5}"
+HEAL_STABLE="${GEMINIWEB_HEAL_STABLE:-10}"
+
+BIN_INSTALL="$HOME/.local/bin/gemini-web2api"
+BIN="$(command -v gemini-web2api 2>/dev/null || true)"
+[ -n "$BIN" ] || BIN="$BIN_INSTALL"
+
+REPO="Mag1cFall/Gemini-Web2API"
+NEW_KEY=0
+
+info()  { echo "[geminiweb] $*"; }
+warn()  { echo "[geminiweb] WARN: $*" >&2; }
+err()   { echo "[geminiweb] ERROR: $*" >&2; }
+
+gen_key() {
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex 32
+  else
+    tr -dc 'a-f0-9' </dev/urandom | head -c 64
+  fi
+}
+
+gen_password() {
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24
+  else
+    tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24
+  fi
+}
+
+ensure_dirs() {
+  mkdir -p "$STATE_DIR" "$AUTH_DIR" "$RUNTIME_DIR" "$LOG_DIR" "$SCRATCH_DIR" "$BACKUP_DIR" "$GW_LOG_DIR"
+}
+
+latest_tag() {
+  curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null \
+    | jq -r '.tag_name' 2>/dev/null
+}
+
+bin_version() {
+  local v=""
+  if [ -x "$BIN" ]; then
+    v="$(strings "$BIN" 2>/dev/null | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+  fi
+  echo "${v:-unknown}"
+}
+
+install_version() {
+  local target_tag="${1:-}" arch tag ver tmp found url
+  case "$(dpkg --print-architecture)" in
+    amd64) arch="linux-amd64" ;;
+    arm64) arch="linux-arm64" ;;
+    *) err "unsupported architecture: $(dpkg --print-architecture)"; return 1 ;;
+  esac
+
+  tag="$target_tag"
+  if [ -z "$tag" ]; then
+    tag="$(latest_tag)"
+  fi
+  if [ -z "$tag" ] || [ "$tag" = "null" ]; then
+    err "could not resolve release tag from GitHub"
+    return 1
+  fi
+  [[ "$tag" == v* ]] || tag="v$tag"
+  ver="${tag#v}"
+
+  tmp="$(mktemp -d)"
+  url="https://github.com/$REPO/releases/download/${tag}/gemini-web2api-${tag}-${arch}.tar.gz"
+  info "downloading $url ..."
+  if ! curl -fsSL "$url" | tar -xz -C "$tmp"; then
+    err "download failed: $url"
+    rm -rf "$tmp"
+    return 1
+  fi
+
+  found="$(find "$tmp" -maxdepth 2 -type f -name gemini-web2api | head -1)"
+  if [ -z "$found" ]; then
+    err "no gemini-web2api binary found inside release archive"
+    rm -rf "$tmp"
+    return 1
+  fi
+
+  mkdir -p "$(dirname "$BIN_INSTALL")"
+  install -m 0755 "$found" "$BIN_INSTALL"
+  rm -rf "$tmp"
+  BIN="$BIN_INSTALL"
+  echo "$tag"
+}
+
+ensure_binary() {
+  if [ -x "$BIN" ]; then
+    return 0
+  fi
+  info "binary not found at $BIN - installing latest release..."
+  install_version >/dev/null || return 1
+}
+
+do_backup() {
+  ensure_dirs
+  # 1. Back up .env
+  if [ -f "$ENV_FILE" ]; then
+    cp -f "$ENV_FILE" "$BACKUP_DIR/.env"
+    chmod 600 "$BACKUP_DIR/.env" 2>/dev/null || true
+  fi
+  # 2. Back up auth directory (account status, tokens, leases)
+  if [ -d "$AUTH_DIR" ]; then
+    mkdir -p "$BACKUP_DIR/auth"
+    cp -a "$AUTH_DIR/." "$BACKUP_DIR/auth/" 2>/dev/null || true
+  fi
+  # 3. Back up admin-sessions.json
+  if [ -f "$RUNTIME_DIR/admin-sessions.json" ]; then
+    mkdir -p "$BACKUP_DIR/runtime"
+    cp -f "$RUNTIME_DIR/admin-sessions.json" "$BACKUP_DIR/runtime/admin-sessions.json" 2>/dev/null || true
+  fi
+  # 4. Back up SQLite databases safely (WAL-safe backup via sqlite3 if available)
+  if [ -d "$RUNTIME_DIR" ]; then
+    mkdir -p "$BACKUP_DIR/runtime"
+    for db in "$RUNTIME_DIR"/*.db; do
+      [ -f "$db" ] || continue
+      local db_name
+      db_name="$(basename "$db")"
+      if command -v sqlite3 >/dev/null 2>&1; then
+        sqlite3 "$db" ".backup '$BACKUP_DIR/runtime/$db_name'" 2>/dev/null || cp -f "$db" "$BACKUP_DIR/runtime/$db_name"
+      else
+        cp -f "$db" "$BACKUP_DIR/runtime/$db_name"
+      fi
+    done
+  fi
+}
+
+do_restore() {
+  # Per-asset source selection. The scratchpad auto-backup is normally the
+  # fresher copy, but after a workspace move it is empty while secrets/
+  # carries the user-copied seed - so prefer whichever source actually has
+  # content for each asset instead of trusting one directory wholesale.
+  # Two secret names are supported: the current "geminiweb" and the legacy
+  # "gemini-web2api" from before the rename.
+  local env_src="" auth_src="" secrets_dir=""
+  if [ -f "$BACKUP_DIR/.env" ]; then
+    env_src="$BACKUP_DIR/.env"
+  elif [ -f "/secrets/geminiweb/.env" ]; then
+    env_src="/secrets/geminiweb/.env"; secrets_dir="/secrets/geminiweb"
+  elif [ -f "/secrets/gemini-web2api/.env" ]; then
+    env_src="/secrets/gemini-web2api/.env"; secrets_dir="/secrets/gemini-web2api"
+  fi
+  [ -n "$secrets_dir" ] || { [ -d "/secrets/geminiweb" ] && secrets_dir="/secrets/geminiweb"; }
+  [ -n "$secrets_dir" ] || { [ -d "/secrets/gemini-web2api" ] && secrets_dir="/secrets/gemini-web2api"; }
+  if [ -d "$BACKUP_DIR/auth" ] && [ -n "$(ls -A "$BACKUP_DIR/auth" 2>/dev/null)" ]; then
+    auth_src="$BACKUP_DIR/auth"
+  elif [ -n "$secrets_dir" ] && [ -d "$secrets_dir/auth" ] && [ -n "$(ls -A "$secrets_dir/auth" 2>/dev/null)" ]; then
+    auth_src="$secrets_dir/auth"
+  fi
+  if [ -z "$env_src" ] && [ -z "$auth_src" ]; then
+    return 1
+  fi
+  ensure_dirs
+  if [ -n "$env_src" ]; then
+    cp -f "$env_src" "$ENV_FILE"
+    chmod 600 "$ENV_FILE" 2>/dev/null || true
+  fi
+  if [ -n "$auth_src" ]; then
+    mkdir -p "$AUTH_DIR"
+    cp -a "$auth_src/." "$AUTH_DIR/" 2>/dev/null || true
+  fi
+  if [ -d "$BACKUP_DIR/runtime" ]; then
+    mkdir -p "$RUNTIME_DIR"
+    cp -a "$BACKUP_DIR/runtime/." "$RUNTIME_DIR/" 2>/dev/null || true
+  fi
+  return 0
+}
+
+ensure_config() {
+  ensure_dirs
+  if [ ! -f "$ENV_FILE" ]; then
+    do_restore >/dev/null 2>&1 || true
+  fi
+
+  if [ ! -f "$ENV_FILE" ]; then
+    local pkey akey
+    pkey="$(gen_key)"
+    akey="$(gen_password)"
+    NEW_KEY=1
+    cat << EOF > "$ENV_FILE"
+PROXY_API_KEY=$pkey
+ADMIN_AUTH_ENABLED=true
+ADMIN_PASSWORD=$akey
+LISTEN_ADDR=0.0.0.0:$PORT
+EOF
+    chmod 600 "$ENV_FILE"
+    info "seeded fresh config at $ENV_FILE"
+  fi
+
+  # Ensure LISTEN_ADDR is bound to 0.0.0.0
+  if ! grep -q "^LISTEN_ADDR=" "$ENV_FILE"; then
+    echo "LISTEN_ADDR=0.0.0.0:$PORT" >> "$ENV_FILE"
+  else
+    sed -i "s|^LISTEN_ADDR=.*|LISTEN_ADDR=0.0.0.0:$PORT|" "$ENV_FILE"
+  fi
+
+  do_backup >/dev/null 2>&1 || true
+}
+
+sync_running() {
+  local pid
+  [ -f "$SYNC_PID_FILE" ] || return 1
+  pid="$(cat "$SYNC_PID_FILE" 2>/dev/null)"
+  [ -n "$pid" ] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  grep -qa -- "__sync-loop" "/proc/$pid/cmdline" 2>/dev/null
+}
+
+start_sync() {
+  case "$SYNC_INTERVAL" in ''|*[!0-9]*) return 0 ;; esac
+  [ "$SYNC_INTERVAL" -gt 0 ] || return 0
+  sync_running && return 0
+  ensure_dirs
+  if command -v setsid >/dev/null 2>&1; then
+    setsid "$0" __sync-loop >/dev/null 2>&1 &
+  else
+    nohup "$0" __sync-loop >/dev/null 2>&1 &
+  fi
+}
+
+stop_sync() {
+  if sync_running; then
+    kill "$(cat "$SYNC_PID_FILE" 2>/dev/null)" 2>/dev/null || true
+  fi
+  rm -f "$SYNC_PID_FILE"
+}
+
+heal_log() {
+  printf '[%s] %s\n' "$(date -Is 2>/dev/null || date)" "$*" >> "$HEAL_LOG" 2>/dev/null || true
+}
+
+cmd_sync_loop() {
+  local restarts=0 stable=0
+  ensure_dirs
+  echo $$ > "$SYNC_PID_FILE"
+  trap 'rm -f "$SYNC_PID_FILE"' EXIT
+  while sleep "$SYNC_INTERVAL"; do
+    do_backup >/dev/null 2>&1 || true
+    [ "$HEAL" = "1" ] || continue
+    if is_running; then
+      stable=$((stable + 1))
+      if [ "$stable" -ge "$HEAL_STABLE" ] && [ "$restarts" -gt 0 ]; then
+        heal_log "stable for $stable checks - restart budget reset"
+        restarts=0
+      fi
+      continue
+    fi
+    stable=0
+    if [ "$restarts" -ge "$HEAL_MAX" ]; then
+      continue
+    fi
+    restarts=$((restarts + 1))
+    heal_log "gateway is down - restarting (attempt $restarts/$HEAL_MAX)"
+    if do_launch >>"$HEAL_LOG" 2>&1; then
+      heal_log "restarted, pid $(cat "$PID_FILE" 2>/dev/null)"
+    elif [ "$restarts" -ge "$HEAL_MAX" ]; then
+      heal_log "gave up after $HEAL_MAX attempts - see $LOG_FILE, then run 'devc geminiweb start'"
+    fi
+  done
+}
+
+is_running() {
+  if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE" 2>/dev/null)" 2>/dev/null; then
+    return 0
+  fi
+  pgrep -f "gemini-web2api.*-listen" >/dev/null 2>&1
+}
+
+ensure_camoufox_policies() {
+  local pdir="$RUNTIME_DIR/camoufox/distribution"
+  local pfile="$pdir/policies.json"
+  [ -d "$RUNTIME_DIR/camoufox" ] || return 0
+  mkdir -p "$pdir"
+  python3 - "$pfile" <<'PY' 2>/dev/null || true
+import json, os, sys
+
+pfile = sys.argv[1]
+ca_candidates = [
+    "/usr/local/share/ca-certificates/glassgate-ca.crt",
+    "/usr/local/share/ca-certificates/glassgate-host-ca.crt",
+    "/usr/local/share/ca-certificates/egress-sentinel-ca.crt",
+    "/usr/local/share/ca-certificates/egress-sentinel-host-ca.crt",
+]
+certs = [c for c in ca_candidates if os.path.isfile(c)] or ca_candidates
+
+data = {}
+if os.path.isfile(pfile):
+    try:
+        with open(pfile, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        data = {}
+
+policies = data.setdefault("policies", {})
+want = {"ImportEnterpriseRoots": True, "Install": certs}
+if policies.get("Certificates") != want:
+    policies["Certificates"] = want
+    with open(pfile, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+PY
+}
+
+fix_runtime_exec_bits() {
+  [ -d "$RUNTIME_DIR" ] || return 0
+  local f fixed=0 magic
+  while IFS= read -r -d '' f; do
+    magic="$(head -c 4 "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+    if [ "$magic" = "7f454c46" ] && [ ! -x "$f" ]; then
+      chmod u+x "$f" 2>/dev/null && fixed=$((fixed + 1))
+    fi
+  done < <(find "$RUNTIME_DIR" -type f -size +8k -print0 2>/dev/null)
+  [ "$fixed" -gt 0 ] && info "restored exec bit on $fixed runtime binar(y/ies) under $RUNTIME_DIR"
+  return 0
+}
+
+do_launch() {
+  ensure_binary || return 1
+  ensure_dirs
+  ensure_camoufox_policies
+  fix_runtime_exec_bits
+  export DISPLAY="${DISPLAY:-:99}"
+  ( cd "$STATE_DIR" && exec nohup "$BIN" -open-ui=false -listen "0.0.0.0:$PORT" >>"$LOG_FILE" 2>&1 ) &
+  echo $! > "$PID_FILE"
+  sleep 1
+  if is_running; then
+    info "started (pid $(cat "$PID_FILE" 2>/dev/null)) on :$PORT"
+    # Auto-start generation service so /v1/chat/completions is immediately ready
+    sleep 1
+    local session_file="$RUNTIME_DIR/admin-sessions.json"
+    local token=""
+    [ -f "$session_file" ] && token="$(grep -o '"token":"[^"]*"' "$session_file" | head -1 | cut -d'"' -f4)"
+    if [ -n "$token" ]; then
+      curl -s -X POST -H "Cookie: aistudio_admin=$token" "http://127.0.0.1:$PORT/api/control/start" >/dev/null 2>&1 || true
+    else
+      curl -s -X POST "http://127.0.0.1:$PORT/api/control/start" >/dev/null 2>&1 || true
+    fi
+    start_sync
+  else
+    warn "gateway exited immediately - see $LOG_FILE"
+    return 1
+  fi
+}
+
+do_stop() {
+  do_backup >/dev/null 2>&1 || true
+  stop_sync
+  local pid=""
+  [ -f "$PID_FILE" ] && pid="$(cat "$PID_FILE" 2>/dev/null)"
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    kill "$pid" 2>/dev/null || true
+  fi
+  pkill -f "gemini-web2api.*-listen" 2>/dev/null || true
+  rm -f "$PID_FILE"
+}
+
+print_banner() {
+  local pkey="?" apass="?"
+  if [ -f "$ENV_FILE" ]; then
+    pkey="$(grep -E '^PROXY_API_KEY=' "$ENV_FILE" | cut -d= -f2-)"
+    apass="$(grep -E '^ADMIN_PASSWORD=' "$ENV_FILE" | cut -d= -f2-)"
+  fi
+  local accounts=0
+  if [ -d "$AUTH_DIR" ]; then
+    accounts=$(find "$AUTH_DIR" -mindepth 1 -maxdepth 1 -type d ! -name '.*' 2>/dev/null | wc -l)
+  fi
+  info "Gemini-Web2API Gateway on :$PORT (host :$HOST_PORT) - Consumer Gemini Web to OpenAI/Claude/Gemini API."
+  info "Management UI (host browser): $UI_URL_HOST"
+  info "API base - from host        : $API_BASE_HOST/v1"
+  info "API base - in the container : $API_BASE_LOCAL/v1   (from host: $API_BASE_HOST/v1, point agents here)"
+  info "Admin password (WebUI)      : $apass"
+  info "Client API key (LLM calls)  : $pkey"
+  info "Accounts configured         : $accounts"
+  info "Config backup               : $BACKUP_DIR   (survives rebuild)"
+  info "  In the WebUI login with the Admin password. LLM clients send the client API"
+  info "  key as their bearer token (e.g. OpenAI base_url=$API_BASE_HOST/v1)."
+}
+
+cmd_start() {
+  ensure_config || return 1
+  if is_running; then
+    if [ "$NEW_KEY" = "1" ]; then
+      info "new credentials - restarting to adopt them"
+      do_stop
+      do_launch || return 1
+    else
+      info "already running (pid $(cat "$PID_FILE" 2>/dev/null))"
+      start_sync
+    fi
+  else
+    do_launch || return 1
+  fi
+  print_banner
+}
+
+cmd_stop() {
+  if is_running; then
+    info "stopping gateway..."
+    do_stop
+    info "stopped"
+  else
+    info "not running"
+    stop_sync
+  fi
+}
+
+cmd_restart() {
+  info "restarting gateway..."
+  do_stop
+  ensure_config || return 1
+  do_launch || return 1
+  print_banner
+}
+
+cmd_status() {
+  local running=0 pid=""
+  if is_running; then
+    running=1
+    [ -f "$PID_FILE" ] && pid="$(cat "$PID_FILE" 2>/dev/null)"
+    info "running (pid ${pid:-?}) on :$PORT"
+  else
+    info "stopped"
+  fi
+  local ver
+  ver="$(bin_version)"
+  info "version  : $ver"
+  info "state dir: $STATE_DIR"
+  info "config   : $ENV_FILE"
+  info "log      : $LOG_FILE"
+  local accounts=0
+  if [ -d "$AUTH_DIR" ]; then
+    accounts=$(find "$AUTH_DIR" -mindepth 1 -maxdepth 1 -type d ! -name '.*' 2>/dev/null | wc -l)
+  fi
+  info "accounts : $accounts account(s)"
+  info "backup   : $BACKUP_DIR$(sync_running && echo ' [auto-sync + watchdog running]')"
+  [ -s "$HEAL_LOG" ] && info "last heal: $(tail -1 "$HEAL_LOG")"
+  info "UI (host): $UI_URL_HOST"
+  info "API base : $API_BASE_HOST/v1 (host) / $API_BASE_LOCAL/v1 (in-container)"
+  local pkey="" apass=""
+  if [ -f "$ENV_FILE" ]; then
+    pkey="$(grep -E '^PROXY_API_KEY=' "$ENV_FILE" | cut -d= -f2-)"
+    apass="$(grep -E '^ADMIN_PASSWORD=' "$ENV_FILE" | cut -d= -f2-)"
+  fi
+  info "admin pw : ${apass:-?}"
+  info "api key  : ${pkey:-?}"
+}
+
+cmd_key() {
+  if [ -f "$ENV_FILE" ]; then
+    grep -E '^PROXY_API_KEY=' "$ENV_FILE" | cut -d= -f2-
+  else
+    err "no config found at $ENV_FILE - run 'start' first"
+    return 1
+  fi
+}
+
+cmd_password() {
+  if [ -f "$ENV_FILE" ]; then
+    grep -E '^ADMIN_PASSWORD=' "$ENV_FILE" | cut -d= -f2-
+  else
+    err "no config found at $ENV_FILE - run 'start' first"
+    return 1
+  fi
+}
+
+cmd_url() {
+  echo "$UI_URL_HOST"
+}
+
+cmd_rotate() {
+  local pkey akey
+  pkey="$(gen_key)"
+  akey="$(gen_password)"
+  ensure_dirs
+  if [ -f "$ENV_FILE" ]; then
+    sed -i "s|^PROXY_API_KEY=.*|PROXY_API_KEY=$pkey|" "$ENV_FILE"
+    sed -i "s|^ADMIN_PASSWORD=.*|ADMIN_PASSWORD=$akey|" "$ENV_FILE"
+  else
+    ensure_config
+  fi
+  info "rotated PROXY_API_KEY and ADMIN_PASSWORD"
+  do_backup >/dev/null 2>&1 || true
+  if is_running; then
+    info "restarting to adopt rotated credentials"
+    do_stop
+    do_launch || return 1
+  fi
+  print_banner
+}
+
+cmd_update() {
+  local current target ver
+  current="$(bin_version)"
+  target="${1:-}"
+  info "checking for releases (installed: $current)..."
+  ver="$(install_version "$target")" || return 1
+  info "installed $ver"
+  if is_running; then
+    info "restarting to adopt the new binary..."
+    do_stop
+    do_launch || return 1
+    print_banner
+  fi
+}
+
+cmd_version() {
+  local cur lat
+  cur="$(bin_version)"
+  lat="$(latest_tag)"
+  info "installed: $cur"
+  info "latest   : ${lat:-unknown}"
+}
+
+cmd_backup() {
+  ensure_config || return 1
+  do_backup
+  info "backed up state to $BACKUP_DIR"
+  ls -la "$BACKUP_DIR" 2>/dev/null | sed 's/^/[geminiweb]   /'
+}
+
+cmd_restore() {
+  info "restoring from $BACKUP_DIR / secrets..."
+  local was_running=0
+  if is_running; then
+    was_running=1
+    do_stop
+  fi
+  if ! do_restore; then
+    err "restore failed: no backup found in $BACKUP_DIR or /secrets/geminiweb"
+    [ "$was_running" = "1" ] && do_launch
+    return 1
+  fi
+  info "restored successfully"
+  if [ "$was_running" = "1" ]; then
+    do_launch || return 1
+    print_banner
+  fi
+}
+
+cmd_accounts() {
+  if [ ! -d "$AUTH_DIR" ]; then
+    info "no accounts directory found at $AUTH_DIR"
+    return 0
+  fi
+  info "Configured accounts in $AUTH_DIR:"
+  local found=0
+  for d in "$AUTH_DIR"/*; do
+    [ -d "$d" ] || continue
+    local name
+    name="$(basename "$d")"
+    [[ "$name" == .* ]] && continue
+    echo "  - $name"
+    found=1
+  done
+  if [ "$found" -eq 0 ]; then
+    echo "  (none yet - import via WebUI or 'gemini-web2api setup')"
+  fi
+}
+
+cmd_refresh() {
+  local target_account="${1:-}"
+  ensure_dirs
+  local token=""
+  local session_file="$RUNTIME_DIR/admin-sessions.json"
+  if [ -f "$session_file" ]; then
+    token="$(grep -o '"token":"[^"]*"' "$session_file" | head -1 | cut -d'"' -f4)"
+  fi
+
+  local accounts=()
+  if [ -n "$target_account" ]; then
+    accounts=("$target_account")
+  else
+    for d in "$AUTH_DIR"/*; do
+      [ -d "$d" ] || continue
+      local name
+      name="$(basename "$d")"
+      [[ "$name" == .* ]] && continue
+      accounts+=("$name")
+    done
+  fi
+
+  if [ ${#accounts[@]} -eq 0 ]; then
+    info "no accounts found to refresh"
+    return 0
+  fi
+
+  for acct in "${accounts[@]}"; do
+    info "refreshing model catalog for account $acct..."
+    local res
+    if [ -n "$token" ]; then
+      res="$(curl -s -X POST -H "Cookie: aistudio_admin=$token" "http://127.0.0.1:$PORT/api/accounts/$acct/refresh")"
+    else
+      res="$(curl -s -X POST "http://127.0.0.1:$PORT/api/accounts/$acct/refresh")"
+    fi
+    local m_count
+    m_count="$(echo "$res" | grep -o '"models":[0-9]*' | cut -d: -f2)"
+    local tier
+    tier="$(echo "$res" | grep -o '"tier":"[^"]*"' | head -1 | cut -d'"' -f4)"
+    if [ -n "$m_count" ]; then
+      info "refreshed $acct: tier=${tier:-unknown}, models=$m_count"
+    else
+      info "result: $res"
+    fi
+  done
+}
+
+cmd_logs() {
+  local sub="${1:-tail}"
+  case "$sub" in
+    tail)
+      [ -f "$LOG_FILE" ] || { info "no log file at $LOG_FILE yet"; return 0; }
+      tail -f -n 50 "$LOG_FILE"
+      ;;
+    last|dump)
+      [ -f "$LOG_FILE" ] || { info "no log file at $LOG_FILE yet"; return 0; }
+      cat "$LOG_FILE"
+      ;;
+    clean)
+      rm -f "$LOG_FILE"
+      info "cleared $LOG_FILE"
+      ;;
+    *)
+      err "unknown logs subcommand: $sub (tail|last|clean)"
+      return 1
+      ;;
+  esac
+}
+
+case "${1:-}" in
+  start)        cmd_start ;;
+  stop)         cmd_stop ;;
+  restart)      cmd_restart ;;
+  status)       cmd_status ;;
+  key|apikey)   cmd_key ;;
+  pw|password)  cmd_password ;;
+  url)          cmd_url ;;
+  rotate)       cmd_rotate ;;
+  update)       shift; cmd_update "$@" ;;
+  version)      cmd_version ;;
+  backup)       cmd_backup ;;
+  restore)      cmd_restore ;;
+  accounts)     cmd_accounts ;;
+  refresh)      shift; cmd_refresh "$@" ;;
+  logs)         shift; cmd_logs "$@" ;;
+  __sync-loop)  cmd_sync_loop ;;
+  "")           cmd_start ;;
+  *)
+    err "unknown command: $1"
+    echo "Usage: geminiweb-ctl.sh <start|stop|restart|status|key|password|url|rotate|update|version|backup|restore|accounts|refresh|logs>"
+    exit 1
+    ;;
+esac
