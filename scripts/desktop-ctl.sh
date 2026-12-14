@@ -45,7 +45,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APPS_DIR="$SCRIPT_DIR/desktop-apps"
 DISPLAY_NUM="${DISPLAY_NUM:-:99}"
 NOVNC_PORT="${NOVNC_PORT:-7900}"
-NOVNC_URL="http://127.0.0.1:${NOVNC_PORT}/vnc.html"
+NOVNC_HINT="gcage display url  (tokenized noVNC on :${NOVNC_PORT})"
 SYNC_INTERVAL="${DESKTOP_SYNC_INTERVAL:-120}"
 BACKUP_MAX_BYTES="${DESKTOP_BACKUP_MAX_BYTES:-8388608}"
 HEAL="${DESKTOP_HEAL:-1}"
@@ -499,7 +499,7 @@ print_banner() {
   else
     info "process   : not running - 'devc desktop $APP start'"
   fi
-  info "human UI  : $NOVNC_URL"
+  info "human UI  : $NOVNC_HINT"
   [ "$CDP_PORT" != "0" ] && info "automation: CDP $CDP_URL/json/version (loopback only)"
 }
 
@@ -523,7 +523,7 @@ cmd_status() {
     if [ -n "$cdp" ]; then info "CDP       : $CDP_URL/json/version -> $cdp"
     else info "CDP       : $CDP_URL not answering"; fi
   fi
-  info "human UI  : $NOVNC_URL"
+  info "human UI  : $NOVNC_HINT"
   [ -s "$HEAL_LOG" ] && info "last heal : $(tail -1 "$HEAL_LOG")"
   if [ -s "$DESKTOP_CONFIG_DIR/Cookies" ] \
     || [ -s "$DESKTOP_CONFIG_DIR/User/globalStorage/state.vscdb" ] \
@@ -541,20 +541,26 @@ cmd_status() {
 # running and prints the instructions.
 cmd_login() {
   cmd_start || return 1
+  local auth_url=""
+  [ -x "$SCRIPT_DIR/display-ctl.sh" ] && auth_url="$("$SCRIPT_DIR/display-ctl.sh" url 2>/dev/null || true)"
   cat <<EOF
 [desktop:$APP] Sign in inside the app window:
-  1. Open the virtual desktop:  $NOVNC_URL
+  1. Open the virtual desktop:  ${auth_url:-$(printf 'run `gcage display url`')}
      (on your host, the devcontainer publishes this port - same URL, host side)
   2. In the $APP window, use its normal sign-in flow.
 $DESKTOP_LOGIN_NOTE
-  3. Verify with 'devc desktop $APP status'. Automation can drive the same
-     session via CDP $CDP_URL (loopback only; use devc exec/shell from the host).
+  3. Verify with 'gcage desktop $APP status'. Automation can drive the same
+     session via CDP $CDP_URL (loopback only; use gcage exec/shell from the host).
 EOF
   do_backup >/dev/null
 }
 
 cmd_open() {
-  echo "$NOVNC_URL"
+  if [ -x "$SCRIPT_DIR/display-ctl.sh" ]; then
+    "$SCRIPT_DIR/display-ctl.sh" url 2>/dev/null || echo "$NOVNC_HINT"
+  else
+    echo "$NOVNC_HINT"
+  fi
   [ "$CDP_PORT" != "0" ] && echo "$CDP_URL/json/version"
 }
 
@@ -672,7 +678,7 @@ Per app (app = trae-ide today; add more via scripts/desktop-apps/<app>.conf):
   version    print the installed version
   home       print the config and data directories
 
-Endpoints: human UI  $NOVNC_URL
+Endpoints: human UI  $NOVNC_HINT
            automation  CDP on 127.0.0.1:${CDP_PORT:-<per app>} (loopback only)
 EOF
 }

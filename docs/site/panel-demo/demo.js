@@ -27,7 +27,7 @@
       logs: [
         { kind: "good", text: "[gcage] Container running (glasscage-dev, loopback 127.0.0.1 only)" },
         { kind: "good", text: "[glassgate] Active in ENFORCE mode · DNS lockdown ON" },
-        { kind: "out", text: "[display] TigerVNC :99 + noVNC ready at http://127.0.0.1:7900/" }
+        { kind: "out", text: "[display] TigerVNC :99 + noVNC gateway ready (token: gcage display url)" }
       ]
     };
   }
@@ -247,7 +247,7 @@
 
     var rows = el("div", "rows");
     var services = [
-      { name: "Virtual Desktop (TigerVNC + noVNC)", addr: "http://127.0.0.1:7900/", up: state.running && state.desktopRunning, onToggle: function () { state.desktopRunning = !state.desktopRunning; pushLog("out", "[display] Virtual desktop " + (state.desktopRunning ? "started on :99" : "stopped")); saveState("display"); render(); } },
+      { name: "Virtual Desktop (TigerVNC + noVNC)", addr: "127.0.0.1:7900 · gcage display url", up: state.running && state.desktopRunning, onToggle: function () { state.desktopRunning = !state.desktopRunning; pushLog("out", "[display] Virtual desktop " + (state.desktopRunning ? "started on :99" : "stopped")); saveState("display"); render(); } },
       { name: "Egress Inspector Web UI", addr: "http://127.0.0.1:8090", up: state.running && state.sentinelRunning, onToggle: function () { state.sentinelRunning = !state.sentinelRunning; pushLog("out", "[glassgate] Inspector " + (state.sentinelRunning ? "started" : "stopped")); saveState("sentinel"); render(); } },
       { name: "Local API Gateway", addr: "http://127.0.0.1:" + state.gatewayPort + "/", up: state.running && state.tools.gateway, onToggle: function () { state.tools.gateway = !state.tools.gateway; pushLog("out", "[gateway] Local bridge " + (state.tools.gateway ? "enabled" : "disabled")); saveState("gateway"); render(); } }
     ];

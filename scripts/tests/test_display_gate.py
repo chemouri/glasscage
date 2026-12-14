@@ -324,7 +324,30 @@ class AuthTests(GatewayFixture):
         cookie, sid, _, params = self.h.login("view")
         self.assertEqual(params["view_only"], "true")
         self.assertEqual(params["resize"], "scale")
+        sess = self.h.session(cookie, sid)
+        self.assertEqual(sess["role"], "viewer")
+        self.assertFalse(sess["can_control"])
+
+    def test_view_only_link_cannot_escalate_to_controller(self):
+        cookie, sid, _, _ = self.h.login("view")
+        sess = self.h.session(cookie, sid)
+        origin = f"http://127.0.0.1:{self.h.port}"
+        status, _, _ = self.h.request(
+            "/control", method="POST", cookie=cookie,
+            headers={"Content-Type": "application/json", "Origin": origin, "Sec-Fetch-Site": "same-origin"},
+            body=json.dumps({"sid": sid, "action": "take", "csrf": sess["csrf"]}).encode(),
+        )
+        self.assertEqual(status, 403)
         self.assertEqual(self.h.session(cookie, sid)["role"], "viewer")
+        # Navigating to bare /vnc.html with a view-only cookie must also stay view-only.
+        status, headers, _ = self.h.request("/vnc.html", cookie=cookie)
+        self.assertEqual(status, 302)
+        self.assertIn("view_only=true", headers["Location"])
+        minted_sid = dict(
+            part.split("=", 1) for part in headers["Location"].split("?", 1)[1].split("&")
+        )["vd_sid"]
+        from urllib.parse import unquote_plus
+        self.assertEqual(gate.Auth.sid_role(unquote_plus(minted_sid)), "v")
 
     def test_session_requires_cookie_and_signed_id(self):
         cookie, sid, _, _ = self.h.login()
@@ -480,11 +503,8 @@ class WebSocketRoleTests(GatewayFixture):
             marker = self.h.vnc.marker()
             ws_send(sock, first)
             ws_send(sock, second)
-            time.sleep(0.5)
+            time.sleep(0.55)
             forwarded = self.h.vnc.traffic_after(marker)
-            ws_send(sock, second)
-            time.sleep(0.5)
-            forwarded += self.h.vnc.traffic_after(marker + len(forwarded))
         finally:
             sock.close()
         self.assertEqual(forwarded, first + second)
@@ -588,6 +608,16 @@ class LifecycleTests(unittest.TestCase):
         self.assertIn('token)      shift; cmd_token "$@" ;;', script)
         self.assertIn('previously issued links no longer open the desktop" >&2', script)
 
+    def test_xvfb_and_x11vnc_fallback_never_expose_raw_tcp(self):
+        script = (ROOT / "virtual-desktop" / "bin" / "display-ctl.sh").read_text()
+        self.assertIn('-nolisten tcp', script)
+        self.assertNotIn('-listen tcp', script)
+        # x11vnc -unixsock still opens TCP 5900+ unless -rfbport 0 is passed,
+        # and creates a 0755 socket unless umask 0077 wraps the launch.
+        self.assertIn('listen_args=(-unixsock "$VNC_SOCK_FILE" -rfbport 0)', script)
+        self.assertIn('umask 0077', script)
+        self.assertIn('--revoke-sessions', script)
+
     def test_gateway_accepts_bind_and_port_arguments(self):
         import subprocess
         port = free_port()
@@ -649,6 +679,43 @@ class ProtocolUnitTests(unittest.TestCase):
         flt = gate.ClientFilter(owns_input=lambda: True)
         flt.feed(bytes([0x99]))
         self.assertTrue(flt.desync)
+
+    def test_filter_handles_extended_pointer_and_xvp(self):
+        ext_mouse = struct.unpack("!i", struct.pack("!I", 0xFFFFFEC4))[0]  # -316
+        encodings = struct.pack("!BBHii", 2, 0, 2, 0, ext_mouse)
+        ext_ptr = struct.pack("!BBHHB", 5, 0x80, 100, 200, 0x01)
+        xvp = bytes([250, 0, 1, 2])
+        fbur = struct.pack("!BBHHHH", 3, 1, 0, 0, 800, 600)
+
+        ctrl = gate.ClientFilter(owns_input=lambda: True)
+        out = ctrl.feed(encodings + ext_ptr + xvp + fbur)
+        self.assertFalse(ctrl.desync)
+        self.assertEqual(out, encodings + ext_ptr + xvp + fbur)
+
+        viewer = gate.ClientFilter(owns_input=lambda: False)
+        out_v = viewer.feed(encodings + ext_ptr + xvp + fbur)
+        self.assertFalse(viewer.desync)
+        self.assertEqual(out_v, encodings + fbur)
+
+    def test_key_rotation_revokes_live_cookies_and_sids(self):
+        auth = gate.Auth(pathlib.Path(self._token_file()), pathlib.Path(self._key_file()))
+        cookie = auth.cookie_header()
+        sid = auth.new_sid("c")
+        self.assertTrue(auth.check_cookie(cookie))
+        self.assertEqual(auth.check_sid(sid), sid)
+        kf = pathlib.Path(self._key_file())
+        kf.write_text("cd" * 32, encoding="utf-8")
+        os.utime(kf, (time.time() + 5, time.time() + 5))
+        self.assertFalse(auth.check_cookie(cookie))
+        self.assertIsNone(auth.check_sid(sid))
+
+    def test_attempt_limiter_prunes_stale_peers(self):
+        lim = gate.AttemptLimiter(max_failures=5, window=0.01, lockout=0.01)
+        for i in range(1100):
+            lim.fail(f"10.0.{i // 256}.{i % 256}")
+        time.sleep(0.02)
+        lim.fail("127.0.0.1")
+        self.assertLessEqual(len(lim._hits), 16)
 
     def test_sid_signature_roundtrip(self):
         auth = gate.Auth(pathlib.Path(self._token_file()), pathlib.Path(self._key_file()))

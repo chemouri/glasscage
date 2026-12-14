@@ -91,12 +91,33 @@ class Auth:
         self._lock = threading.Lock()
         self._token_mtime = -1.0
         self._token = ""
-        self._key = bytes.fromhex(_read_hex(key_file))
+        self._key_mtime = -1.0
+        self._key = b""
+        self._reload_key()
         if len(self._key) < 32:
             raise SystemExit(f"[gate] missing or short HMAC key ({key_file})")
         self._reload_token()
 
-    # -- token ------------------------------------------------------------- #
+    # -- key & token ------------------------------------------------------- #
+    def _reload_key(self) -> None:
+        """Re-read on mtime change so `display token --revoke-sessions` is live."""
+        try:
+            mtime = self.key_file.stat().st_mtime
+        except OSError:
+            mtime = -1.0
+        with self._lock:
+            if mtime == self._key_mtime:
+                return
+            raw = _read_hex(self.key_file)
+            try:
+                candidate = bytes.fromhex(raw) if raw else b""
+            except ValueError:
+                candidate = b""
+            if len(candidate) >= 32:
+                self._key_mtime = mtime
+                self._key = candidate
+            elif self._key:
+                log("ignored invalid or short HMAC key reload")
     def _reload_token(self) -> None:
         """Re-read on mtime change so `display token --rotate` needs no restart."""
         try:
@@ -122,6 +143,7 @@ class Auth:
 
     # -- derived secrets ---------------------------------------------------- #
     def _mac(self, label: str, value: str) -> str:
+        self._reload_key()
         return hmac.new(self._key, f"vd-gate|{label}|{value}".encode(), hashlib.sha256).hexdigest()
 
     def new_sid(self, role: str = "c") -> str:
@@ -150,31 +172,45 @@ class Auth:
         return self._mac("csrf", sid)
 
     # -- session cookie ----------------------------------------------------- #
-    def cookie_value(self) -> str:
+    def cookie_value(self, role: str = "c") -> str:
         stamp = str(int(time.time() // 3600))
-        return f"v1.{stamp}.{self._mac('cookie', stamp)}"
+        role = "v" if role == "v" else "c"
+        return f"v1.{stamp}.{role}.{self._mac('cookie', f'{stamp}|{role}')}"
 
-    def check_cookie(self, raw_cookie_header: str | None) -> bool:
+    def cookie_role(self, raw_cookie_header: str | None) -> str | None:
         if not raw_cookie_header:
-            return False
+            return None
         for part in raw_cookie_header.split(";"):
             name, _, value = part.strip().partition("=")
             if name != COOKIE_NAME or not value:
                 continue
             pieces = value.split(".")
-            if len(pieces) != 3 or pieces[0] != "v1" or not pieces[1].isdigit():
-                return False
+            if pieces[0] != "v1" or len(pieces) not in (3, 4) or not pieces[1].isdigit():
+                return None
             stamp = int(pieces[1])
             now = int(time.time() // 3600)
             # Valid for the life of the cookie (Max-Age), not just this hour.
             if not (now - self.COOKIE_MAX_AGE // 3600) <= stamp <= now + 1:
-                return False
-            return hmac.compare_digest(pieces[2], self._mac("cookie", pieces[1]))
-        return False
+                return None
+            if len(pieces) == 4:
+                role = pieces[2]
+                if role not in {"c", "v"}:
+                    return None
+                if hmac.compare_digest(pieces[3], self._mac("cookie", f"{pieces[1]}|{role}")):
+                    return role
+                return None
+            # Backwards-compatible check for 3-part cookies minted before role-binding.
+            if hmac.compare_digest(pieces[2], self._mac("cookie", pieces[1])):
+                return "c"
+            return None
+        return None
 
-    def cookie_header(self, *, secure: bool = False) -> str:
+    def check_cookie(self, raw_cookie_header: str | None) -> bool:
+        return self.cookie_role(raw_cookie_header) is not None
+
+    def cookie_header(self, *, role: str = "c", secure: bool = False) -> str:
         parts = [
-            f"{COOKIE_NAME}={self.cookie_value()}",
+            f"{COOKIE_NAME}={self.cookie_value(role)}",
             "HttpOnly",
             "SameSite=Strict",
             "Path=/",
@@ -210,6 +246,7 @@ class AttemptLimiter:
         self._lock = threading.Lock()
         self._hits: dict[str, list[float]] = {}
         self._blocked: dict[str, float] = {}
+        self._last_gc = 0.0
 
     def blocked(self, peer: str) -> bool:
         with self._lock:
@@ -226,6 +263,14 @@ class AttemptLimiter:
         """Record a failure; True when the peer just crossed into lockout."""
         now = time.time()
         with self._lock:
+            if len(self._hits) > 512 or (self._hits and now - self._last_gc >= self.window):
+                self._hits = {
+                    k: [t for t in v if now - t < self.window]
+                    for k, v in self._hits.items()
+                }
+                self._hits = {k: v for k, v in self._hits.items() if v}
+                self._blocked = {k: u for k, u in self._blocked.items() if u > now}
+                self._last_gc = now
             hits = [t for t in self._hits.get(peer, []) if now - t < self.window]
             hits.append(now)
             self._hits[peer] = hits
@@ -386,23 +431,38 @@ class ClientFilter:
     hand-over applies to already connected sessions without a reconnect.
     """
 
-    # message type -> fixed size, or a dict describing a variable tail
-    _FIXED = {0: 20, 3: 10, 4: 8, 5: 6, 150: 10, 255: 12}
-    INPUT_TYPES = frozenset({4, 5, 6, 251, 255})
+    # message type -> fixed size, or handled dynamically in _message_length
+    _FIXED = {0: 20, 3: 10, 4: 8, 150: 10, 250: 4, 255: 12}
+    INPUT_TYPES = frozenset({4, 5, 6, 250, 251, 255})
+    _EXT_MOUSE_ENCODING = -316
 
     def __init__(
         self,
         *,
         owns_input: Callable[[], bool],
         resize_min_interval: float = 0.35,
+        on_deferred_resize: Callable[[bytes], None] | None = None,
     ) -> None:
         self.owns_input = owns_input
         self.resize_min_interval = resize_min_interval
+        self._on_deferred_resize = on_deferred_resize
         self._buf = bytearray()
         self._last_resize = 0.0
+        self._resize_lock = threading.Lock()
+        self._pending_resize: bytes | None = None
+        self._resize_timer: threading.Timer | None = None
+        self._ext_mouse = False
         self.dropped: dict[str, int] = {}
         self.desync = False
         self.last_size: tuple[int, int] | None = None
+
+    def close(self) -> None:
+        with self._resize_lock:
+            timer = self._resize_timer
+            self._resize_timer = None
+            self._pending_resize = None
+        if timer is not None:
+            timer.cancel()
 
     def _drop(self, name: str, count: int) -> None:
         self.dropped[name] = self.dropped.get(name, 0) + count
@@ -426,6 +486,11 @@ class ClientFilter:
                 break
             msg = bytes(self._buf[:length])
             del self._buf[:length]
+            if mtype == 2 and len(msg) >= 4:
+                count = struct.unpack("!H", msg[2:4])[0]
+                encs = struct.unpack(f"!{count}i", msg[4:4 + 4 * count])
+                if self._EXT_MOUSE_ENCODING in encs:
+                    self._ext_mouse = True
             if not self._allowed(mtype, msg):
                 continue
             out += msg
@@ -434,6 +499,10 @@ class ClientFilter:
     def _message_length(self, mtype: int) -> int | None:
         if mtype in self._FIXED:
             return self._FIXED[mtype]
+        if mtype == 5:  # PointerEvent (6 bytes) or ExtendedPointerEvent (7 bytes when bit 7 set)
+            if len(self._buf) < 2:
+                return -1
+            return 7 if (self._ext_mouse and (self._buf[1] & 0x80)) else 6
         if mtype == 2:  # SetEncodings: type+pad+count, then 4*count
             if len(self._buf) < 4:
                 return -1
@@ -454,17 +523,46 @@ class ClientFilter:
             return 8 + 16 * self._buf[6]
         return None
 
+    def _flush_deferred_resize(self) -> None:
+        with self._resize_lock:
+            self._resize_timer = None
+            msg = self._pending_resize
+            self._pending_resize = None
+            if msg is None or not self.owns_input():
+                return
+            self._last_resize = time.time()
+            self.last_size = (struct.unpack("!H", msg[2:4])[0], struct.unpack("!H", msg[4:6])[0])
+        if self._on_deferred_resize is not None:
+            self._on_deferred_resize(msg)
+
     def _allowed(self, mtype: int, msg: bytes) -> bool:
         if mtype in self.INPUT_TYPES and not self.owns_input():
-            self._drop({4: "key", 5: "pointer", 6: "clipboard", 251: "resize", 255: "key"}[mtype], 1)
+            self._drop(
+                {4: "key", 5: "pointer", 6: "clipboard", 250: "xvp", 251: "resize", 255: "key"}[mtype],
+                1,
+            )
             return False
         if mtype == 251:
             now = time.time()
-            if now - self._last_resize < self.resize_min_interval:
-                self._drop("resize-coalesced", 1)
-                return False
-            self._last_resize = now
-            self.last_size = (struct.unpack("!H", msg[2:4])[0], struct.unpack("!H", msg[4:6])[0])
+            with self._resize_lock:
+                elapsed = now - self._last_resize
+                if elapsed < self.resize_min_interval:
+                    self._drop("resize-coalesced", 1)
+                    if self._on_deferred_resize is not None:
+                        self._pending_resize = msg
+                        if self._resize_timer is None:
+                            delay = max(0.01, self.resize_min_interval - elapsed)
+                            t = threading.Timer(delay, self._flush_deferred_resize)
+                            t.daemon = True
+                            self._resize_timer = t
+                            t.start()
+                    return False
+                self._pending_resize = None
+                if self._resize_timer is not None:
+                    self._resize_timer.cancel()
+                    self._resize_timer = None
+                self._last_resize = now
+                self.last_size = (struct.unpack("!H", msg[2:4])[0], struct.unpack("!H", msg[4:6])[0])
         return True
 
 
@@ -571,6 +669,25 @@ class Gate:
         self.limiter = AttemptLimiter()
         self.lease = Lease()
         self.stats = {"clients": 0, "dropped": 0}
+        self._log_lock = threading.Lock()
+        self._unauth_ws_hits: dict[str, tuple[float, int]] = {}
+
+    def should_log_unauth_ws(self, peer: str) -> tuple[bool, int]:
+        """Throttle log spam when a stale tab reconnect-loops on /websockify."""
+        now = time.time()
+        with self._log_lock:
+            if len(self._unauth_ws_hits) > 256:
+                self._unauth_ws_hits = {
+                    k: v for k, v in self._unauth_ws_hits.items() if now - v[0] < 60.0
+                }
+            start, count = self._unauth_ws_hits.get(peer, (now, 0))
+            if now - start >= 60.0:
+                suppressed = max(0, count - 3)
+                self._unauth_ws_hits[peer] = (now, 1)
+                return True, suppressed
+            count += 1
+            self._unauth_ws_hits[peer] = (start, count)
+            return count <= 3, 0
 
     # -- upstream ----------------------------------------------------------- #
     def connect_upstream(self) -> socket.socket:
@@ -608,7 +725,15 @@ class GateHandler(http.server.BaseHTTPRequestHandler):
 
     # -- plumbing ----------------------------------------------------------- #
     def log_message(self, fmt: str, *args) -> None:  # noqa: A003 - stdlib signature
-        log(f"{self.address_string()} {fmt % args}")
+        msg = fmt % args
+        if '"GET /websockify' in msg and '" 401 ' in msg:
+            peer = self._peer()
+            allow, suppressed = self.gate.should_log_unauth_ws(peer)
+            if suppressed:
+                log(f"{self.address_string()} suppressed {suppressed} repeated 401 /websockify reconnects")
+            if not allow:
+                return
+        log(f"{self.address_string()} {msg}")
 
     def _peer(self) -> str:
         return self.client_address[0] if self.client_address else "?"
@@ -740,6 +865,10 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
             self._send_json(403, {"error": "bad csrf token"})
             return
         if action == "take":
+            cookie_role = self.gate.auth.cookie_role(self.headers.get("Cookie"))
+            if self.gate.auth.sid_role(sid) != "c" or cookie_role != "c":
+                self._send_json(403, {"error": "view-only session cannot take control"})
+                return
             self.gate.lease.force(sid)
             log(f"control taken by {sid.split('.')[0][:8]}")
         elif action == "release":
@@ -768,7 +897,8 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
             return
         self.gate.limiter.reset(peer)
         wants_control = (query.get("role") or [""])[0].lower() != "view"
-        sid = self.gate.auth.new_sid("c" if wants_control else "v")
+        cookie_role = "c" if wants_control else "v"
+        sid = self.gate.auth.new_sid(cookie_role)
         # The lease is only taken by a real WebSocket connection: an HTTP-only
         # visit (curl, prefetch, a link preview) must never demote a live window.
         controller = wants_control and self.gate.lease.owner() is None
@@ -783,17 +913,25 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
         }
         location = "/vnc.html?" + urllib.parse.urlencode(params)
         log(f"session issued to {peer} role={'control' if controller else 'view'}")
+        # Do not downgrade an existing controller cookie in the same browser when
+        # opening a secondary `--view-only` tab; its `vd_sid` stays `v`-scoped.
+        existing_role = self.gate.auth.cookie_role(self.headers.get("Cookie"))
+        effective_cookie_role = "c" if (cookie_role == "c" or existing_role == "c") else "v"
         self._send(302, b"", extra=[
             ("Location", location),
-            ("Set-Cookie", self.gate.auth.cookie_header()),
+            ("Set-Cookie", self.gate.auth.cookie_header(role=effective_cookie_role)),
         ])
 
     def _handle_vnc_html(self, query: dict[str, list[str]]) -> None:
-        if query.get("vd_sid") and self.gate.auth.check_sid(query["vd_sid"][0]):
-            self._serve_static("vnc.html")
-            return
-        sid = self.gate.auth.new_sid("c")
-        controller = self.gate.lease.owner() is None
+        cookie_role = self.gate.auth.cookie_role(self.headers.get("Cookie")) or "v"
+        if query.get("vd_sid"):
+            checked = self.gate.auth.check_sid(query["vd_sid"][0])
+            if checked and not (cookie_role == "v" and self.gate.auth.sid_role(checked) == "c"):
+                self._serve_static("vnc.html")
+                return
+        sid_role = "v" if (cookie_role == "v" or (query.get("role") or [""])[0].lower() == "view") else "c"
+        sid = self.gate.auth.new_sid(sid_role)
+        controller = sid_role == "c" and self.gate.lease.owner() is None
         params = {k: v[0] for k, v in query.items()}
         params["autoconnect"] = "true"
         params["vd_sid"] = sid
@@ -802,15 +940,17 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
         params["view_only"] = "false" if controller else "true"
         params["resize"] = params.get("resize", "remote") if controller else "scale"
         self._send(302, b"", extra=[("Location", "/vnc.html?" + urllib.parse.urlencode(params)),
-                                    ("Set-Cookie", self.gate.auth.cookie_header())])
+                                    ("Set-Cookie", self.gate.auth.cookie_header(role=cookie_role))])
 
-    def _session_payload(self, sid: str) -> dict:
+    def _session_payload(self, sid: str, *, cookie_role: str = "c") -> dict:
+        can_control = self.gate.auth.sid_role(sid) == "c" and cookie_role == "c"
         owner = self.gate.lease.owner()
-        if owner is None and self.gate.auth.sid_role(sid) == "c" and self.gate.lease.claim(sid):
+        if owner is None and can_control and self.gate.lease.claim(sid):
             owner = sid
         return {
             "sid": sid,
             "role": "controller" if owner == sid else "viewer",
+            "can_control": can_control,
             "controller": bool(owner),
             "csrf": self.gate.auth.csrf_for(sid),
             "clients": self.gate.stats["clients"],
@@ -819,12 +959,13 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
     def _handle_session(self, query: dict[str, list[str]]) -> None:
         if not self._require_auth(html=False):
             return
+        cookie_role = self.gate.auth.cookie_role(self.headers.get("Cookie")) or "v"
         raw_sid = (query.get("vd_sid") or [""])[0]
         sid = self.gate.auth.check_sid(raw_sid)
         if not sid:
             self._send_json(400, {"error": "missing or invalid client id"})
             return
-        self._send_json(200, self._session_payload(raw_sid))
+        self._send_json(200, self._session_payload(raw_sid, cookie_role=cookie_role))
 
     # -- static assets ------------------------------------------------------ #
     def _serve_static(self, relative: str) -> None:
@@ -877,11 +1018,23 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
             self._send(503, b"VNC server unavailable\n", content_type="text/plain; charset=utf-8")
             return
 
-        controller = self.gate.auth.sid_role(sid) == "c" and self.gate.lease.claim(sid)
+        cookie_role = self.gate.auth.cookie_role(self.headers.get("Cookie")) or "v"
+        can_control = self.gate.auth.sid_role(sid) == "c" and cookie_role == "c"
+        controller = can_control and self.gate.lease.claim(sid)
         handshake = ServerHandshake()
+        upstream_lock = threading.Lock()
+
+        def send_upstream(data: bytes) -> None:
+            with upstream_lock:
+                try:
+                    upstream.sendall(data)
+                except OSError:
+                    pass
+
         flt = ClientFilter(
-            owns_input=lambda: self.gate.lease.is_owner(sid),
+            owns_input=lambda: can_control and self.gate.lease.is_owner(sid),
             resize_min_interval=self.gate.cfg.resize_interval,
+            on_deferred_resize=send_upstream,
         )
         self.gate.stats["clients"] += 1
         log(f"ws connect {self._peer()} role={'controller' if controller else 'viewer'}")
@@ -944,12 +1097,14 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
                         raise WsProtocolError("RFB framing lost")
                     if not payload:
                         continue
-                upstream.sendall(payload)
+                with upstream_lock:
+                    upstream.sendall(payload)
         except (WsProtocolError, ConnectionError, OSError, socket.timeout) as exc:
             if isinstance(exc, WsProtocolError):
                 log(f"ws protocol error: {exc}")
         finally:
             stop.set()
+            flt.close()
             self.gate.stats["clients"] = max(0, self.gate.stats["clients"] - 1)
             self.gate.lease.release(sid)
             dropped = sum(flt.dropped.values())
