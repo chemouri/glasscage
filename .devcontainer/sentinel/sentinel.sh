@@ -23,7 +23,7 @@ HTTP_PORT="${SENTINEL_HTTP_PORT:-8080}"
 SOCKS_PORT="${SENTINEL_SOCKS_PORT:-1080}"
 TRANSPARENT_PORT="${SENTINEL_TRANSPARENT_PORT:-8443}"
 INTERCEPT_PORTS="${SENTINEL_INTERCEPT_PORTS:-}"
-ALL_PORTS="${SENTINEL_ALL_PORTS:-0}"
+ALL_PORTS="${SENTINEL_ALL_PORTS:-1}"
 
 # Load tool_enabled() helper if present (handles INSTALL_SENTINEL=0 cleanly).
 if [ -f "$TOOLS_SH" ]; then
@@ -185,6 +185,28 @@ stale_clients() {
         done
 }
 
+apply_ipv6_egress_guard() {
+    command -v ip6tables >/dev/null 2>&1 || return 0
+    local -a ip6=(ip6tables)
+    [ "$(id -u)" -ne 0 ] && ip6=(sudo ip6tables)
+    "${ip6[@]}" -N GLASSGATE_V6 2>/dev/null || "${ip6[@]}" -F GLASSGATE_V6 2>/dev/null || return 0
+    "${ip6[@]}" -A GLASSGATE_V6 -o lo -j RETURN 2>/dev/null || true
+    "${ip6[@]}" -A GLASSGATE_V6 -m mark --mark 0x1337 -j RETURN 2>/dev/null || true
+    "${ip6[@]}" -A GLASSGATE_V6 -d ::1/128 -j RETURN 2>/dev/null || true
+    "${ip6[@]}" -A GLASSGATE_V6 -d fe80::/10 -j RETURN 2>/dev/null || true
+    "${ip6[@]}" -A GLASSGATE_V6 -j REJECT 2>/dev/null || true
+    "${ip6[@]}" -C OUTPUT -j GLASSGATE_V6 2>/dev/null || "${ip6[@]}" -A OUTPUT -j GLASSGATE_V6 2>/dev/null || true
+}
+
+remove_ipv6_egress_guard() {
+    command -v ip6tables >/dev/null 2>&1 || return 0
+    local -a ip6=(ip6tables)
+    [ "$(id -u)" -ne 0 ] && ip6=(sudo ip6tables)
+    while "${ip6[@]}" -D OUTPUT -j GLASSGATE_V6 2>/dev/null; do :; done
+    "${ip6[@]}" -F GLASSGATE_V6 2>/dev/null || true
+    "${ip6[@]}" -X GLASSGATE_V6 2>/dev/null || true
+}
+
 start_daemon() {
     if ! tool_enabled sentinel; then
         echo "[*] Sentinel disabled (INSTALL_SENTINEL=0 in .devcontainer/tools.env), skipping."
@@ -218,6 +240,7 @@ start_daemon() {
     if [ $rc -ne 0 ]; then
         return $rc
     fi
+    apply_ipv6_egress_guard
     local stale
     stale=$(stale_clients)
     if [ -n "$stale" ]; then
@@ -231,6 +254,7 @@ start_daemon() {
 
 stop_daemon() {
     echo "[*] Stopping Glassgate..."
+    remove_ipv6_egress_guard
     run_sentinel_root stop || true
     run_sentinel_root mode off >/dev/null 2>&1 || true
     echo "[+] Glassgate stopped."
