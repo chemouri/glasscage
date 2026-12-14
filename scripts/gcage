@@ -1,0 +1,2091 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# gcage - devcontainer lifecycle CLI for this sandbox.
+#
+# Adapted from trailofbits/claude-code-devcontainer's install.sh
+# (https://github.com/trailofbits/claude-code-devcontainer/blob/main/install.sh),
+# reused under attribution rather than pulled in as a runtime dependency - no
+# code here calls out to their repo or registry at any point.
+#
+# Dropped from the original: `.`, `template`, and the mount-preservation jq
+# helpers that exist solely to support *reapplying* a devcontainer template to
+# arbitrary projects. This sandbox's .devcontainer/ is already the hand-built,
+# project-specific one - there's no template to reapply.
+#
+# Added: `upgrade` now also upgrades multica and Antigravity (agy), not just
+# Claude Code. `mount` delegates to scripts/link-folder.py (this project's
+# richer add/remove/enable/disable/ro/rw registry) instead of raw jq surgery,
+# so the two never fall out of sync. `pin-claude` optionally pins Claude Code to
+# a specific version and disables its auto-updater (a build arg + settings.json
+# workaround for endpoints that a newer CLI breaks, e.g. Morph). New passthrough
+# commands: `sentinel`, `wireshark`, `sync-skills`, `link`, `backup-secrets`,
+# `restore-secrets`.
+
+# Resolve symlinks to get actual script location (so `devc` works the same
+# whether run in-place or via the ~/.local/bin symlink from self-install).
+SOURCE="${BASH_SOURCE[0]}"
+while [[ -L "$SOURCE" ]]; do
+  DIR="$(cd "$(dirname "$SOURCE")" && pwd)"
+  SOURCE="$(readlink "$SOURCE")"
+  [[ $SOURCE != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+SCRIPT_DIR="$(cd "$(dirname "$SOURCE")" && pwd)"
+SCRIPT_NAME="$(basename "$0")"
+WORKSPACE_NAME="$(basename "${SCRIPT_DIR%/scripts}")"
+
+# Seamless docker access: if current shell lacks docker group in its active
+# credentials but the user belongs to group 'docker', re-exec with sg docker.
+ensure_docker_access() {
+  [[ "${DEVC_SG_REEXEC:-0}" == "1" ]] && return 0
+  if docker info >/dev/null 2>&1; then
+    return 0
+  fi
+  local user="${USER:-$(id -un)}"
+  if getent group docker 2>/dev/null | grep -qw "$user" && command -v sg >/dev/null 2>&1; then
+    export DEVC_SG_REEXEC=1
+    exec sg docker -c "export DEVC_SG_REEXEC=1; exec $(printf '%q ' "$0" "$@")"
+  fi
+}
+ensure_docker_access "$@"
+
+# Optional Claude Code version pin. This file (relative to the workspace being
+# built) holds a single concrete version like 2.1.153; its presence pins the
+# install and disables Claude's auto-updater. See cmd_pin_claude / apply_claude_pin_env.
+CLAUDE_PIN_BASENAME=".devcontainer/claude-version"
+
+# Per-tool install switches (INSTALL_<TOOL>=1|0). Feeds the Dockerfile build
+# args via apply_tools_env; parsed by scripts/_tools.sh. See cmd_tools.
+TOOLS_ENV_BASENAME=".devcontainer/tools.env"
+# shellcheck source=scripts/_tools.sh
+source "$SCRIPT_DIR/_tools.sh"
+# Configurable branding (product name, CLI name, repo URL, optional ASCII banner).
+# shellcheck source=scripts/_brand.sh
+source "$SCRIPT_DIR/_brand.sh"
+load_brand "${SCRIPT_DIR%/scripts}"
+
+# Colors for output
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+NC='\033[0m' # No Color
+
+print_usage() {
+  print_brand_banner
+  local cli="${BRAND_CLI:-gcage}"
+  if [[ -n "${BRAND_ALIASES:-}" ]]; then
+    printf 'Usage: %s [command] [options]  (short alias: %s)\n' "$cli" "$BRAND_ALIASES"
+  else
+    printf 'Usage: %s [command] [options]\n' "$cli"
+  fi
+  cat <<'EOF'
+
+Control Panel (default when run with no arguments in an interactive terminal):
+    panel [action] [opts]
+                        Launch the offline, hardened local Web Control Panel
+                        (alias: ui). Actions: start (default), open (detached),
+                        status, url, stop. Options: --tls (PQ Hybrid TLS 1.3
+                        X25519MLKEM768), --port <N>, --no-browser, --detach,
+                        --json. Set DEVC_NO_PANEL=1 to disable bare launch.
+
+Container lifecycle:
+    up                  Start the devcontainer in current directory
+    rebuild             Build-first rollout with readiness + rollback (preserves volumes; prunes
+                        dangling images afterwards - DEVC_NO_PRUNE=1 to skip)
+    down                Stop the devcontainer
+    shell               Open a shell in the running container
+    exec <cmd>          Execute a command in the running container
+    destroy [-f]        Remove container, volumes, and image for current project
+
+Tooling in this sandbox:
+    upgrade             Upgrade Claude Code, multica, Antigravity (agy), Devin,
+                        Kimi Code, the Grok CLI, and both AI gateways - CLIProxyAPI
+                        and OmniRoute (skips Claude Code while it's pinned)
+    tools [enable|disable <tool>...]
+                        Show / change which tools ship in the image (switches in
+                        .devcontainer/tools.env; takes effect on the next rebuild)
+    pin-claude <arg>    Pin Claude Code to a version (e.g. 2.1.153) and disable
+                        its auto-updater, then rebuild. 'off' to unpin, 'status'
+                        to inspect. Workaround for CLIs that break an endpoint
+                        (e.g. Morph's '400 invalid message role: system').
+    devin <args>        Passthrough to the in-container 'devin' command
+    sentinel <args>     Control Glassgate (pure-Rust L7 proxy & Web UI):
+                        start|stop|restart|status|doctor|version|reconnect|ui|url|token|logs
+                        (host UI: http://127.0.0.1:8090; switch: glasscage tools disable sentinel)
+    cliproxy <args>     Control the CLIProxyAPI AI Gateway + WebUI in the
+                        container: start|stop|restart|status|key|apikey|url|
+                        rotate|update|version|logs|logging|backup|restore,
+                        and plugin subcommands (list|add|enable|disable|
+                        remove) - see 'glasscage cliproxy plugin'.
+                        (host UI: http://127.0.0.1:8317/management.html; auto-probed 8317+ if busy)
+    omniroute <args>    Control the OmniRoute AI Gateway + dashboard in the
+                        container: start|stop|restart|status|url|password|
+                        apikey|rotate|update|version|logs|logging|backup|
+                        restore|ml-pack|kimi-host|claude-setup|doctor
+                        (host UI: http://127.0.0.1:20128)
+    aistudio2api <args> Control the AIStudio2API AI Gateway + WebUI in the
+                        container: start|stop|restart|status|key|password|url|
+                        rotate|update|version|backup|restore|accounts|refresh|logs
+                        (host UI: http://127.0.0.1:2048, alias: aistudio)
+    geminiweb <args>    Control the Gemini-Web2API AI Gateway + WebUI in the
+                        container: start|stop|restart|status|key|password|url|
+                        rotate|update|version|backup|restore|accounts|refresh|logs
+                        (host UI: http://127.0.0.1:8007)
+    display <args>      Virtual X11 desktop (TigerVNC + dynamic resize + noVNC)
+                        in the container: start|stop|restart|status|url|token|
+                        logs|browser|screenshot|record|geometry|mouse-pos|move|
+                        click|double-click|right-click|drag|scroll|type|key|
+                        windows|focus|resize|clipboard|open
+                        (host VNC: http://127.0.0.1:7900/)
+    egress <args>       Sentinel Egress Whitelist & Anti-Exfiltration Guard:
+                        status|enforce|audit|logs|test <domain> [process]
+                        (declarative policy: shared/egress.yaml)
+    kimi <args>         Control the Kimi Code CLI in the container:
+                        ensure|status|logs|sessions|backup|restore|update|
+                        version|home  (works in /scratchpad/kimi)
+    grok <args>         Control the Grok CLI in the container:
+                        ensure|status|logs|backup|restore|update|version|home
+                        (works in /scratchpad/grok)
+    kiro <args>         Control the Kiro CLI in the container:
+                        ensure|login|status|logs|backup|restore|update|
+                        version|home  (login = device flow, works in
+                        /scratchpad/kiro)
+    vibe <args>         Control the Mistral Vibe CLI in the container:
+                        ensure|login|status|logs|backup|restore|update|
+                        version|home  (login = paste an API key, works in
+                        /scratchpad/vibe)
+    cursor <args>       Control the Cursor CLI (`agent`) in the container:
+                        ensure|login|status|logs|backup|restore|update|
+                        version|home  (login = device code, works in
+                        /scratchpad/cursor)
+    qoder-cli <args>    Qoder CLI (vendor qodercli), isolated config, opt-in
+    qoder-ide <args>    Qoder IDE (vendor qoder), :99/noVNC, CDP :9337, opt-in
+    trae-ide <args>     Control the Trae IDE (intl desktop build, /opt/trae-ide)
+                        running on the virtual display :99 in the container:
+                        ensure|start|stop|restart|status|login|open|logs|
+                        backup|restore|update|version|home  (login = sign in
+                        with your personal trae.ai account via noVNC
+                        http://127.0.0.1:7900/vnc.html; automation = CDP on
+                        127.0.0.1:9335; works in /scratchpad/trae)
+    openwork <args>     Control OpenWork (different-ai/openwork, /opt/openwork +
+                        bundled opencode/opencode2) on the virtual display :99:
+                        ensure|start|stop|restart|status|login|open|logs|
+                        backup|restore|update|version|home  (human UI via noVNC
+                        http://127.0.0.1:7900/vnc.html; automation = CDP on
+                        127.0.0.1:9336; works in /scratchpad/openwork)
+    t3-code <args>      Control T3 Code (pingdotgg/t3code coding-agent control
+                        plane, /opt/t3-code + bundled server on :3773) on the
+                        virtual display :99: ensure|start|stop|restart|status|
+                        login|open|logs|backup|restore|update|version|home
+                        (human UI via noVNC http://127.0.0.1:7900/vnc.html;
+                        automation = CDP on 127.0.0.1:9338; profile: coder;
+                        works in /scratchpad/t3-code)
+    desktop <app> <args>  Generic controller for desktop apps on the virtual
+                        display :99 (noVNC :7900 + per-app CDP loopback).
+                        Apps register in scripts/desktop-apps/<app>.conf;
+                        trae-ide and openwork are registered. list|ensure-all|
+                        <app> ensure|start|stop|restart|status|login|open|run|
+                        logs|backup|restore|update|version|home
+    security-tool <tool> <action>  Manage isolated security-tool plugins (host Incus VM).
+                        list|provision|status|start|stop|version|help|dispose;
+                        provision requires --image <local fingerprint> --confirm.
+                        Offline only until Glassgate worker routing is validated.
+    strix <args>        Control the Strix AI pentest agent in the container:
+                        ensure|login|status|logs|backup|restore|update|
+                        version|home  (LLM_API_KEY or `strix auth login`,
+                        works in /scratchpad/strix; opt-in: profile security)
+    decepticon <args>   Control the Decepticon red-team agent in the container:
+                        ensure|login|status|logs|backup|restore|update|
+                        version|home  (login = decepticon onboard, works in
+                        /scratchpad/decepticon; opt-in: profile security)
+    profile [preset]    Rewrite the tools.env INSTALL switches per preset:
+                        show | lean | default | full | security | coder.
+                        'lean' keeps only Claude Code + the CLIProxyAPI
+                        gateway, for a cheap, task-scoped sandbox; 'coder'
+                        is the default set plus the coding agents (qoder-cli,
+                        qoder-ide, t3-code); 'security' is the default set
+                        plus the security-testing agents (strix,
+                        decepticon) and the sentinel. Applies from the next
+                        rebuild.
+    inspect [opts]      Traffic inspector - TLS keys preloaded, starts capture
+                        if it isn't running. --web (Sentinel Web UI URL),
+                        --file (saved pcap), --stdout (live text),
+                        --verbose (bodies), --stats (byte totals),
+                        --reconnect (bounce stale clients). Alias: wireshark
+    sync-skills         Re-sync skills/ into Claude Code + Antigravity (no rebuild needed)
+    link <args>         Passthrough to scripts/link-folder.py (add/remove/enable/disable/ro/rw/list)
+    mount <host> <cont> Share a host folder in (via link-folder.py) and rebuild
+    host-port <cmd>     Expose ONE host port to the container (add|remove|list)
+    vpn <cmd>           RiseupVPN egress tunnel in the container:
+                        up|down|switch|status|list|update|check|logs|
+                        autostart|killswitch|ip|backup|restore
+                        (free, no account, community-run; defaults to Amsterdam)
+    forward <cmd>       The reverse: expose ONE container port to this host
+                        (add|remove|list|clean|persist|unpersist). Works on a
+                        running container - no rebuild - and 'persist' writes
+                        it into appPort so a rebuild publishes it natively.
+    backup-secrets      Refresh secrets/ from the running container
+    restore-secrets     Push secrets/ into the running container
+                        (--dry-run to preview, --force to overwrite newer)
+
+Host management:
+    autostart <action>  install|uninstall|status a systemd user unit that runs
+                        'glasscage up' at login (postStartCommand needs the CLI)
+    prune [--build-cache]  Reclaim dangling images (never volumes)
+    self-install        Install CLI commands and aliases to ~/.local/bin, plus
+                        bash and zsh tab completion (idempotent; re-run to refresh)
+    update              Update this sandbox repo (git pull)
+    sync [project] [--trusted]  Sync Claude sessions from devcontainers to host
+    cp <cont> <host>    Copy files/directories from container to host
+    banner              Print the configured ASCII brand banner
+    help                Show this help message
+
+Examples (use primary 'gcage'; compatibility aliases 'glasscage', 'devc'):
+    gcage                       # Open Control Panel in terminal and browser
+    gcage panel --tls           # Control Panel over PQ Hybrid TLS 1.3 (X25519MLKEM768)
+    gcage panel open            # Start Control Panel in background and open browser
+    gcage up                    # Start container in current directory
+    gcage rebuild               # Clean rebuild
+    gcage shell                 # Open interactive shell
+    gcage upgrade               # Upgrade installed agent CLIs and gateways
+    gcage pin-claude 2.1.153    # Pin Claude Code + disable auto-update, rebuild
+    gcage pin-claude off        # Back to latest with auto-update on
+    gcage sentinel stream all   # Live traffic view without opening a shell first
+    gcage cliproxy key          # Print the AI Gateway management key
+    gcage cliproxy url          # Print the management UI URL
+    gcage cliproxy logs         # Newest per-request LLM logs (prompts + replies)
+    gcage cliproxy logging on   # Turn full request/response logging on
+    gcage omniroute status      # OmniRoute gateway: state, URLs, credentials
+    gcage omniroute apikey      # Print its client API key (LLM bearer token)
+    gcage omniroute logs calls  # Stream the captured prompts + replies
+    gcage omniroute claude-setup # Snippet to point Claude Code at OmniRoute
+    gcage omniroute kimi-host   # Kimi international (.ai) vs mainland (.com)
+    gcage aistudio2api status   # AIStudio2API gateway: state, URLs, credentials
+    gcage aistudio2api apikey   # Print its client API key (LLM bearer token)
+    gcage aistudio2api accounts # List imported Google AI Studio accounts
+    gcage aistudio2api refresh  # Refresh model catalog from Google AI Studio live
+    gcage kimi status           # Kimi Code: version, paths, model, login state
+    gcage kimi logs tail        # Follow Kimi's log on the host
+    gcage grok status           # Grok CLI: version, paths, login state
+    gcage grok backup           # Snapshot Grok's auth.json before a risky change
+    gcage kiro status           # Kiro CLI: version, paths, login state
+    gcage kiro login            # Sign in: device flow, no browser needed
+    gcage vibe login            # Mistral Vibe: paste an API key, headless
+    gcage cursor login          # Cursor CLI: device code, no browser needed
+    gcage trae-ide login        # Trae IDE: prints the noVNC sign-in instructions (personal trae.ai account)
+    gcage openwork login        # OpenWork: launches on :99 and prints noVNC + CDP :9336 endpoints
+    gcage display screenshot    # Capture a PNG screenshot of the virtual desktop (:99)
+    gcage display record start  # Record the virtual desktop (:99) to MP4 (stop with 'gcage display record stop')
+    gcage desktop list          # Desktop apps on the virtual display (trae-ide, openwork, ...)
+    gcage desktop trae-ide status
+    gcage profile security      # Default set + strix + decepticon (then rebuild)
+    gcage profile lean          # Minimal sandbox preset (rebuild to apply)
+    gcage cliproxy plugin list  # Gateway plugins: installed, enabled/disabled
+    gcage cliproxy plugin add nguyenha935/kiro-cpa-plugin  # install from GitHub releases
+    gcage inspect               # Live GUI, TLS already decrypting
+    gcage inspect --stats       # Which endpoints got how many bytes
+    gcage inspect --reconnect   # ...after bouncing clients holding old sessions
+    gcage sync-skills           # Push skills/ edits into the running container
+    gcage link add ~/other-repo # Register a shared folder (needs rebuild after)
+    gcage mount ~/data data     # Share + rebuild in one step
+    gcage vpn status            # Connected? Which country? What egress IP?
+    gcage vpn list              # Available exit countries
+    gcage vpn switch Paris      # Move the exit (a prefix works: 'ams')
+    gcage vpn down              # Drop the tunnel, back to your real IP
+    gcage vpn check             # Verify agent CLIs can still reach their APIs
+    gcage forward add 7900      # Reach a container app at http://127.0.0.1:7900
+    gcage forward add 3000 3001 # ...on a different host port when 3000 is taken
+    gcage forward list          # Show active port forwards and health
+    gcage forward persist 7900  # Publish natively from the next rebuild on
+    gcage backup-secrets        # Pull fresh creds out before a risky change
+    gcage destroy               # Remove all project Docker resources
+    gcage destroy -f            # Skip confirmation prompt
+EOF
+}
+
+log_info() {
+  echo -e "${BLUE}[${BRAND_CLI:-gcage}]${NC} $1"
+}
+
+log_success() {
+  echo -e "${GREEN}[${BRAND_CLI:-gcage}]${NC} $1"
+}
+
+log_warn() {
+  echo -e "${YELLOW}[${BRAND_CLI:-gcage}]${NC} $1"
+}
+
+log_error() {
+  echo -e "${RED}[${BRAND_CLI:-gcage}]${NC} $1" >&2
+}
+
+check_devcontainer_cli() {
+  if ! command -v devcontainer &>/dev/null; then
+    log_error "devcontainer CLI not found."
+    log_info "Install it with: npm install -g @devcontainers/cli"
+    exit 1
+  fi
+}
+
+# Echoes the pinned Claude Code version for a workspace, or nothing if unpinned.
+# Reads the first non-comment, non-blank line of <workspace>/.devcontainer/claude-version.
+read_claude_pin() {
+  local workspace_folder="$1"
+  local pin_file="$workspace_folder/$CLAUDE_PIN_BASENAME"
+  [[ -f "$pin_file" ]] || return 0
+  grep -vE '^[[:space:]]*(#|$)' "$pin_file" 2>/dev/null | head -1 | tr -d '[:space:]'
+}
+
+# Exports the build/runtime env the pin needs, so `devcontainer up` (our child)
+# resolves ${localEnv:...} in devcontainer.json to the pinned values:
+#   CLAUDE_CODE_VERSION       -> build arg, selects the version install.sh grabs
+#   CLAUDE_DISABLE_AUTOUPDATE -> containerEnv, post_install turns "1" into
+#                                DISABLE_AUTOUPDATER in settings.json
+# When there's no pin file we deliberately touch nothing, so latest installs and
+# any manually-exported CLAUDE_CODE_VERSION still passes through.
+apply_claude_pin_env() {
+  local workspace_folder="$1"
+  local pin
+  pin="$(read_claude_pin "$workspace_folder")"
+  if [[ -n "$pin" ]]; then
+    export CLAUDE_CODE_VERSION="$pin"
+    export CLAUDE_DISABLE_AUTOUPDATE="1"
+    log_info "Claude Code pinned to ${pin} (auto-update disabled) - see 'gcage pin-claude'"
+  fi
+}
+
+# Exports INSTALL_<TOOL>=1|0 from .devcontainer/tools.env so `devcontainer up`
+# (our child) resolves ${localEnv:INSTALL_<TOOL>:1} in devcontainer.json to them.
+# Values are normalised, so "off"/"false"/"no" and "on"/"yes"/"" all reach the
+# Dockerfile as a plain 0 or 1. With no tools.env every tool stays enabled.
+apply_tools_env() {
+  local file="$1/$TOOLS_ENV_BASENAME" tool key
+  local off=()
+  for tool in "${TOOL_NAMES[@]}"; do
+    key="$(tool_env_key "$tool")"
+    if tool_enabled "$tool" "$file"; then
+      export "$key=1"
+    else
+      export "$key=0"
+      off+=("$tool")
+    fi
+  done
+  if [[ ${#off[@]} -gt 0 ]]; then
+    log_info "Leaving out of the image (tools.env): ${off[*]} - see 'gcage tools'"
+  fi
+}
+
+check_no_sys_admin() {
+  local workspace="${1:-.}"
+  local dc_json="$workspace/.devcontainer/devcontainer.json"
+  [[ -f "$dc_json" ]] || return 0
+  if jq -e \
+    '.runArgs[]? | select(test("SYS_ADMIN"))' \
+    "$dc_json" >/dev/null 2>&1; then
+    log_error "SYS_ADMIN capability detected in runArgs."
+    log_error "This defeats the read-only .devcontainer mount."
+    exit 1
+  fi
+}
+
+get_workspace_folder() {
+  echo "${1:-$(pwd)}"
+}
+
+# Sync host Glassgate public Root CA into this sandbox container ONLY
+# (never touches other Docker containers) so host `Transparent + Containers`
+# mode decrypts sandbox HTTPS cleanly even when in-container INSTALL_SENTINEL=0.
+sync_host_sentinel_ca() {
+  local workspace_folder="$1"
+  local cid
+  cid="$(docker ps -q --filter "label=devcontainer.local_folder=$workspace_folder" 2>/dev/null | head -1)"
+  [[ -z "$cid" ]] && return 0
+
+  local ca_src=""
+  local host_ca="${GLASSGATE_HOST_CA:-${SENTINEL_HOST_CA:-$HOME/.config/glassgate/creds/ca/ca.crt}}"
+  local bundled_ca="$workspace_folder/.devcontainer/sentinel/bin/glassgate-ca.crt"
+  if [[ -f "$host_ca" ]]; then
+    ca_src="$host_ca"
+  elif [[ -f "$bundled_ca" ]]; then
+    ca_src="$bundled_ca"
+  else
+    return 0
+  fi
+
+  local dest="/usr/local/share/ca-certificates/glassgate-host-ca.crt"
+  local src_sha cur_sha
+  src_sha="$(sha256sum "$ca_src" 2>/dev/null | awk '{print $1}')"
+  cur_sha="$(docker exec -u 0 "$cid" sh -c "[ -f '$dest' ] && sha256sum '$dest' | awk '{print \$1}'" 2>/dev/null || true)"
+  if [[ -n "$src_sha" && "$src_sha" == "$cur_sha" ]]; then
+    return 0
+  fi
+
+  if docker cp "$ca_src" "$cid:$dest" >/dev/null 2>&1 \
+     && docker exec -u 0 "$cid" sh -c "chmod 0644 '$dest' && rm -f /usr/local/share/ca-certificates/egress-sentinel-host-ca.crt && update-ca-certificates --fresh >/dev/null 2>&1"; then
+    log_success "Synced host Glassgate Root CA into sandbox container ($cid)"
+  else
+    log_warn "Could not sync host Glassgate Root CA into container $cid"
+  fi
+}
+
+# Pick an available host loopback port for CLIProxyAPI (container port 8317).
+# Defaults to 8317 on a fresh host; if 8317 is already bound by another host
+# process, probes 8318..8350 automatically. Reuses this workspace container's
+# existing binding when running or rebuilding so the URL stays stable.
+pick_cliproxy_host_port() {
+  local workspace_folder="$1"
+  local mode="${2:-up}"
+
+  if [[ -n "${CLIPROXY_HOST_PORT:-}" && "${CLIPROXY_HOST_PORT}" =~ ^[0-9]+$ ]]; then
+    export CLIPROXY_HOST_PORT
+    return 0
+  fi
+
+  local cid own_port="" running_cid=""
+  running_cid="$(docker ps -q --filter "label=devcontainer.local_folder=$workspace_folder" 2>/dev/null | head -1)"
+  cid="${running_cid:-$(docker ps -aq --filter "label=devcontainer.local_folder=$workspace_folder" 2>/dev/null | head -1)}"
+  if [[ -n "$cid" ]]; then
+    own_port="$(docker inspect -f '{{with (index .HostConfig.PortBindings "8317/tcp")}}{{(index . 0).HostPort}}{{end}}' "$cid" 2>/dev/null || true)"
+  fi
+
+  if [[ "$mode" == "up" && -n "$running_cid" && -n "$own_port" ]]; then
+    export CLIPROXY_HOST_PORT="$own_port"
+    return 0
+  fi
+
+  local picked
+  picked="$(python3 - "$own_port" <<'PY'
+import socket, sys
+own = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else None
+def is_free(p: int) -> bool:
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", p))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+for p in range(8317, 8351):
+    if (own is not None and p == own) or is_free(p):
+        print(p)
+        sys.exit(0)
+print(8317)
+PY
+)"
+  export CLIPROXY_HOST_PORT="${picked:-8317}"
+  if [[ "$CLIPROXY_HOST_PORT" != "8317" ]]; then
+    log_info "Host port 8317 is busy; binding CLIProxyAPI to 127.0.0.1:${CLIPROXY_HOST_PORT} -> :8317"
+  fi
+}
+
+cmd_up() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder "${1:-}")"
+
+  check_devcontainer_cli
+  check_no_sys_admin "$workspace_folder"
+  python3 "$SCRIPT_DIR/link-folder.py" sync 2>/dev/null || true
+  apply_claude_pin_env "$workspace_folder"
+  apply_tools_env "$workspace_folder"
+
+  # Same port-collision trap as rebuild, but only when there is no container
+  # left to point at. With one still running its relays are live and useful,
+  # and `devcontainer up` will not recreate it.
+  if [[ -z "$(docker ps -q --filter "label=devcontainer.local_folder=$workspace_folder" 2>/dev/null)" ]]; then
+    "$SCRIPT_DIR/forward-port.sh" prestart || true
+  fi
+  pick_cliproxy_host_port "$workspace_folder" up
+  log_info "Starting devcontainer in $workspace_folder..."
+
+  devcontainer up --workspace-folder "$workspace_folder"
+  sync_host_sentinel_ca "$workspace_folder"
+  "$SCRIPT_DIR/forward-port.sh" sync-appport 2>/dev/null || true
+  log_success "Devcontainer started"
+}
+
+cmd_rebuild() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder "${1:-}")"
+
+  check_devcontainer_cli
+  check_no_sys_admin "$workspace_folder"
+  python3 "$SCRIPT_DIR/link-folder.py" sync 2>/dev/null || true
+  apply_claude_pin_env "$workspace_folder"
+  apply_tools_env "$workspace_folder"
+
+  # Build and preflight first; the rollout helper retains the old container
+  # and cold named-volume snapshots until the candidate passes readiness.
+  pick_cliproxy_host_port "$workspace_folder" up
+  python3 "$SCRIPT_DIR/rebuild-rollout.py" "$workspace_folder"
+  sync_host_sentinel_ca "$workspace_folder"
+  log_success "Devcontainer rollout complete"
+
+  local before
+  before=$(docker image ls -f dangling=true -q | wc -l | tr -d ' ')
+
+  if [[ "${DEVC_NO_PRUNE:-0}" == "1" ]]; then
+    log_info "DEVC_NO_PRUNE=1: leaving ${before} dangling image(s) in place"
+    return 0
+  fi
+
+  # Images only. Deliberately NOT volumes: the named volumes hold the multica
+  # and Antigravity credentials (and the glassgate CA), and `docker volume
+  # prune` would delete them the moment the container is down - which is
+  # exactly when someone is most likely to run a cleanup. Use
+  # `gcage destroy` if you really want this project's volumes gone.
+  log_info "Pruning dangling images (untagged and unreferenced only)..."
+  docker image prune -f >/dev/null 2>&1 || true
+
+  local after
+  after=$(docker image ls -f dangling=true -q | wc -l | tr -d ' ')
+  log_success "Dangling images: was ${before}, now ${after}"
+}
+
+cmd_down() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder "${1:-}")"
+
+  check_devcontainer_cli
+  log_info "Stopping devcontainer..."
+
+  local label="devcontainer.local_folder=$workspace_folder"
+  local container_ids
+  container_ids=$(docker ps -q --filter "label=$label" 2>/dev/null || true)
+
+  if [[ -n "$container_ids" ]]; then
+    "$SCRIPT_DIR/forward-port.sh" prestart 2>/dev/null || true
+    # Flush gateway/agent backups before `docker stop` (which only signals PID 1
+    # and skips per-service stop hooks) so recent credential edits/removals
+    # within the 60-120s sync window aren't rolled back on next `gcage up`.
+    local cid
+    while IFS= read -r cid; do
+      [ -n "$cid" ] || continue
+      timeout 8 docker exec "$cid" bash -c '
+        [ -f "$HOME/.cli-proxy-api/config.yaml" ] && /workspace/scripts/cliproxy-ctl.sh backup >/dev/null 2>&1 || true
+        [ -f "$HOME/.omniroute/.env" ] && /workspace/scripts/omniroute-ctl.sh backup >/dev/null 2>&1 || true
+        [ -f "$HOME/.aistudio2api/.env" ] && /workspace/scripts/aistudio2api-ctl.sh backup >/dev/null 2>&1 || true
+        [ -f "$HOME/.geminiweb/.env" ] && /workspace/scripts/geminiweb-ctl.sh backup >/dev/null 2>&1 || true
+        for s in kimi-ctl.sh grok-ctl.sh kiro-ctl.sh vibe-ctl.sh cursor-ctl.sh; do
+          [ -x "/workspace/scripts/$s" ] && "/workspace/scripts/$s" backup >/dev/null 2>&1 || true
+        done
+      ' >/dev/null 2>&1 || true
+    done <<< "$container_ids"
+    echo "$container_ids" | xargs -r docker stop
+    log_success "Devcontainer stopped"
+  else
+    log_warn "No running devcontainer found for $workspace_folder"
+  fi
+}
+
+cmd_shell() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  check_devcontainer_cli
+  log_info "Opening shell in devcontainer..."
+
+  devcontainer exec --workspace-folder "$workspace_folder" zsh
+}
+
+cmd_exec() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  check_devcontainer_cli
+  devcontainer exec --workspace-folder "$workspace_folder" "$@"
+}
+
+cmd_upgrade() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  check_devcontainer_cli
+
+  local failed=()
+  local tools_file="$workspace_folder/$TOOLS_ENV_BASENAME"
+  # Tools switched off in tools.env were left out of the image (or are not
+  # meant to run), so there is nothing to upgrade and no failure to report.
+  local skipped=()
+
+  local pin
+  pin="$(read_claude_pin "$workspace_folder")"
+  if ! tool_enabled claude "$tools_file"; then
+    skipped+=(claude)
+  elif [[ -n "$pin" ]]; then
+    log_warn "Claude Code is pinned to ${pin} - skipping its upgrade (run 'gcage pin-claude off' to move to latest)."
+  else
+    log_info "Upgrading Claude Code..."
+    devcontainer exec --workspace-folder "$workspace_folder" claude update \
+      || { log_warn "Claude Code upgrade failed"; failed+=("claude"); }
+  fi
+
+  if ! tool_enabled multica "$tools_file"; then
+    skipped+=(multica)
+  else
+    log_info "Upgrading multica..."
+    # sudo: multica's installer puts the binary in root-owned /usr/local/bin, and
+    # its self-update writes a temp file next to it, which vscode can't.
+    devcontainer exec --workspace-folder "$workspace_folder" sudo multica update \
+      || { log_warn "multica upgrade failed"; failed+=("multica"); }
+  fi
+
+  if ! tool_enabled agy "$tools_file"; then
+    skipped+=(agy)
+  else
+    log_info "Upgrading Antigravity (agy)..."
+    devcontainer exec --workspace-folder "$workspace_folder" agy update \
+      || { log_warn "Antigravity upgrade failed"; failed+=("agy"); }
+  fi
+
+  if ! tool_enabled devin "$tools_file"; then
+    skipped+=(devin)
+  else
+    log_info "Upgrading Devin CLI..."
+    devcontainer exec --workspace-folder "$workspace_folder" \
+      script -q -e -c "devin update" /dev/null \
+      || { log_warn "Devin CLI upgrade failed"; failed+=("devin"); }
+  fi
+
+  if ! tool_enabled kimi "$tools_file"; then
+    skipped+=(kimi)
+  else
+    log_info "Upgrading Kimi Code..."
+    devcontainer exec --workspace-folder "$workspace_folder" \
+      /workspace/scripts/kimi-ctl.sh update \
+      || { log_warn "Kimi Code upgrade failed"; failed+=("kimi"); }
+  fi
+
+  if ! tool_enabled grok "$tools_file"; then
+    skipped+=(grok)
+  else
+    log_info "Upgrading the Grok CLI..."
+    devcontainer exec --workspace-folder "$workspace_folder" \
+      /workspace/scripts/grok-ctl.sh update \
+      || { log_warn "Grok CLI upgrade failed"; failed+=("grok"); }
+  fi
+
+  if ! tool_enabled kiro "$tools_file"; then
+    skipped+=(kiro)
+  else
+    log_info "Upgrading the Kiro CLI..."
+    devcontainer exec --workspace-folder "$workspace_folder" \
+      /workspace/scripts/kiro-ctl.sh update \
+      || { log_warn "Kiro CLI upgrade failed"; failed+=("kiro"); }
+  fi
+
+  if ! tool_enabled vibe "$tools_file"; then
+    skipped+=(vibe)
+  else
+    log_info "Upgrading the Mistral Vibe CLI..."
+    devcontainer exec --workspace-folder "$workspace_folder" \
+      /workspace/scripts/vibe-ctl.sh update \
+      || { log_warn "Vibe CLI upgrade failed"; failed+=("vibe"); }
+  fi
+
+  if ! tool_enabled cursor "$tools_file"; then
+    skipped+=(cursor)
+  else
+    log_info "Upgrading the Cursor CLI..."
+    devcontainer exec --workspace-folder "$workspace_folder" \
+      /workspace/scripts/cursor-ctl.sh update \
+      || { log_warn "Cursor CLI upgrade failed"; failed+=("cursor"); }
+  fi
+
+  local qoder_app
+  for qoder_app in qoder-cli qoder-ide; do
+    if ! tool_enabled "$qoder_app" "$tools_file"; then
+      skipped+=("$qoder_app")
+    else
+      log_info "Updating $qoder_app (reviewed release pin)..."
+      devcontainer exec --workspace-folder "$workspace_folder" \
+        "/workspace/scripts/$qoder_app-ctl.sh" update \
+        || { log_warn "$qoder_app upgrade failed"; failed+=("$qoder_app"); }
+    fi
+  done
+
+  if ! tool_enabled trae-ide "$tools_file"; then
+    skipped+=(trae-ide)
+  else
+    log_info "Upgrading the Trae IDE..."
+    devcontainer exec --workspace-folder "$workspace_folder" \
+      /workspace/scripts/trae-ide-ctl.sh update \
+      || { log_warn "Trae IDE upgrade failed"; failed+=("trae-ide"); }
+  fi
+
+  if ! tool_enabled openwork "$tools_file"; then
+    skipped+=(openwork)
+  else
+    log_info "Upgrading OpenWork..."
+    devcontainer exec --workspace-folder "$workspace_folder" \
+      /workspace/scripts/openwork-ctl.sh update \
+      || { log_warn "OpenWork upgrade failed"; failed+=("openwork"); }
+  fi
+
+  if ! tool_enabled t3-code "$tools_file"; then
+    skipped+=(t3-code)
+  else
+    log_info "Upgrading T3 Code..."
+    devcontainer exec --workspace-folder "$workspace_folder" \
+      /workspace/scripts/t3-code-ctl.sh update \
+      || { log_warn "T3 Code upgrade failed"; failed+=("t3-code"); }
+  fi
+
+  if ! tool_enabled strix "$tools_file"; then
+    skipped+=(strix)
+  else
+    log_info "Upgrading Strix..."
+    devcontainer exec --workspace-folder "$workspace_folder" \
+      /workspace/scripts/strix-ctl.sh update \
+      || { log_warn "Strix upgrade failed"; failed+=("strix"); }
+  fi
+
+  if ! tool_enabled decepticon "$tools_file"; then
+    skipped+=(decepticon)
+  else
+    log_info "Upgrading Decepticon..."
+    devcontainer exec --workspace-folder "$workspace_folder" \
+      /workspace/scripts/decepticon-ctl.sh update \
+      || { log_warn "Decepticon upgrade failed"; failed+=("decepticon"); }
+  fi
+
+  if ! tool_enabled cliproxy "$tools_file"; then
+    skipped+=(cliproxy)
+  else
+    log_info "Upgrading CLIProxyAPI (AI Gateway + WebUI)..."
+    devcontainer exec --workspace-folder "$workspace_folder" \
+      /workspace/scripts/cliproxy-ctl.sh update \
+      || { log_warn "CLIProxyAPI upgrade failed"; failed+=("cliproxy"); }
+  fi
+
+  if ! tool_enabled omniroute "$tools_file"; then
+    skipped+=(omniroute)
+  else
+    log_info "Upgrading OmniRoute (AI Gateway + dashboard)..."
+    devcontainer exec --workspace-folder "$workspace_folder" \
+      /workspace/scripts/omniroute-ctl.sh update \
+      || { log_warn "OmniRoute upgrade failed"; failed+=("omniroute"); }
+  fi
+
+  if ! tool_enabled aistudio2api "$tools_file"; then
+    skipped+=(aistudio2api)
+  else
+    log_info "Upgrading AIStudio2API (Google AI Studio Gateway)..."
+    devcontainer exec --workspace-folder "$workspace_folder" \
+      /workspace/scripts/aistudio2api-ctl.sh update \
+      || { log_warn "AIStudio2API upgrade failed"; failed+=("aistudio2api"); }
+  fi
+
+  if [[ ${#skipped[@]} -gt 0 ]]; then
+    log_info "Skipped (switched off in tools.env): ${skipped[*]}"
+  fi
+  if [[ ${#failed[@]} -eq 0 ]]; then
+    log_success "Claude Code, multica, Antigravity, Devin CLI, Kimi Code, Grok, CLIProxyAPI, OmniRoute and AIStudio2API upgraded"
+  else
+    log_error "Upgrade failed for: ${failed[*]}"
+    exit 1
+  fi
+}
+
+cmd_pin_claude() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+  local pin_file="$workspace_folder/$CLAUDE_PIN_BASENAME"
+  local sub="${1:-status}"
+
+  case "$sub" in
+    status)
+      local pin
+      pin="$(read_claude_pin "$workspace_folder")"
+      if [[ -n "$pin" ]]; then
+        log_info "Pinned to Claude Code ${pin} (auto-update disabled). File: $pin_file"
+      else
+        log_info "Not pinned - Claude Code tracks latest (auto-update enabled)."
+      fi
+      # Best-effort: also show what's actually installed in the running container.
+      if command -v devcontainer &>/dev/null; then
+        local installed=""
+        installed="$( (devcontainer exec --workspace-folder "$workspace_folder" claude --version 2>/dev/null | head -1) || true)"
+        if [[ -n "$installed" ]]; then
+          log_info "Installed in container: ${installed}"
+        fi
+      fi
+      ;;
+    off | none | latest | unpin)
+      if [[ -f "$pin_file" ]]; then
+        rm -f "$pin_file"
+        log_success "Unpinned Claude Code - will install latest and re-enable auto-update."
+      else
+        log_info "Already unpinned."
+      fi
+      log_info "Rebuilding to apply..."
+      cmd_rebuild
+      ;;
+    -h | --help | help)
+      cat <<EOF
+Usage: gcage pin-claude [<version>|off|status]
+
+  <version>   Pin Claude Code to a concrete release (e.g. 2.1.153), disable its
+              auto-updater, and rebuild so the pinned version is installed.
+  off         Remove the pin, install latest, re-enable auto-update, and rebuild.
+  status      Show the current pin and the version installed in the container.
+
+Pinning works around endpoints that break on a newer CLI - e.g. Morph's
+"400 invalid message role: 'system'". The pin lives in $CLAUDE_PIN_BASENAME.
+EOF
+      ;;
+    *)
+      local version="$sub"
+      if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[^[:space:]]+)?$ ]]; then
+        log_error "Invalid version '${version}'. Expected e.g. 2.1.153 (or 'off' to unpin, 'status' to inspect)."
+        exit 1
+      fi
+      mkdir -p "$(dirname "$pin_file")"
+      cat > "$pin_file" <<EOF
+# Claude Code version pin for this sandbox - managed by 'gcage pin-claude'.
+# A concrete version here pins the install (via the CLAUDE_CODE_VERSION build
+# arg) and disables the auto-updater on rebuild, so a newer CLI can't silently
+# reintroduce an incompatibility (e.g. Morph's "invalid message role: 'system'"
+# 400). Delete this file or run 'gcage pin-claude off' to track latest again.
+${version}
+EOF
+      log_success "Pinned Claude Code to ${version} (auto-update will be disabled)."
+      log_info "Rebuilding to install the pinned version..."
+      cmd_rebuild
+      ;;
+  esac
+}
+
+# `gcage tools [status|enable <tool>...|disable <tool>...]` - the front end of
+# .devcontainer/tools.env. Changing it never touches a running container; the
+# image only changes on the next `gcage rebuild`.
+cmd_tools() {
+  local workspace_folder file sub tool key
+  workspace_folder="$(get_workspace_folder)"
+  file="$workspace_folder/$TOOLS_ENV_BASENAME"
+  sub="${1:-status}"
+  [[ $# -gt 0 ]] && shift
+
+  case "$sub" in
+  status)
+    [[ -f "$file" ]] || log_warn "No $TOOLS_ENV_BASENAME - every tool is installed."
+    for tool in "${TOOL_NAMES[@]}"; do
+      if tool_enabled "$tool" "$file"; then
+        printf '  %-10s on\n' "$tool"
+      else
+        printf '  %-10s OFF (left out of the image)\n' "$tool"
+      fi
+    done
+    ;;
+  enable | disable)
+    [[ $# -gt 0 ]] || { log_error "Usage: gcage tools $sub <tool>... (${TOOL_NAMES[*]})"; exit 1; }
+    [[ -f "$file" ]] || { log_error "$file not found."; exit 1; }
+    local val=1
+    [[ "$sub" == "disable" ]] && val=0
+    for tool in "$@"; do
+      if [[ ! " ${TOOL_NAMES[*]} " == *" $tool "* ]]; then
+        log_error "Unknown tool '$tool'. Known: ${TOOL_NAMES[*]}"
+        exit 1
+      fi
+      key="$(tool_env_key "$tool")"
+      if grep -qE "^[[:space:]]*${key}[[:space:]]*=" "$file"; then
+        sed -i -E "s/^([[:space:]]*${key}[[:space:]]*=)[^#[:space:]]*/\1${val}/" "$file"
+      else
+        printf '%s=%s\n' "$key" "$val" >>"$file"
+      fi
+      log_success "$key=$val"
+    done
+    log_info "Run 'gcage rebuild' to apply. Its data volume and secrets/ are untouched."
+    ;;
+  -h | --help | help)
+    echo "Usage: gcage tools [status|enable <tool>...|disable <tool>...]"
+    echo "Tools: ${TOOL_NAMES[*]}   (switches live in $TOOLS_ENV_BASENAME)"
+    ;;
+  *)
+    log_error "Unknown subcommand '$sub' (status, enable, disable)"
+    exit 1
+    ;;
+  esac
+}
+
+cmd_sentinel() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  check_devcontainer_cli
+  local sub="${1:-status}"
+  local sub2="${2:-}"
+  if [[ "$sub" == "sync-ca" ]]; then
+    sync_host_sentinel_ca "$workspace_folder"
+    return $?
+  fi
+  local sentinel_cmd="/workspace/.devcontainer/sentinel/sentinel.sh"
+  if [[ "$sub" == "url" || "$sub" == "token" || ( "$sub" == "ui" && ( "$sub2" == "url" || "$sub2" == "token" ) ) ]]; then
+    local cid
+    cid=$(docker ps -q --filter "label=devcontainer.local_folder=$workspace_folder" 2>/dev/null | head -1)
+    if [[ -z "$cid" ]]; then
+      log_error "No running devcontainer found for $workspace_folder"
+      exit 1
+    fi
+    # Ensure Sentinel UI is running and port 8090 is reachable on host loopback
+    docker exec -u 0 "$cid" "$sentinel_cmd" ui start >/dev/null 2>&1 || true
+    if ! (echo >/dev/tcp/127.0.0.1/8090) 2>/dev/null; then
+      "$SCRIPT_DIR/forward-port.sh" add 8090 >/dev/null 2>&1 || true
+    fi
+    docker exec -u 0 "$cid" "$sentinel_cmd" "$@"
+    return $?
+  fi
+  devcontainer exec --workspace-folder "$workspace_folder" "$sentinel_cmd" "$@"
+}
+
+cmd_cliproxy() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  check_devcontainer_cli
+  devcontainer exec --workspace-folder "$workspace_folder" \
+    /workspace/scripts/cliproxy-ctl.sh "$@"
+}
+
+cmd_omniroute() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  check_devcontainer_cli
+  devcontainer exec --workspace-folder "$workspace_folder" \
+    /workspace/scripts/omniroute-ctl.sh "$@"
+}
+
+cmd_aistudio2api() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  check_devcontainer_cli
+  devcontainer exec --workspace-folder "$workspace_folder" \
+    /workspace/scripts/aistudio2api-ctl.sh "$@"
+}
+
+cmd_geminiweb() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  check_devcontainer_cli
+  devcontainer exec --workspace-folder "$workspace_folder" \
+    /workspace/scripts/geminiweb-ctl.sh "$@"
+}
+
+cmd_display() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  check_devcontainer_cli
+  devcontainer exec --workspace-folder "$workspace_folder" \
+    /workspace/scripts/display-ctl.sh "$@"
+}
+
+cmd_egress() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  check_devcontainer_cli
+  devcontainer exec --workspace-folder "$workspace_folder" \
+    /workspace/scripts/egress-ctl.sh "$@"
+}
+
+cmd_kimi() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  check_devcontainer_cli
+  devcontainer exec --workspace-folder "$workspace_folder" \
+    /workspace/scripts/kimi-ctl.sh "$@"
+}
+
+cmd_grok() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  check_devcontainer_cli
+  devcontainer exec --workspace-folder "$workspace_folder" \
+    /workspace/scripts/grok-ctl.sh "$@"
+}
+
+cmd_kiro() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  check_devcontainer_cli
+  devcontainer exec --workspace-folder "$workspace_folder" \
+    /workspace/scripts/kiro-ctl.sh "$@"
+}
+
+cmd_vibe() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  check_devcontainer_cli
+  devcontainer exec --workspace-folder "$workspace_folder" \
+    /workspace/scripts/vibe-ctl.sh "$@"
+}
+
+cmd_cursor() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  check_devcontainer_cli
+  devcontainer exec --workspace-folder "$workspace_folder" \
+    /workspace/scripts/cursor-ctl.sh "$@"
+}
+
+cmd_qoder() {
+  local app="$1"; shift
+  check_devcontainer_cli
+  devcontainer exec --workspace-folder "$(get_workspace_folder)" \
+    "/workspace/scripts/$app-ctl.sh" "$@"
+}
+
+cmd_trae_ide() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  check_devcontainer_cli
+  devcontainer exec --workspace-folder "$workspace_folder" \
+    /workspace/scripts/trae-ide-ctl.sh "$@"
+}
+
+cmd_openwork() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  check_devcontainer_cli
+  devcontainer exec --workspace-folder "$workspace_folder" \
+    /workspace/scripts/openwork-ctl.sh "$@"
+}
+
+cmd_t3_code() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  check_devcontainer_cli
+  devcontainer exec --workspace-folder "$workspace_folder" \
+    /workspace/scripts/t3-code-ctl.sh "$@"
+}
+
+cmd_desktop() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  check_devcontainer_cli
+  devcontainer exec --workspace-folder "$workspace_folder" \
+    /workspace/scripts/desktop-ctl.sh "$@"
+}
+
+cmd_strix() {
+  python3 "$SCRIPT_DIR/security-runtime.py" strix "$@"
+}
+
+cmd_decepticon() {
+  python3 "$SCRIPT_DIR/security-runtime.py" decepticon "$@"
+}
+
+# Profiles are read from the shared .devcontainer/profiles/*.json registry.
+# Viewing/listing is read-only; applying changes switches, never live installs.
+
+cmd_profile() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+  python3 "$SCRIPT_DIR/../control-panel/backend/profiles.py" "$workspace_folder" "$@"
+}
+
+cmd_devin() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  check_devcontainer_cli
+  devcontainer exec --workspace-folder "$workspace_folder" devin "$@"
+}
+
+cmd_prune() {
+  local do_cache=0
+  for a in "$@"; do
+    case "$a" in
+      --build-cache) do_cache=1 ;;
+      *) log_error "Usage: gcage prune [--build-cache]"; exit 1 ;;
+    esac
+  done
+
+  local before after
+  before=$(docker image ls -f dangling=true -q | wc -l | tr -d ' ')
+  log_info "Pruning dangling images (untagged and unreferenced only)..."
+  docker image prune -f >/dev/null 2>&1 || true
+  after=$(docker image ls -f dangling=true -q | wc -l | tr -d ' ')
+  log_success "Dangling images: was ${before}, now ${after}"
+
+  if [[ "$do_cache" == "1" ]]; then
+    # Opt-in: reclaims a lot, but the next build re-downloads and recompiles
+    # everything it discards.
+    log_info "Pruning build cache (next build will be slower)..."
+    docker builder prune -f >/dev/null 2>&1 || true
+    log_success "Build cache pruned"
+  fi
+
+  # Volumes are never pruned here - see the note in cmd_rebuild.
+  log_info "Volumes left untouched (they hold multica/agy credentials + the glassgate CA)."
+  docker system df 2>/dev/null | head -5
+}
+
+cmd_vpn() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  check_devcontainer_cli
+  devcontainer exec --workspace-folder "$workspace_folder" \
+    /workspace/scripts/vpn-ctl.sh "$@"
+}
+
+cmd_forward() {
+  "$SCRIPT_DIR/forward-port.sh" "$@"
+}
+
+cmd_host_port() {
+  "$SCRIPT_DIR/host-port.sh" "$@"
+}
+
+cmd_autostart() {
+  # postStartCommand only fires when the devcontainer CLI starts the container.
+  # A raw `docker restart`, or Docker bringing the container back at boot via a
+  # restart policy, bypasses the devcontainer lifecycle and never runs startup.
+  # So "start at system boot" means running `gcage up` at boot - which is what
+  # this unit does - rather than relying on Docker to restart the container.
+  local unit_dir="$HOME/.config/systemd/user"
+  local unit="$unit_dir/devc-${WORKSPACE_NAME}.service"
+  local action="${1:-install}"
+
+  case "$action" in
+    install)
+      if ! command -v systemctl &>/dev/null; then
+        log_error "systemctl not found - no systemd user session to install into."
+        exit 1
+      fi
+      mkdir -p "$unit_dir"
+      cat > "$unit" <<UNIT
+[Unit]
+Description=Start devcontainer for ${WORKSPACE_NAME}
+After=default.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=${SCRIPT_DIR%/scripts}
+ExecStart=${SCRIPT_DIR}/gcage up
+ExecStop=${SCRIPT_DIR}/gcage down
+
+[Install]
+WantedBy=default.target
+UNIT
+      systemctl --user daemon-reload
+      systemctl --user enable "devc-${WORKSPACE_NAME}.service"
+      log_success "Autostart installed: $unit"
+      log_info "Starts on login. For boot without login: sudo loginctl enable-linger $USER"
+      ;;
+    uninstall)
+      systemctl --user disable "devc-${WORKSPACE_NAME}.service" 2>/dev/null || true
+      rm -f "$unit"
+      systemctl --user daemon-reload 2>/dev/null || true
+      log_success "Autostart removed"
+      ;;
+    status)
+      systemctl --user status "devc-${WORKSPACE_NAME}.service" --no-pager 2>&1 | head -12
+      ;;
+    *)
+      log_error "Usage: gcage autostart {install|uninstall|status}"
+      exit 1
+      ;;
+  esac
+}
+
+cmd_inspect() {
+  "$SCRIPT_DIR/inspect-traffic.sh" "$@"
+}
+
+cmd_sync_skills() {
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  check_devcontainer_cli
+  log_info "Syncing skills/ into Claude Code + Antigravity..."
+  devcontainer exec --workspace-folder "$workspace_folder" sync-skills
+}
+
+cmd_link() {
+  python3 "$SCRIPT_DIR/link-folder.py" "$@"
+}
+
+cmd_backup_secrets() {
+  "$SCRIPT_DIR/backup-secrets.sh"
+}
+
+cmd_restore_secrets() {
+  "$SCRIPT_DIR/restore-secrets.sh" "$@"
+}
+
+cmd_mount() {
+  local host_path="${1:-}"
+  local container_path="${2:-}"
+
+  if [[ -z "$host_path" ]] || [[ -z "$container_path" ]]; then
+    log_error "Usage: gcage mount <host_path> <name> [--readonly]"
+    exit 1
+  fi
+
+  # Unlike trailofbits' original (which mounts at an arbitrary container
+  # path), this always lands under /links/<name> - link-folder.py owns the
+  # whole mounts-array-for-shared-folders concept, so container_path here is
+  # really just the link's name, kept for muscle-memory compatibility with
+  # the original two-positional-args syntax.
+  local ro_args=()
+  [[ "${3:-}" == "--readonly" ]] && ro_args=(--ro)
+
+  python3 "$SCRIPT_DIR/link-folder.py" add "$host_path" --name "$(basename "$container_path")" "${ro_args[@]}"
+
+  log_info "Recreating container with new mount..."
+  cmd_rebuild
+}
+
+cmd_sync() {
+  local filter=""
+  local trusted=false
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+    --trusted)
+      trusted=true
+      shift
+      ;;
+    *)
+      filter="$1"
+      shift
+      ;;
+    esac
+  done
+
+  local host_projects="${HOME}/.claude/projects"
+
+  if [[ "$trusted" == false ]]; then
+    log_warn "This copies files from devcontainers to your host filesystem."
+    log_warn "Only proceed if you trust the container contents."
+    log_info "Use --trusted to skip this prompt."
+    read -p "Continue? [y/N] " -n 1 -r
+    echo
+    if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+      log_info "Aborted."
+      exit 0
+    fi
+  fi
+
+  local container_ids
+  container_ids=$(docker ps -a -q \
+    --filter "label=devcontainer.local_folder" 2>/dev/null || true)
+
+  if [[ -z "$container_ids" ]]; then
+    log_error "No devcontainers found (running or stopped)."
+    exit 1
+  fi
+
+  log_info "Discovered devcontainers:"
+  local matched_any=false
+  while IFS= read -r cid; do
+    local name folder status
+    name=$(sync_get_project_name "$cid")
+    folder=$(docker inspect --format \
+      '{{index .Config.Labels "devcontainer.local_folder"}}' "$cid")
+    status=$(docker inspect --format '{{.State.Status}}' "$cid")
+
+    if [[ -n "$filter" ]]; then
+      if ! echo "$name" | grep -qi "$filter"; then
+        continue
+      fi
+    fi
+
+    matched_any=true
+    echo "  - ${name} (${status}) ${folder}"
+  done <<< "$container_ids"
+
+  if [[ "$matched_any" == false ]]; then
+    log_error "No devcontainers matching '${filter}'."
+    echo ""
+    echo "Available:"
+    while IFS= read -r cid; do
+      local name status
+      name=$(sync_get_project_name "$cid")
+      status=$(docker inspect --format '{{.State.Status}}' "$cid")
+      echo "  - ${name} (${status})"
+    done <<< "$container_ids"
+    exit 1
+  fi
+
+  echo ""
+
+  while IFS= read -r cid; do
+    local name
+    name=$(sync_get_project_name "$cid")
+
+    if [[ -n "$filter" ]]; then
+      if ! echo "$name" | grep -qi "$filter"; then
+        continue
+      fi
+    fi
+
+    sync_one_container "$cid" "$host_projects"
+    echo ""
+  done <<< "$container_ids"
+
+  log_success "Run '/insights' in Claude Code to include these sessions."
+}
+
+sync_get_project_name() {
+  local folder
+  folder=$(docker inspect --format \
+    '{{index .Config.Labels "devcontainer.local_folder"}}' "$1")
+  basename "$folder"
+}
+
+sync_get_claude_projects_dir() {
+  local cid="$1"
+  local claude_dir
+
+  claude_dir=$(docker inspect --format '{{json .Config.Env}}' "$cid" \
+    | tr ',' '\n' | tr -d '[]"' \
+    | grep '^CLAUDE_CONFIG_DIR=' \
+    | cut -d= -f2- || true)
+
+  if [[ -n "$claude_dir" ]]; then
+    echo "${claude_dir}/projects"
+    return
+  fi
+
+  local user
+  user=$(docker inspect --format '{{.Config.User}}' "$cid")
+  if [[ -z "$user" || "$user" == "root" ]]; then
+    echo "/root/.claude/projects"
+  else
+    echo "/home/${user}/.claude/projects"
+  fi
+}
+
+sync_one_container() {
+  local cid="$1"
+  local host_projects="$2"
+  local project_name status claude_dir folder
+
+  project_name=$(sync_get_project_name "$cid")
+  folder=$(docker inspect --format \
+    '{{index .Config.Labels "devcontainer.local_folder"}}' "$cid")
+  status=$(docker inspect --format '{{.State.Status}}' "$cid")
+  claude_dir=$(sync_get_claude_projects_dir "$cid")
+
+  log_info "=== ${project_name} (${status}) ==="
+  echo "  Host path:  ${folder}"
+  echo "  Container:  ${cid:0:12}"
+
+  local tmpdir
+  tmpdir=$(mktemp -d)
+
+  if ! docker cp "${cid}:${claude_dir}/." "$tmpdir/" 2>/dev/null; then
+    echo "  No sessions found, skipping."
+    rm -rf "$tmpdir"
+    return 0
+  fi
+
+  local session_count
+  session_count=$(find "$tmpdir" -name '*.jsonl' | wc -l | tr -d ' ')
+
+  if [[ "$session_count" -eq 0 ]]; then
+    echo "  No sessions found, skipping."
+    rm -rf "$tmpdir"
+    return 0
+  fi
+
+  echo "  Sessions:   ${session_count}"
+
+  local total_copied=0
+
+  for key_path in "$tmpdir"/*/; do
+    [[ ! -d "$key_path" ]] && continue
+    local key dest_key
+    key=$(basename "$key_path")
+
+    if [[ "$key" == "-workspace" ]]; then
+      dest_key="-devcontainer-${project_name}"
+    else
+      dest_key="${key}"
+    fi
+
+    local dest_dir="${host_projects}/${dest_key}"
+    mkdir -p "$dest_dir"
+
+    local copied=0
+    while IFS= read -r -d '' file; do
+      local rel="${file#"$key_path"}"
+      local dest_file="${dest_dir}/${rel}"
+      mkdir -p "$(dirname "$dest_file")"
+
+      if [[ ! -e "$dest_file" ]] \
+          || [[ "$file" -nt "$dest_file" ]]; then
+        cp -p "$file" "$dest_file"
+        copied=$((copied + 1))
+      fi
+    done < <(find "$key_path" -type f -print0)
+
+    if [[ "$copied" -gt 0 ]]; then
+      echo "  Synced ${copied} file(s) -> ${dest_key}"
+    fi
+    total_copied=$((total_copied + copied))
+  done
+
+  local orphan_copied=0
+  local dest_dir="${host_projects}/-devcontainer-${project_name}"
+  mkdir -p "$dest_dir"
+
+  while IFS= read -r -d '' file; do
+    local name
+    name=$(basename "$file")
+    local dest_file="${dest_dir}/${name}"
+
+    if [[ ! -e "$dest_file" ]] \
+        || [[ "$file" -nt "$dest_file" ]]; then
+      cp -p "$file" "$dest_file"
+      orphan_copied=$((orphan_copied + 1))
+    fi
+  done < <(find "$tmpdir" -maxdepth 1 -name '*.jsonl' -print0)
+
+  if [[ "$orphan_copied" -gt 0 ]]; then
+    echo "  Synced ${orphan_copied} file(s) -> -devcontainer-${project_name}"
+    total_copied=$((total_copied + orphan_copied))
+  fi
+
+  rm -rf "$tmpdir"
+
+  echo "  Total: ${total_copied} file(s) synced."
+}
+
+cmd_panel() {
+  local panel_script="$SCRIPT_DIR/../control-panel/devc_panel.py"
+  if [[ ! -f "$panel_script" ]]; then
+    log_error "Control panel not found at $panel_script"
+    exit 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    log_error "python3 is required to run the Control Panel"
+    exit 1
+  fi
+
+  local has_ws=0 arg
+  for arg in "$@"; do
+    if [[ "$arg" == "--workspace" || "$arg" == --workspace=* ]]; then
+      has_ws=1
+      break
+    fi
+  done
+
+  local ws
+  if [[ -d "$(pwd)/.devcontainer" ]]; then
+    ws="$(pwd)"
+  else
+    ws="$(cd "$SCRIPT_DIR/.." && pwd)"
+  fi
+
+  if [[ "$has_ws" -eq 1 ]]; then
+    exec python3 "$panel_script" "$@"
+  else
+    exec python3 "$panel_script" --workspace "$ws" "$@"
+  fi
+}
+
+cmd_cp() {
+  local container_path="${1:-}"
+  local host_path="${2:-}"
+
+  if [[ -z "$container_path" ]] || [[ -z "$host_path" ]]; then
+    log_error "Usage: gcage cp <container_path> <host_path>"
+    exit 1
+  fi
+
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder)"
+
+  local label="devcontainer.local_folder=$workspace_folder"
+  local container_id
+  container_id=$(docker ps -q --filter "label=$label" 2>/dev/null || true)
+
+  if [[ -z "$container_id" ]]; then
+    log_error "No running devcontainer found for $workspace_folder"
+    exit 1
+  fi
+
+  log_info "Copying $container_path → $host_path"
+  docker cp "$container_id:$container_path" "$host_path"
+  log_success "Copied $container_path → $host_path"
+}
+
+# ---------------------------------------------------------------- completion
+#
+# ONE source of truth for both shells. `devc __complete <words-before-cursor>`
+# prints one candidate per line; scripts/gcage-completion.{bash,zsh} do nothing
+# but call it and hand the result to their shell. Keeping the table here rather
+# than duplicating it per shell is the whole point - the two copies would
+# otherwise drift the first time a subcommand is added, and nobody would notice
+# until a tab-complete quietly stopped offering it.
+#
+# The caller passes only the words BEFORE the cursor, so:
+#   gcage <TAB>              -> no words   -> top-level commands
+#   gcage cliproxy <TAB>     -> "cliproxy" -> that command's subcommands
+#   gcage vpn switch <TAB>   -> "vpn switch" -> the provider's locations
+# Filtering the partial word is the shell's job, not ours.
+DEVC_COMMANDS="panel ui up rebuild down shell exec destroy upgrade pin-claude tools sentinel egress \
+cliproxy omniroute aistudio2api aistudio geminiweb display kimi grok kiro vibe cursor qoder-cli qoder-ide trae-ide openwork t3-code desktop security-tool strix decepticon profile devin vpn inspect wireshark autostart prune host-port \
+forward sync-skills link backup-secrets restore-secrets mount sync cp \
+self-install update banner help"
+
+# Locations come from whatever the VPN last cached, so the list tracks the
+# provider instead of being frozen into this file.
+vpn_locations() {
+  local f="$SCRIPT_DIR/../scratchpad/vpn/backup/eip-service.json"
+  [[ -r "$f" ]] && command -v jq >/dev/null 2>&1 \
+    && jq -r '.locations | keys[]' "$f" 2>/dev/null
+}
+
+cmd_complete() {
+  local cmd="${1:-}" sub="${2:-}"
+
+  if [[ -z "$cmd" ]]; then
+    printf '%s\n' $DEVC_COMMANDS
+    return 0
+  fi
+
+  case "$cmd" in
+  panel|ui)
+    case "$sub" in
+      "") printf '%s\n' start open status url stop --tls --port --no-browser --detach --json ;;
+      start|open) printf '%s\n' --tls --port --no-browser --detach --json ;;
+      status) printf '%s\n' --json ;;
+    esac ;;
+  cliproxy)  printf '%s\n' start stop restart status key apikey url rotate update version logs logging backup restore plugin ;;
+  omniroute) printf '%s\n' start stop restart status url password apikey rotate update version logs logging backup restore ml-pack kimi-host claude-setup doctor ;;
+  aistudio2api|aistudio) printf '%s\n' start stop restart status key password url rotate update version backup restore accounts refresh logs ;;
+  geminiweb) printf '%s\n' start stop restart status key password url rotate update version backup restore accounts refresh logs ;;
+  display)
+    case "$sub" in
+      record)    printf '%s\n' start stop status ;;
+      url)       printf '%s\n' --view-only --auth ;;
+      clipboard) printf '%s\n' get set ;;
+      windows)   printf '%s\n' --json ;;
+      "")        printf '%s\n' start stop restart status url token logs browser screenshot record geometry mouse-pos move click double-click right-click drag scroll type key windows focus resize clipboard open ;;
+    esac ;;
+  egress)    printf '%s\n' status enforce audit log logs test ;;
+  kimi)      printf '%s\n' ensure status logs sessions backup restore update version home ;;
+  grok)      printf '%s\n' ensure status logs backup restore update version home ;;
+  kiro)      printf '%s\n' ensure login status logs backup restore update version home ;;
+  vibe)      printf '%s\n' ensure login status logs backup restore update version home ;;
+  qoder-cli) printf '%s\n' ensure login run status logs backup restore update version home stop ;;
+  qoder-ide) printf '%s\n' ensure start stop restart status login open logs backup restore update version home ;;
+  cursor)    printf '%s\n' ensure login status logs backup restore update version home ;;
+  trae-ide)  printf '%s\n' ensure start stop restart status login open logs backup restore update version home ;;
+  openwork)  printf '%s\n' ensure start stop restart status login open logs backup restore update version home ;;
+  t3-code)   printf '%s\n' ensure start stop restart status login open logs backup restore update version home ;;
+  desktop)
+    printf '%s\n' list ensure-all
+    local f
+    for f in "$SCRIPT_DIR"/desktop-apps/*.conf; do
+      [ -e "$f" ] && basename "$f" .conf
+    done
+    printf '%s\n' ensure start stop restart status login open run logs backup restore update version home
+    ;;
+  strix)     printf '%s\n' ensure login status logs backup restore update version home ;;
+  decepticon) printf '%s\n' ensure login status logs backup restore update version home ;;
+  profile)   printf '%s\n' show list view apply; for f in "$SCRIPT_DIR"/../.devcontainer/profiles/*.json; do basename "$f" .json; done ;;
+  vpn)
+    case "$sub" in
+      switch)     vpn_locations ;;
+      autostart)  printf '%s\n' on off ;;
+      killswitch) printf '%s\n' on off status ;;
+      logs)       printf '%s\n' list tail last dir clean ;;
+      up)         vpn_locations ;;
+      "")         printf '%s\n' up down switch status list update check logs autostart killswitch ip backup restore ;;
+    esac ;;
+  forward)
+    case "$sub" in
+      "") printf '%s\n' add remove list clean persist unpersist ;;
+    esac ;;
+  host-port)
+    case "$sub" in
+      "") printf '%s\n' add defaults remove clean list ;;
+    esac ;;
+  link)      [[ -z "$sub" ]] && printf '%s\n' add remove enable disable ro rw list ;;
+  pin-claude) [[ -z "$sub" ]] && printf '%s\n' off status ;;
+  tools)     [[ -z "$sub" ]] && printf '%s\n' status enable disable || printf '%s\n' "${TOOL_NAMES[@]}" ;;
+  autostart) [[ -z "$sub" ]] && printf '%s\n' install uninstall status ;;
+  inspect|wireshark) printf '%s\n' --web --file --stdout --verbose --stats --reconnect ;;
+  prune)     [[ -z "$sub" ]] && printf '%s\n' --build-cache ;;
+  destroy)   [[ -z "$sub" ]] && printf '%s\n' -f ;;
+  sentinel)
+    case "$sub" in
+      ui) printf '%s\n' start stop restart status logs url token ;;
+      "") printf '%s\n' start stop restart status doctor version reconnect stream ui url token logs mode ca env run ;;
+    esac ;;
+  esac
+  return 0
+}
+
+# Install the completion scripts for bash and zsh. Idempotent: both edits are
+# fenced with a marker block that is replaced rather than appended, so running
+# self-install twice cannot leave two copies behind.
+install_completion() {
+  local installed=()
+
+  # bash: the XDG per-user completions directory, which bash-completion loads
+  # lazily by filename. No rc edit needed when bash-completion is present.
+  local name
+  local bash_dir="$HOME/.local/share/bash-completion/completions"
+  if [[ -f "$SCRIPT_DIR/gcage-completion.bash" ]]; then
+    mkdir -p "$bash_dir"
+    while IFS= read -r name; do
+      [[ -n "$name" ]] || continue
+      ln -sf "$SCRIPT_DIR/gcage-completion.bash" "$bash_dir/$name"
+      installed+=("bash: $bash_dir/$name")
+    done < <(brand_cli_names)
+    # Fall back to an rc source line only if bash-completion isn't installed,
+    # since without it nothing reads that directory.
+    if [[ ! -r /usr/share/bash-completion/bash_completion ]]; then
+      add_rc_block "$HOME/.bashrc" "source \"$SCRIPT_DIR/gcage-completion.bash\""
+      installed+=("bash: sourced from ~/.bashrc (bash-completion not installed)")
+    fi
+  fi
+
+  # zsh: a site-functions dir has to be on $fpath, and on most setups it isn't
+  # by default - so the rc block adds it and makes sure compinit has run.
+  #
+  # Installed when zsh is present OR a ~/.zshrc already exists - on this host
+  # zsh isn't installed but the rc is, so wiring it now means completion simply
+  # works the day zsh is. Skipped entirely when neither is true, rather than
+  # creating config for a shell that was never asked for.
+  local zsh_dir="$HOME/.local/share/zsh/site-functions"
+  if [[ -f "$SCRIPT_DIR/gcage-completion.zsh" ]] \
+     && { command -v zsh >/dev/null 2>&1 || [[ -f "$HOME/.zshrc" ]]; }; then
+    mkdir -p "$zsh_dir"
+    while IFS= read -r name; do
+      [[ -n "$name" ]] || continue
+      ln -sf "$SCRIPT_DIR/gcage-completion.zsh" "$zsh_dir/_${name}"
+      if command -v zsh >/dev/null 2>&1; then
+        installed+=("zsh: $zsh_dir/_${name}")
+      else
+        installed+=("zsh: $zsh_dir/_${name}  (zsh not installed yet - ready for when it is)")
+      fi
+    done < <(brand_cli_names)
+    add_rc_block "$HOME/.zshrc" \
+      "fpath=(\"$zsh_dir\" \$fpath)
+autoload -Uz compinit
+(( \$+functions[_glasscage] )) || compinit -C"
+  fi
+
+  local i; for i in "${installed[@]}"; do log_success "completion -> $i"; done
+  [[ ${#installed[@]} -gt 0 ]] && log_info "Open a new shell (or 'exec \$SHELL') to pick it up."
+}
+
+# Replace-or-append a fenced block in a shell rc. Never appends a second copy.
+add_rc_block() {
+  local rc="$1" body="$2"
+  local begin="# >>> gcage completion >>>" end="# <<< gcage completion <<<"
+  [[ -e "$rc" ]] || touch "$rc"
+  if grep -qF "$begin" "$rc" 2>/dev/null; then
+    local tmp; tmp="$(mktemp)"
+    awk -v b="$begin" -v e="$end" '
+      $0 == b { skip = 1 } skip && $0 == e { skip = 0; next } !skip
+    ' "$rc" > "$tmp" && cat "$tmp" > "$rc" && rm -f "$tmp"
+  fi
+  printf '\n%s\n%s\n%s\n' "$begin" "$body" "$end" >> "$rc"
+}
+
+cmd_self_install() {
+  local install_dir="$HOME/.local/bin"
+  local cli="${BRAND_CLI:-gcage}"
+  local name target
+
+  mkdir -p "$install_dir"
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    target="$install_dir/$name"
+    ln -sf "$SCRIPT_DIR/gcage" "$target"
+    if [[ "$name" == "$cli" ]]; then
+      log_success "Installed '${name}' to $target"
+    else
+      log_success "Installed short alias '${name}' to $target"
+    fi
+  done < <(brand_cli_names)
+
+  install_completion
+
+  if [[ ":$PATH:" != *":$install_dir:"* ]]; then
+    log_warn "$install_dir is not in your PATH"
+    log_info "Add this to your shell profile:"
+    echo "    export PATH=\"\$HOME/.local/bin:\$PATH\""
+  fi
+}
+
+cmd_update() {
+  log_info "Updating sandbox repo..."
+
+  if ! git -C "$SCRIPT_DIR" rev-parse --is-inside-work-tree &>/dev/null; then
+    log_error "Not a git repository: $SCRIPT_DIR"
+    exit 1
+  fi
+
+  local before_sha after_sha
+  before_sha=$(git -C "$SCRIPT_DIR" rev-parse HEAD)
+
+  if ! git -C "$SCRIPT_DIR" pull --ff-only; then
+    log_error "Update failed. Try: cd $SCRIPT_DIR && git pull"
+    exit 1
+  fi
+
+  after_sha=$(git -C "$SCRIPT_DIR" rev-parse HEAD)
+
+  if [[ "$before_sha" == "$after_sha" ]]; then
+    log_success "Already up to date"
+  else
+    log_success "Updated from ${before_sha:0:7} to ${after_sha:0:7}"
+    log_info "Run 'gcage rebuild' to apply any Dockerfile/devcontainer.json changes"
+  fi
+}
+
+# Discovers all Docker resources associated with the current workspace.
+# Sets global variables: CONTAINER_ID, CONTAINER_STATUS, VOLUMES (array), IMAGE, IMAGE_UID
+discover_resources() {
+  local workspace_folder="$1"
+  local label="devcontainer.local_folder=$workspace_folder"
+
+  CONTAINER_ID=""
+  CONTAINER_STATUS=""
+  VOLUMES=()
+  IMAGE=""
+  IMAGE_UID=""
+
+  CONTAINER_ID=$(docker ps -aq --filter "label=$label" 2>/dev/null | head -1)
+
+  if [[ -z "$CONTAINER_ID" ]]; then
+    return 0
+  fi
+
+  CONTAINER_STATUS=$(docker inspect "$CONTAINER_ID" --format '{{.State.Status}}' 2>/dev/null || true)
+
+  while IFS= read -r vol; do
+    [[ -n "$vol" ]] && VOLUMES+=("$vol")
+  done < <(docker inspect "$CONTAINER_ID" --format '{{json .Mounts}}' 2>/dev/null \
+    | jq -r '.[] | select(.Type == "volume") | .Name' 2>/dev/null)
+
+  IMAGE=$(docker inspect "$CONTAINER_ID" --format '{{.Config.Image}}' 2>/dev/null || true)
+  if [[ -n "$IMAGE" ]]; then
+    if [[ "$IMAGE" == *-uid ]]; then
+      IMAGE_UID="$IMAGE"
+      IMAGE="${IMAGE%-uid}"
+    else
+      IMAGE_UID="${IMAGE}-uid"
+    fi
+  fi
+}
+
+print_destroy_summary() {
+  echo ""
+  log_warn "The following resources will be permanently removed:"
+  echo ""
+
+  if [[ -n "$CONTAINER_ID" ]]; then
+    local container_name
+    container_name=$(docker inspect "$CONTAINER_ID" --format '{{.Name}}' 2>/dev/null | sed 's|^/||')
+    echo "  Container:  ${container_name:-$CONTAINER_ID}"
+    if [[ "$CONTAINER_STATUS" == "running" ]]; then
+      echo "              (currently running -- will be force-stopped)"
+    fi
+  fi
+
+  if [[ ${#VOLUMES[@]} -gt 0 ]]; then
+    echo "  Volumes:"
+    for vol in "${VOLUMES[@]}"; do
+      echo "              $vol"
+    done
+  fi
+
+  if [[ -n "$IMAGE" ]]; then
+    echo "  Image:      $IMAGE"
+    if docker image inspect "$IMAGE_UID" &>/dev/null; then
+      echo "              $IMAGE_UID"
+    fi
+  fi
+
+  echo ""
+}
+
+cmd_destroy() {
+  local force=false
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -f|--force)
+        force=true
+        shift
+        ;;
+      *)
+        break
+        ;;
+    esac
+  done
+
+  local workspace_folder
+  workspace_folder="$(get_workspace_folder "${1:-}")"
+
+  discover_resources "$workspace_folder"
+
+  if [[ -z "$CONTAINER_ID" ]]; then
+    log_info "No devcontainer found for $workspace_folder"
+    return 0
+  fi
+
+  # multica/Antigravity credentials only live in the named volumes about to
+  # be removed (no upstream backup like Claude's account has) - nudge before
+  # it's too late, but don't block on it.
+  if [[ "$force" != true ]] && [[ -x "$SCRIPT_DIR/backup-secrets.sh" ]] && [[ "$CONTAINER_STATUS" == "running" ]]; then
+    log_warn "This container's multica/Antigravity credentials only exist in the volumes about to be destroyed."
+    log_info "Consider running 'gcage backup-secrets' first if secrets/ might be stale."
+  fi
+
+  print_destroy_summary
+
+  if [[ "$CONTAINER_STATUS" == "running" && "$force" != true ]]; then
+    log_warn "Container is currently running!"
+    read -p "Force-stop the running container? [y/N] " -n 1 -r
+    echo
+    if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+      log_info "Aborted."
+      return 0
+    fi
+  fi
+
+  if [[ "$force" != true ]]; then
+    read -p "Destroy these resources? [y/N] " -n 1 -r
+    echo
+    if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+      log_info "Aborted."
+      return 0
+    fi
+  fi
+
+  if [[ -n "$CONTAINER_ID" && "$CONTAINER_STATUS" == "running" ]]; then
+    log_info "Stopping container..."
+    docker stop "$CONTAINER_ID" >/dev/null 2>&1 || true
+  fi
+
+  if [[ -n "$CONTAINER_ID" ]]; then
+    log_info "Removing container..."
+    docker rm -f "$CONTAINER_ID" >/dev/null 2>&1 || true
+  fi
+
+  for vol in "${VOLUMES[@]}"; do
+    log_info "Removing volume: $vol"
+    docker volume rm -f "$vol" >/dev/null 2>&1 || true
+  done
+
+  if [[ -n "$IMAGE" ]]; then
+    log_info "Removing image: $IMAGE"
+    docker rmi -f "$IMAGE" >/dev/null 2>&1 || true
+    if docker image inspect "$IMAGE_UID" &>/dev/null 2>&1; then
+      log_info "Removing image: $IMAGE_UID"
+      docker rmi -f "$IMAGE_UID" >/dev/null 2>&1 || true
+    fi
+  fi
+
+  log_success "All resources destroyed for $workspace_folder"
+}
+
+# Main command dispatcher
+main() {
+  if [[ $# -eq 0 ]]; then
+    if [[ -t 0 && -t 1 && "${DEVC_NO_PANEL:-0}" != "1" ]]; then
+      cmd_panel
+      return $?
+    fi
+    print_usage
+    exit 1
+  fi
+
+  local command="$1"
+  shift
+
+  case "$command" in
+  panel|ui)
+    cmd_panel "$@"
+    ;;
+  up)
+    cmd_up "$@"
+    ;;
+  rebuild)
+    cmd_rebuild "$@"
+    ;;
+  down)
+    cmd_down "$@"
+    ;;
+  destroy)
+    cmd_destroy "$@"
+    ;;
+  shell)
+    cmd_shell
+    ;;
+  exec)
+    [[ "${1:-}" == "--" ]] && shift
+    cmd_exec "$@"
+    ;;
+  upgrade)
+    cmd_upgrade
+    ;;
+  pin-claude)
+    cmd_pin_claude "$@"
+    ;;
+  tools)
+    cmd_tools "$@"
+    ;;
+  sentinel)
+    cmd_sentinel "$@"
+    ;;
+  cliproxy)
+    cmd_cliproxy "$@"
+    ;;
+  omniroute)
+    cmd_omniroute "$@"
+    ;;
+  aistudio2api|aistudio)
+    cmd_aistudio2api "$@"
+    ;;
+  geminiweb)
+    cmd_geminiweb "$@"
+    ;;
+  display)
+    cmd_display "$@"
+    ;;
+  egress)
+    cmd_egress "$@"
+    ;;
+  kimi)
+    cmd_kimi "$@"
+    ;;
+  grok)
+    cmd_grok "$@"
+    ;;
+  kiro)
+    cmd_kiro "$@"
+    ;;
+  vibe)
+    cmd_vibe "$@"
+    ;;
+  cursor)
+    cmd_cursor "$@"
+    ;;
+  qoder-cli|qoder-ide)
+    cmd_qoder "$command" "$@"
+    ;;
+  trae-ide)
+    cmd_trae_ide "$@"
+    ;;
+  openwork)
+    cmd_openwork "$@"
+    ;;
+  t3-code)
+    cmd_t3_code "$@"
+    ;;
+  desktop)
+    cmd_desktop "$@"
+    ;;
+  security-tool)
+    python3 "$SCRIPT_DIR/security-runtime.py" "$@"
+    ;;
+  strix)
+    cmd_strix "$@"
+    ;;
+  decepticon)
+    cmd_decepticon "$@"
+    ;;
+  profile)
+    cmd_profile "$@"
+    ;;
+  devin)
+    cmd_devin "$@"
+    ;;
+  inspect)
+    cmd_inspect "$@"
+    ;;
+  wireshark)
+    # Former name, kept so existing muscle memory and notes keep working.
+    cmd_inspect "$@"
+    ;;
+  autostart)
+    cmd_autostart "$@"
+    ;;
+  prune)
+    cmd_prune "$@"
+    ;;
+  host-port)
+    cmd_host_port "$@"
+    ;;
+  forward)
+    cmd_forward "$@"
+    ;;
+  vpn)
+    cmd_vpn "$@"
+    ;;
+  sync-skills)
+    cmd_sync_skills
+    ;;
+  link)
+    cmd_link "$@"
+    ;;
+  backup-secrets)
+    cmd_backup_secrets
+    ;;
+  restore-secrets)
+    cmd_restore_secrets "$@"
+    ;;
+  mount)
+    cmd_mount "$@"
+    ;;
+  sync)
+    cmd_sync "$@"
+    ;;
+  cp)
+    cmd_cp "$@"
+    ;;
+  self-install)
+    cmd_self_install
+    ;;
+  __complete)
+    # Hidden: the completion scripts' only entry point. Never fails and never
+    # writes to stderr, so a broken shell setup degrades to "no suggestions"
+    # rather than spraying errors over the user's prompt.
+    cmd_complete "$@" 2>/dev/null || true
+    ;;
+  update)
+    cmd_update
+    ;;
+  banner)
+    BRAND_BANNER=1 print_brand_banner
+    ;;
+  help | --help | -h)
+    print_usage
+    ;;
+  *)
+    log_error "Unknown command: $command"
+    print_usage
+    exit 1
+    ;;
+  esac
+}
+
+main "$@"

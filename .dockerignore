@@ -1,0 +1,11 @@
+# Build context is the repository root; never send user state or credentials.
+**
+!.devcontainer/
+!.devcontainer/Dockerfile
+!.devcontainer/.zshrc
+!.devcontainer/post_install.py
+!.devcontainer/sentinel/
+!.devcontainer/sentinel/bin/
+!.devcontainer/sentinel/bin/**
+!scripts/
+!scripts/install-qoder.sh

@@ -1,0 +1,44 @@
+# Portable standalone Docker Compose service for the Virtual Desktop.
+#
+# Drop the `virtual-desktop/` directory into any repository and run:
+#   docker compose -f virtual-desktop/docker-compose.yml up --build -d
+#
+# Open http://127.0.0.1:7900/ in your browser (auto-connects with dynamic
+# 1:1 resolution resize via TigerVNC + seamless Firefox/Chrome clipboard).
+#
+# Security hardening:
+#   - Non-root user (`desktop`)
+#   - Loopback-only host port binding (`127.0.0.1:7900:7900`)
+#   - `cap_drop: [ALL]` + `no-new-privileges:true`
+#   - Optional VNC auth: set `DISPLAY_REQUIRE_AUTH=1` and run
+#     `docker compose -f virtual-desktop/docker-compose.yml exec virtual-desktop virtual-desktop token`
+
+services:
+  virtual-desktop:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ${VIRTUAL_DESKTOP_IMAGE:-glasscage-virtual-desktop:latest}
+    init: true
+    shm_size: "2gb"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "127.0.0.1:${NOVNC_HOST_PORT:-7900}:7900"
+    environment:
+      DISPLAY: ":99"
+      DISPLAY_BACKEND: "${DISPLAY_BACKEND:-auto}"
+      DISPLAY_RESOLUTION: "${DISPLAY_RESOLUTION:-1920x1080x24}"
+      DISPLAY_FPS: "${DISPLAY_FPS:-30}"
+      DISPLAY_REQUIRE_AUTH: "${DISPLAY_REQUIRE_AUTH:-0}"
+      NOVNC_PORT: "7900"
+      VNC_PORT: "5900"
+    volumes:
+      - virtual-desktop-home:/home/desktop
+      - virtual-desktop-captures:/tmp/virtual-desktop/captures
+
+volumes:
+  virtual-desktop-home:
+  virtual-desktop-captures:

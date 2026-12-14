@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="devc-csrf" content="{{CSRF_TOKEN}}" />
+  <title>{{BRAND_NAME}} Control Panel</title>
+  <link rel="stylesheet" href="/assets/app.css" />
+</head>
+<body>
+  <div id="app" class="shell">
+    <!-- Initial shimmer shell rendered before JS hydrates -->
+    <aside class="sidebar" aria-label="Navigation">
+      <div class="sb-head">
+        <div class="brand">
+          <span class="brand-mark"><img src="/assets/logo.svg" alt="" class="brand-logo" /></span>
+          <div class="brand-text">
+            <span class="brand-title">{{BRAND_NAME}}</span>
+            <span class="brand-sub shimmer-line" style="width:96px;height:12px"></span>
+          </div>
+        </div>
+      </div>
+      <nav class="sb-nav">
+        <div class="shimmer-nav"></div>
+        <div class="shimmer-nav"></div>
+        <div class="shimmer-nav"></div>
+        <div class="shimmer-nav"></div>
+        <div class="shimmer-nav"></div>
+        <div class="shimmer-nav"></div>
+        <div class="shimmer-nav"></div>
+      </nav>
+    </aside>
+    <main class="workspace">
+      <header class="topbar">
+        <div class="shimmer-line" style="width:180px;height:20px"></div>
+        <div class="shimmer-line" style="width:140px;height:28px"></div>
+      </header>
+      <div class="content">
+        <div class="kpi-grid">
+          <div class="card shimmer-card" style="height:104px"></div>
+          <div class="card shimmer-card" style="height:104px"></div>
+          <div class="card shimmer-card" style="height:104px"></div>
+          <div class="card shimmer-card" style="height:104px"></div>
+        </div>
+        <div class="card shimmer-card" style="height:220px;margin-top:16px"></div>
+      </div>
+    </main>
+  </div>
+  <script src="/assets/app.js" defer></script>
+</body>
+</html>

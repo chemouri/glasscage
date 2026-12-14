@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Repository hygiene guard for CI and pre-publish verification.
+
+Checks:
+1. No personal `/links/` bind mounts hardcoded in `.devcontainer/devcontainer.json`.
+2. No tracked files under gitignored runtime dirs (`secrets/`, `links/`, `shared/captures/`, `shared/logs/`).
+3. No local override files committed (`.devcontainer/brand.local.env`, `.devcontainer/tools.local.env`).
+4. Landing site (`docs/site/`) has zero external CDN/font/script links and all local asset paths exist.
+"""
+from __future__ import annotations
+
+import pathlib
+import re
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def git_tracked_files() -> list[str]:
+    res = subprocess.run(
+        ["git", "ls-files"],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return []
+    return [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
+
+
+def main() -> int:
+    errors: list[str] = []
+
+    # 1. devcontainer.json must not hardcode personal /links/ mounts
+    dc = ROOT / ".devcontainer" / "devcontainer.json"
+    if dc.is_file():
+        dc_text = dc.read_text(encoding="utf-8", errors="replace")
+        if re.search(r"target=/links/", dc_text):
+            errors.append(".devcontainer/devcontainer.json contains a hardcoded target=/links/ personal bind mount")
+
+    # 2. No tracked secrets / captures / local overrides
+    forbidden_prefixes = (
+        "secrets/",
+        "links/",
+        "shared/captures/",
+        "shared/logs/",
+    )
+    forbidden_exact = {
+        ".devcontainer/brand.local.env",
+        ".devcontainer/tools.local.env",
+        ".devcontainer/claude-version",
+    }
+    for f in git_tracked_files():
+        if any(f.startswith(p) for p in forbidden_prefixes) or f in forbidden_exact:
+            errors.append(f"Forbidden host-specific/sensitive file is tracked in git: {f}")
+
+    # 3. Verify docs/site/ offline integrity (including panel-demo)
+    site_dir = ROOT / "docs" / "site"
+    for html_file in sorted(site_dir.rglob("*.html")) if site_dir.is_dir() else []:
+        html_text = html_file.read_text(encoding="utf-8", errors="replace")
+        rel_html = html_file.relative_to(ROOT)
+        for tag_re, label in [
+            (r'<script[^>]+src=["\'](https?:|//)', "external script"),
+            (r'<link[^>]+href=["\'](https?:|//)', "external stylesheet/font link"),
+            (r'<img[^>]+src=["\'](https?:|//)', "external image"),
+        ]:
+            if re.search(tag_re, html_text, re.I):
+                errors.append(f"{rel_html} contains {label} (must be 100% offline)")
+        for m in re.finditer(r'(?:src|href)=["\']([^"\'#?]+)["\']', html_text):
+            ref = m.group(1)
+            if ref.startswith(("http://", "https://", "mailto:", "data:", "#")):
+                continue
+            target = (html_file.parent / ref).resolve()
+            if not target.is_file():
+                errors.append(f"{rel_html} references missing local asset: {ref}")
+
+    if errors:
+        print("[hygiene] FAILED:", file=sys.stderr)
+        for err in errors:
+            print(f"  - {err}", file=sys.stderr)
+        return 1
+
+    print("[hygiene] OK — devcontainer mounts, tracked files, and offline site assets verified.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,65 @@
+"""Glassgate migration regressions; never touch host proxy/firewall/state."""
+import json
+import pathlib
+import subprocess
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+
+
+class GlassgateTests(unittest.TestCase):
+    def test_update_alias_does_not_recurse(self):
+        updater = ROOT / "scripts/update-glassgate-bin.sh"
+        self.assertFalse(updater.is_symlink())
+        for name in ("update-glassgate-bin.sh", "update-egress-sentinel-bin.sh"):
+            result = subprocess.run([str(ROOT / "scripts" / name), "--help"],
+                                    capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("skills/glassgate.md", result.stdout)
+            self.assertIn("update-glassgate-bin.sh --from-release", result.stdout)
+        source = updater.read_text()
+        self.assertIn("Correlens/glassgate", source)
+        self.assertIn('[[ -f "$sha" ]] ||', source)
+
+    def test_metadata_matches_vendored_version(self):
+        metadata = json.loads((ROOT / "metadata.json").read_text())
+        version = (ROOT / ".devcontainer/sentinel/bin/VERSION").read_text().strip()
+        self.assertEqual(metadata["components"]["sentinel"]["version"], version)
+        self.assertTrue(metadata["runtime"]["glassgate"].startswith(version))
+
+    def test_wrapper_exports_new_and_legacy_environment(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = pathlib.Path(tmp) / "glassgate"
+            fake.write_text('#!/bin/bash\nprintf "%s\\n" "$GLASSGATE_CONFIG_DIR" "$GLASSGATE_CACHE_DIR" "$GLASSGATE_POLICY_FILE" "$SENTINEL_CONFIG_DIR"\n')
+            fake.chmod(0o755)
+            env = dict(os.environ, GLASSGATE_BIN=str(fake),
+                       SENTINEL_CONFIG_DIR=tmp + "/config",
+                       SENTINEL_SHARED_ROOT=tmp + "/shared")
+            result = subprocess.run(["bash", str(ROOT / ".devcontainer/sentinel/sentinel.sh"), "env"],
+                                    env=env, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(),
+                             [tmp + "/config", tmp + "/shared", tmp + "/shared/egress.yaml", tmp + "/config"])
+
+    def test_gcage_is_primary_with_compatibility_aliases(self):
+        result = subprocess.run(["bash", "-c", '. scripts/_brand.sh; load_brand; brand_cli_names'],
+                                cwd=ROOT, capture_output=True, text=True, check=True)
+        self.assertEqual(result.stdout.splitlines(), ["gcage", "glasscage", "devc"])
+        result = subprocess.run([str(ROOT / "scripts/gcage"), "--help"],
+                                cwd=ROOT, capture_output=True, text=True, check=True)
+        self.assertIn("Usage: gcage", result.stdout)
+
+    def test_binary_alias_and_state_paths_preserved(self):
+        dockerfile = (ROOT / ".devcontainer/Dockerfile").read_text()
+        self.assertNotIn('/usr/local/bin/egress-sentinel', dockerfile)
+        self.assertIn('/usr/local/bin/glassgate', dockerfile)
+        wrapper = (ROOT / ".devcontainer/sentinel/sentinel.sh").read_text()
+        self.assertIn('${SENTINEL_CONFIG_DIR:-/var/lib/sentinel}', wrapper)
+        self.assertIn('"GLASSGATE_CREDS_DIR=$CREDS_DIR"', wrapper)
+        self.assertIn('"SENTINEL_CREDS_DIR=$CREDS_DIR"', wrapper)
+
+
+if __name__ == "__main__":
+    unittest.main()

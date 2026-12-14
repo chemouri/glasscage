@@ -1,0 +1,1 @@
+../virtual-desktop/web/clipboard-bridge.js

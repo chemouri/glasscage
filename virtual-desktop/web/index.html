@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Virtual Desktop</title>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #0e1117;
+      color: #c9d1d9;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      display: grid;
+      place-items: center;
+    }
+  </style>
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+      if (!params.has('autoconnect')) params.set('autoconnect', 'true');
+      if (!params.has('resize')) params.set('resize', 'remote');
+      if (!params.has('reconnect')) params.set('reconnect', 'true');
+      if (!params.has('reconnect_delay')) params.set('reconnect_delay', '1500');
+      window.location.replace('vnc.html?' + params.toString() + window.location.hash);
+    })();
+  </script>
+</head>
+<body>
+  <noscript><a href="vnc.html?autoconnect=true&amp;resize=remote" style="color:#58a6ff;">Open Virtual Desktop</a></noscript>
+</body>
+</html>

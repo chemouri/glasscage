@@ -1,0 +1,146 @@
+import importlib.util
+import json
+import os
+import pathlib
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location('security_runtime', ROOT / 'scripts/security-runtime.py')
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+
+class SecurityRuntimeTests(unittest.TestCase):
+    def test_plugins_are_pinned(self):
+        reg = module.plugins()
+        self.assertIn('strix', reg)
+        self.assertIn('decepticon', reg)
+        self.assertEqual(reg['strix']['version'], '1.8.1')
+        self.assertEqual(reg['decepticon']['version'], '2.2.2')
+        self.assertEqual(len(reg['strix']['architectures']['x86_64']['sha256']), 64)
+        self.assertEqual(len(reg['decepticon']['architectures']['x86_64']['sha256']), 64)
+
+    def test_ownership_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = module.Runtime(pathlib.Path(tmp), module.plugins()['strix'])
+            data = {'Config': {'Labels': {'gcage.security-owner': runtime.owner}}, 'State': {'Running': True}}
+            with patch.object(module, '_container_state', return_value=data):
+                self.assertTrue(runtime.inspect()['State']['Running'])
+            data['Config']['Labels']['gcage.security-owner'] = 'other-session'
+            with patch.object(module, '_container_state', return_value=data):
+                with self.assertRaises(RuntimeError):
+                    runtime.inspect()
+
+    def test_router_allow_rejects_shell_injection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rm = module.RouterManager(pathlib.Path(tmp))
+            with self.assertRaises(ValueError):
+                rm.command('allow', ['example.com; rm -rf /'])
+
+    def test_decepticon_env_seeds_launcher_home(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = module.Runtime(pathlib.Path(tmp), module.plugins()['decepticon'])
+            calls = []
+
+            def fake_run(args, **kwargs):
+                calls.append(args)
+
+            saved = {k: os.environ.pop(k) for k in
+                     ('OPENAI_API_BASE', 'LLM_API_KEY', 'OPENAI_API_KEY') if k in os.environ}
+            try:
+                with patch.object(module, '_detect_omniroute',
+                                  return_value=('http://172.17.0.9:20128/v1', 'sk-test-key')):
+                    with patch.object(module, '_run', side_effect=fake_run):
+                        runtime._ensure_decepticon_env()
+            finally:
+                os.environ.update(saved)
+            self.assertEqual(len(calls), 1)
+            argv = calls[0]
+            self.assertEqual(argv[:4], ['docker', 'exec', '-u', 'securitytool'])
+            self.assertIn(runtime.name, argv)
+            home = runtime.root / '.decepticon'
+            seed = next(a for a in argv if a.startswith('SEED='))[len('SEED='):]
+            self.assertIn('CUSTOM_OPENAI_API_BASE=http://172.17.0.9:20128/v1', seed)
+            self.assertIn('CUSTOM_OPENAI_API_KEY=sk-test-key', seed)
+            self.assertIn(f'DECEPTICON_HOME={home}\n', seed)
+            self.assertIn('AUTO_UPDATE=false', seed)
+            self.assertIn('DO_NOT_TRACK=1', seed)
+            # Credentials must come from the CLI/detection, never hardcoded.
+            self.assertFalse(any('sk-5705f33039d74c21' in a for a in argv))
+            # Fresh installs get random stack credentials so the legacy
+            # credential migration and the default-credential guard never
+            # see the compose fallbacks.
+            seed_map = dict(line.split('=', 1) for line in seed.strip().split('\n') if '=' in line)
+            self.assertTrue(seed_map['LITELLM_MASTER_KEY'].startswith('sk-'))
+            self.assertNotEqual(seed_map['LITELLM_MASTER_KEY'], 'sk-decepticon-master')
+            self.assertNotEqual(seed_map['LITELLM_SALT_KEY'], 'sk-decepticon-salt-change-me')
+            self.assertNotEqual(seed_map['NEO4J_PASSWORD'], 'decepticon-graph')
+            self.assertNotEqual(seed_map['POSTGRES_PASSWORD'], 'decepticon')
+            self.assertEqual(next(a for a in argv if a.startswith('H='))[len('H='):], str(home))
+            self.assertEqual(next(a for a in argv if a.startswith('BASE='))[len('BASE='):],
+                             'http://172.17.0.9:20128/v1')
+            script = argv[-1]
+            self.assertIn('"$H/.env"', script)
+            self.assertIn('chmod 0600 "$H/.env"', script)
+            self.assertIn('[ -n "$SEED" ]', script)
+            # The refresh branch must only touch auto-seeded 172.17.x gateways.
+            self.assertIn("'^CUSTOM_OPENAI_API_BASE=http://172[.]17[.]'", script)
+            # Operator prompts stay suppressed on an existing .env: keys are
+            # filled only when absent, and the star-prompt sentinel is touched.
+            self.assertIn('"AUTO_UPDATE=false" "DO_NOT_TRACK=1"', script)
+            self.assertIn('grep -q "^$k=" "$H/.env" ||', script)
+            self.assertIn('touch "$H/.starred"', script)
+
+    def test_gateway_credentials_env_overrides_detection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = pathlib.Path(tmp)
+            saved = {k: os.environ.pop(k) for k in
+                     ('OPENAI_API_BASE', 'LLM_API_KEY', 'OPENAI_API_KEY') if k in os.environ}
+            try:
+                os.environ['OPENAI_API_BASE'] = 'http://10.9.9.9:1/v1'
+                os.environ['LLM_API_KEY'] = 'sk-from-env'
+                base, key = module._gateway_credentials(workspace)
+                self.assertEqual((base, key), ('http://10.9.9.9:1/v1', 'sk-from-env'))
+
+                os.environ.pop('LLM_API_KEY')
+                with patch.object(module, '_detect_omniroute',
+                                  return_value=('http://172.17.0.9:20128/v1', 'sk-detected')):
+                    base, key = module._gateway_credentials(workspace)
+                self.assertEqual((base, key), ('http://10.9.9.9:1/v1', 'sk-detected'))
+
+                os.environ.pop('OPENAI_API_BASE')
+                with patch.object(module, '_detect_omniroute', return_value=(None, None)):
+                    self.assertEqual(module._gateway_credentials(workspace), (None, None))
+            finally:
+                os.environ.update(saved)
+                for k in ('OPENAI_API_BASE', 'LLM_API_KEY', 'OPENAI_API_KEY'):
+                    if k not in saved:
+                        os.environ.pop(k, None)
+
+    def test_decepticon_env_seed_skipped_without_credentials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = module.Runtime(pathlib.Path(tmp), module.plugins()['decepticon'])
+            calls = []
+
+            def fake_run(args, **kwargs):
+                calls.append(args)
+
+            saved = {k: os.environ.pop(k) for k in
+                     ('OPENAI_API_BASE', 'LLM_API_KEY', 'OPENAI_API_KEY') if k in os.environ}
+            try:
+                with patch.object(module, '_detect_omniroute', return_value=(None, None)):
+                    with patch.object(module, '_run', side_effect=fake_run):
+                        runtime._ensure_decepticon_env()
+            finally:
+                os.environ.update(saved)
+            self.assertEqual(len(calls), 1)
+            argv = calls[0]
+            self.assertEqual(next(a for a in argv if a.startswith('SEED=')), 'SEED=')
+            script = argv[-1]
+            self.assertIn('[ ! -f "$H/.env" ] && [ -n "$SEED" ]', script)
+
+    def test_decepticon_loopback_forwards_cover_launcher_probes(self):
+        self.assertEqual(module.Runtime.DECEPTICON_LOOPBACK_FORWARDS,
+                         {'7474': 'neo4j:7474', '2024': 'langgraph:2024'})

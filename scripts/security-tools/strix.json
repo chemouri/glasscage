@@ -1,0 +1,19 @@
+{
+  "id": "strix",
+  "label": "Strix",
+  "version": "1.8.1",
+  "release_base": "https://github.com/usestrix/strix/releases/download/v1.8.1",
+  "runtime": "incus-vm-offline",
+  "architectures": {
+    "x86_64": {
+      "artifact": "strix-1.8.1-linux-x86_64.tar.gz",
+      "member": "strix-1.8.1-linux-x86_64",
+      "sha256": "22ba281c08ed12191555896fdaa83477b6530623039b3cbbc8f8e954b7c6b2bc"
+    }
+  },
+  "guest_binary": "/opt/gcage-security/strix",
+  "cpu": 2,
+  "memory": "2GiB",
+  "disk": "8GiB",
+  "scan_ready": false
+}

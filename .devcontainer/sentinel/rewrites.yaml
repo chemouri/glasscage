@@ -1,0 +1,96 @@
+# Sentinel Match & Replace Proxy Rewriting Rules
+# Seeded once to /shared/rewrites.yaml and live-reloaded by Glassgate.
+# All built-in rules are disabled placeholder templates — click 'Copy & Edit' in
+# Sentinel Web UI (Tab 6: Match & Replace) to customize and activate.
+version: "1.0"
+rules:
+  - id: "tpl-model-swap"
+    name: "Template [Request Body]: Swap Model (swe-2-flash -> swe-2-flash(medium))"
+    description: "Placeholder matcher: swaps model identifier in outbound request bodies on server.codeium.com. Click 'Copy & Edit' to customize and enable."
+    enabled: false
+    is_template: true
+    direction: "request"
+    part: "body"
+    match_type: "plain"
+    pattern: "swe-2-flash"
+    replacement: "swe-2-flash(medium)"
+    case_sensitive: true
+    max_replacements: 0
+    process: ""
+    host: "server.codeium.com"
+    path: ""
+  - id: "tpl-response-body"
+    name: "Template [Response Body]: Rewrite JSON Response Field"
+    description: "Placeholder matcher: rewrites a JSON field inside inbound HTTP/1.1 or HTTP/2 response bodies (auto-handles gzip & chunked encoding)."
+    enabled: false
+    is_template: true
+    direction: "response"
+    part: "body"
+    match_type: "plain"
+    pattern: '"showNotice": true'
+    replacement: '"showNotice": false'
+    case_sensitive: true
+    max_replacements: 0
+    process: ""
+    host: "daily-cloudcode-pa.googleapis.com"
+    path: ""
+  - id: "tpl-url-path"
+    name: "Template [URL / Path]: Rewrite Request URI Path"
+    description: "Placeholder matcher: modifies the request URL path (HTTP/1.1 start line or HTTP/2 :path pseudo-header) before forwarding."
+    enabled: false
+    is_template: true
+    direction: "request"
+    part: "url_path"
+    match_type: "plain"
+    pattern: "/v1/chat/completions"
+    replacement: "/v1/chat/completions?trace=1"
+    case_sensitive: true
+    max_replacements: 1
+    process: ""
+    host: ""
+    path: ""
+  - id: "tpl-header-swap"
+    name: "Template [Header]: Regex Rewrite User-Agent Header"
+    description: "Placeholder regex matcher: replaces a request or response HTTP header (supports $1 capture groups)."
+    enabled: false
+    is_template: true
+    direction: "request"
+    part: "headers"
+    match_type: "regex"
+    pattern: 'User-Agent:\s*antigravity/cli/[^\r\n]+'
+    replacement: "User-Agent: sentinel-custom-client/1.0"
+    case_sensitive: false
+    max_replacements: 1
+    process: ""
+    host: ""
+    path: ""
+  - id: "tpl-any-global"
+    name: "Template [Any Scope]: Global Match & Replace (Req+Resp · Headers+URL+Body)"
+    description: "Placeholder universal matcher: scans both request and response across headers, URL path, and body simultaneously."
+    enabled: false
+    is_template: true
+    direction: "both"
+    part: "any"
+    match_type: "plain"
+    pattern: "PLACEHOLDER_FIND_ME"
+    replacement: "PLACEHOLDER_REPLACED"
+    case_sensitive: true
+    max_replacements: 0
+    process: ""
+    host: ""
+    path: ""
+  - id: "tpl-hex-patch"
+    name: "Template [Hex / Binary]: Patch Raw Protobuf / Wire Bytes"
+    description: "Placeholder hex byte matcher for patching binary protobuf or wire payloads (ASCII 'swe-2' -> 'swe-3')."
+    enabled: false
+    is_template: true
+    direction: "request"
+    part: "body"
+    match_type: "hex"
+    pattern: "73 77 65 2d 32"
+    replacement: "73 77 65 2d 33"
+    case_sensitive: true
+    max_replacements: 0
+    process: ""
+    host: ""
+    path: ""

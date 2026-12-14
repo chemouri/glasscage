@@ -1,0 +1,36 @@
+name: Tool / Agent Integration Request
+description: Propose a new AI CLI agent, desktop IDE, gateway, or egress policy rule
+labels: ["enhancement", "integration"]
+body:
+  - type: input
+    id: tool_name
+    attributes:
+      label: Tool or agent name
+      placeholder: "e.g. Aider, Codex CLI, Zed"
+    validations:
+      required: true
+  - type: input
+    id: upstream
+    attributes:
+      label: Upstream repository or release URL
+      placeholder: "https://github.com/org/tool"
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options:
+        - CLI Coding Agent
+        - Desktop IDE / GUI App (DISPLAY=:99)
+        - Local AI Gateway
+        - Glassgate Policy / Dissector
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Installation, persistence, and required outbound domains
+      description: Note Linux amd64/arm64 availability, credential paths, and domains required for fail-closed egress.
+    validations:
+      required: true

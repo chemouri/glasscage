@@ -1,0 +1,10 @@
+{
+  "label": "Coder",
+  "summary": "Default workspace plus coding-agent tools: Qoder CLI/IDE and the T3 Code control plane.",
+  "extends": "default",
+  "include": [
+    "qoder-cli",
+    "qoder-ide",
+    "t3-code"
+  ]
+}

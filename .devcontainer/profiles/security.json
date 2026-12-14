@@ -1,0 +1,9 @@
+{
+  "label": "Security",
+  "summary": "Default workspace plus security-testing agents.",
+  "extends": "default",
+  "include": [
+    "strix",
+    "decepticon"
+  ]
+}

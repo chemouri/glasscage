@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; frame-src 'self'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Glasscage: Isolated, transparent local workstation for CLI and desktop tools</title>
+  <meta name="description" content="Run terminal agents, desktop IDEs, and browsers inside one isolated Ubuntu devcontainer. Built-in virtual desktop, transparent TLS inspection, offline Web Control Panel, and simple CLI control. Apache-2.0.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="masthead">
+    <div class="shell masthead-row">
+      <a class="wordmark" href="#top">
+        <img class="wordmark-logo" src="assets/logo.svg" alt="" width="26" height="26">
+        <span>Glasscage</span>
+      </a>
+      <nav class="masthead-nav" aria-label="Page">
+        <a href="#capabilities">Capabilities</a>
+        <a href="#playground">Live demo</a>
+        <a href="#extend">Extensibility</a>
+        <a href="#install">Install</a>
+        <a href="https://github.com/chemouri/glasscage" rel="noopener">GitHub</a>
+      </nav>
+      <button type="button" class="theme-switch" id="theme-toggle" aria-pressed="false" aria-label="Switch to dark theme">
+        <span class="theme-switch-track" aria-hidden="true"><span class="theme-switch-knob"></span></span>
+        <span class="theme-switch-label">Dark</span>
+      </button>
+    </div>
+  </header>
+
+  <main id="main">
+
+    <!-- ============================== HERO ============================== -->
+    <section id="top" class="hero">
+      <div class="shell hero-grid">
+        <div>
+          <p class="eyebrow">Local-first · Apache-2.0 · Zero cloud control plane</p>
+          <h1 class="hero-title">A clean glass box for every CLI and desktop tool you run.<br><span class="hero-accent">Isolated by default, visible on the wire.</span></h1>
+          <p class="hero-lead">Glasscage is a self-built Docker devcontainer workstation. Put terminal tools, full desktop IDEs, and browsers inside one boundary. Your host files and ports stay private until you open them, every outbound connection can be inspected and gated, and you can drive the whole box from the terminal or an offline web panel.</p>
+          <div class="hero-actions">
+            <a class="btn btn-solid" href="#install">Install Glasscage</a>
+            <button type="button" class="btn btn-accent" data-open-panel>Open Control Panel demo</button>
+            <a class="btn btn-line" href="#playground">Try the CLI</a>
+          </div>
+          <p class="hero-meta">Works on Linux, macOS, and Windows (WSL2 / Git Bash). Use <code>glasscage</code> or the short <code>gcage</code> command.</p>
+        </div>
+
+        <aside class="stack-card" aria-label="Glasscage workstation layers">
+          <div class="stack-head">
+            <span>WORKSTATION BOUNDARY</span>
+            <span class="stack-pill">127.0.0.1 ONLY</span>
+          </div>
+          <div class="layer">
+            <span class="layer-tag is-accent" aria-hidden="true">UI</span>
+            <div class="layer-body">
+              <strong>CLI + Offline Web Control Panel</strong>
+              <span>Start, stop, switch tool profiles, check vitals, and stream logs without leaving localhost.</span>
+            </div>
+            <span class="layer-port">gcage</span>
+          </div>
+          <div class="layer">
+            <span class="layer-tag is-blue" aria-hidden="true">:99</span>
+            <div class="layer-body">
+              <strong>Built-in Virtual Desktop</strong>
+              <span>TigerVNC + noVNC browser desktop with dynamic resize, clipboard sync, screenshots, and recording.</span>
+            </div>
+            <span class="layer-port">:7900</span>
+          </div>
+          <div class="layer">
+            <span class="layer-tag is-warn" aria-hidden="true">L7</span>
+            <div class="layer-body">
+              <strong>Network Transparency &amp; Egress Guard</strong>
+              <span>Decrypt HTTPS locally, review per-process traffic, and block unwanted domains or DNS tunnels.</span>
+            </div>
+            <span class="layer-port">:8090</span>
+          </div>
+          <div class="layer">
+            <span class="layer-tag" aria-hidden="true">FS</span>
+            <div class="layer-body">
+              <strong>Scratchpads, Linked Repos &amp; Credential Volumes</strong>
+              <span>Explicit repo mounts, isolated per-tool working folders, and clean host credential backups.</span>
+            </div>
+            <span class="layer-port">/links</span>
+          </div>
+          <div class="stack-foot">
+            <span>Zero third-party devcontainer registries. Built from Ubuntu 26.04.</span>
+            <button type="button" data-open-panel>Preview panel</button>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ============================== CAPABILITIES ============================== -->
+    <section id="capabilities" class="sec sec-alt" aria-labelledby="cap-title">
+      <div class="shell">
+        <div class="sec-head">
+          <p class="sec-kicker">What you get</p>
+          <h2 id="cap-title" class="sec-title">Isolation, desktop apps, network visibility, and clean expansion in one box.</h2>
+          <p class="sec-lead">Most setups force a trade-off between running tools bare on your laptop or living inside a cramped headless container. Glasscage keeps the full workstation experience without giving up control of your host.</p>
+        </div>
+
+        <div class="cap-grid">
+          <article class="cap-card is-wide">
+            <span class="cap-label">Isolation</span>
+            <h3>Your host machine stays off-limits by default</h3>
+            <p>Tools only see their own scratchpad folder and the repositories you explicitly share with <code>gcage link add</code>. Host ports stay closed behind the firewall until you open a single port for a dev server, and every container service binds strictly to <code>127.0.0.1</code> rather than your LAN.</p>
+            <p class="cap-detail">Read-only .devcontainer mount · loopback-only ports · automatic host port probing</p>
+          </article>
+
+          <article class="cap-card">
+            <span class="cap-label">Virtual desktop</span>
+            <h3>Run GUI IDEs and browsers alongside terminal tools</h3>
+            <p>A hardened TigerVNC and noVNC desktop runs on display <code>:99</code>. Resize the browser window and the desktop follows, copy-paste works across Firefox and Chrome, and CLI helpers capture screenshots, MP4 recordings, or drive UI clicks.</p>
+            <p class="cap-detail">http://127.0.0.1:7900/ · also reusable standalone in virtual-desktop/</p>
+          </article>
+
+          <article class="cap-card">
+            <span class="cap-label">Transparency</span>
+            <h3>See what leaves the container before it hits the internet</h3>
+            <p>Outbound TCP passes through a local TLS inspection layer with per-process allowlists in <code>shared/egress.yaml</code> and DNS lockdown. Switch between audit and enforce modes live, test rules on demand, or stream decrypted packets directly into Wireshark.</p>
+            <p class="cap-detail">gcage egress enforce|audit · gcage inspect --stats</p>
+          </article>
+
+          <article class="cap-card is-wide">
+            <span class="cap-label">Two control surfaces</span>
+            <h3>Drive everything from the CLI or an offline Web Control Panel</h3>
+            <p>Use <code>glasscage</code> (or <code>gcage</code>) in the terminal for fast daily workflows, or run bare <code>gcage</code> to open a local Web Control Panel with live CPU/memory vitals, service switches, tool profiles, egress rule testing, and copy-ready safe commands. The panel loads zero external files and supports Post-Quantum hybrid TLS 1.3 (<code>--tls</code>).</p>
+            <p class="cap-detail">Strict default-src 'none' CSP · loopback auth token · zero arbitrary shell execution</p>
+          </article>
+
+          <article class="cap-card">
+            <span class="cap-label">Persistence</span>
+            <h3>Logins survive rebuilds, and deletions stay deleted</h3>
+            <p>Each tool keeps its state in a named Docker volume and snapshots to git-ignored host <code>secrets/</code> with <code>chmod 600</code>. Atomic directory backups and WAL-safe SQLite snapshots keep credentials healthy without resurrecting tokens you removed.</p>
+            <p class="cap-detail">gcage backup-secrets · gcage restore-secrets</p>
+          </article>
+
+          <article class="cap-card is-wide">
+            <span class="cap-label">Tool-agnostic</span>
+            <h3>Bring today's tools, swap in tomorrow's without starting over</h3>
+            <p>Popular terminal agents and desktop IDEs (such as Claude Code, Cursor, OpenWork, Trae, Kimi, Grok, Kiro, and Mistral Vibe) already work out of the box, each behind its own on/off switch in <code>tools.env</code>. Start light with <code>gcage profile lean</code>, or wire in any new CLI/TUI or GUI app using the included skill guides.</p>
+            <p class="cap-detail">gcage profile lean|default|full · per-machine overrides in tools.local.env</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================== LIVE DEMO ============================== -->
+    <section id="playground" class="sec" aria-labelledby="play-title">
+      <div class="shell">
+        <div class="play-bar">
+          <div class="sec-head">
+            <p class="sec-kicker">Interactive preview</p>
+            <h2 id="play-title" class="sec-title">Try the CLI and Web Control Panel together.</h2>
+            <p class="sec-lead">Run sample commands below or launch the simulated Control Panel. Both share live state right inside your browser so you can stop the container, change profiles, or test egress rules on either surface and watch the other update.</p>
+          </div>
+          <div class="play-actions">
+            <button type="button" class="btn btn-accent" data-open-panel>Launch Control Panel preview</button>
+          </div>
+        </div>
+
+        <div class="win" id="term-window">
+          <div class="win-bar">
+            <div class="win-id">
+              <span class="win-dot" id="term-dot" aria-hidden="true"></span>
+              <span class="win-title">gcage</span>
+              <span class="win-sub">host terminal · simulated</span>
+            </div>
+            <div class="win-tools">
+              <span class="term-status" id="term-status">running · default · egress ENFORCE</span>
+              <button type="button" class="win-btn win-btn-accent" data-open-panel>Open Web Panel</button>
+              <button type="button" class="win-btn" id="term-clear" title="Clear terminal">Clear</button>
+            </div>
+          </div>
+
+          <div class="win-body">
+            <div class="term-log" id="term-log" role="log" aria-live="polite" aria-label="Simulated Glasscage terminal" tabindex="0"></div>
+
+            <div class="term-prompt">
+              <ul class="term-ac" id="term-ac" role="listbox" aria-label="Command suggestions" hidden></ul>
+              <div class="term-prompt-bar">
+                <label class="sr-only" for="term-cmd">Glasscage command</label>
+                <span class="term-ps1" aria-hidden="true">$</span>
+                <input id="term-cmd" class="term-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Type gcage panel, gcage egress status, or help" aria-describedby="term-hint" aria-controls="term-ac" aria-autocomplete="list" aria-expanded="false" role="combobox">
+                <button type="button" class="term-send" id="term-run" aria-label="Run command">↵</button>
+              </div>
+              <p class="term-hint" id="term-hint">Tab completes · ↑ ↓ history · Ctrl+L clears · runs 100% locally in your browser</p>
+            </div>
+          </div>
+
+          <div class="term-tray" role="toolbar" aria-label="Sample commands">
+            <div class="tray-row">
+              <span class="tray-label">Control</span>
+              <button type="button" class="scenario-chip is-panel" data-cmd="gcage panel">gcage panel</button>
+              <button type="button" class="scenario-chip" data-cmd="gcage up">gcage up</button>
+              <button type="button" class="scenario-chip" data-cmd="gcage down">gcage down</button>
+              <button type="button" class="scenario-chip" data-cmd="gcage profile lean">gcage profile lean</button>
+            </div>
+            <div class="tray-row">
+              <span class="tray-label">Inspect</span>
+              <button type="button" class="scenario-chip" data-cmd="gcage egress status">gcage egress status</button>
+              <button type="button" class="scenario-chip" data-cmd="gcage egress test telemetry.example.net openwork">test blocked host</button>
+              <button type="button" class="scenario-chip" data-cmd="gcage inspect --stats">gcage inspect --stats</button>
+              <button type="button" class="scenario-chip" data-cmd="gcage display url">gcage display url</button>
+              <button type="button" class="scenario-chip" data-cmd="gcage backup-secrets">gcage backup-secrets</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================== EXTENSIBILITY ============================== -->
+    <section id="extend" class="sec sec-alt" aria-labelledby="ext-title">
+      <div class="shell">
+        <div class="sec-head">
+          <p class="sec-kicker">Built to grow with your stack</p>
+          <h2 id="ext-title" class="sec-title">Add any CLI, TUI, or desktop app without fighting the container.</h2>
+          <p class="sec-lead">AI tools change fast. Instead of hardcoding one vendor's workflow, Glasscage gives you three clean integration patterns plus built-in skill docs that your existing agent can read to wire up a new tool for you.</p>
+        </div>
+
+        <div class="ext-grid">
+          <article class="ext-card">
+            <span class="ext-step">01 · CLI &amp; TUI tools</span>
+            <h3>Toggleable layers and startup hooks</h3>
+            <p>Install any binary behind an <code>INSTALL_&lt;TOOL&gt;</code> switch in <code>tools.env</code>, keep personal toggles in git-ignored <code>tools.local.env</code>, and drop an optional startup script into <code>startup.d/</code>.</p>
+            <pre class="ext-snippet"><code># .devcontainer/tools.local.env
+INSTALL_MY_AGENT=1
+# startup.d/50-my-agent.sh
+tool_skip_if_disabled my-agent</code></pre>
+          </article>
+
+          <article class="ext-card">
+            <span class="ext-step">02 · Desktop IDEs &amp; GUI apps</span>
+            <h3>One config file on virtual display :99</h3>
+            <p>Drop a single <code>.conf</code> file under <code>scripts/desktop-apps/</code> and the generic desktop controller wires up start, stop, dock icons, noVNC access, credential backups, and an isolated DevTools port.</p>
+            <pre class="ext-snippet"><code># scripts/desktop-apps/my-ide.conf
+DESKTOP_DISPLAY_NAME="My IDE"
+DESKTOP_CDP_PORT=9337
+DESKTOP_URL_PROTOCOL="myide"</code></pre>
+          </article>
+
+          <article class="ext-card">
+            <span class="ext-step">03 · Skills &amp; egress rules</span>
+            <h3>Live skill sync and fail-closed networking</h3>
+            <p>Ship reusable instructions under <code>skills/</code> without a rebuild using <code>gcage sync-skills</code>, and lock down each new process with a short allowlist entry in <code>egress.yaml</code>.</p>
+            <pre class="ext-snippet"><code>gcage sync-skills
+gcage egress test api.vendor.com my-ide
+gcage panel   # Prompt builder inside UI</code></pre>
+          </article>
+        </div>
+
+        <p class="ext-note"><strong>Built-in integration guides:</strong> the Control Panel's Integrations tab turns the repo's own <code>skills/</code> files into ready-to-paste prompts so any coding assistant can integrate a new desktop app, CLI tool, or egress rule following the exact repository conventions.</p>
+      </div>
+    </section>
+
+    <!-- ============================== INSTALL ============================== -->
+    <section id="install" class="sec" aria-labelledby="install-title">
+      <div class="shell install-grid">
+        <div>
+          <p class="sec-kicker">Get started</p>
+          <h2 id="install-title" class="sec-title">One line to install. Minutes to your first container.</h2>
+          <ol class="install-steps">
+            <li><strong>Run the installer</strong> (or clone from source) to put <code>glasscage</code> and <code>gcage</code> on your PATH with shell tab completion.</li>
+            <li><strong>Pick a profile if you want a lighter build.</strong> Run <code>gcage profile lean</code> first for a fast ~2-minute minimal image, or keep the default full workstation.</li>
+            <li><strong>Start the box</strong> with <code>gcage up</code>, then run <code>gcage</code> to open the local Control Panel or <code>gcage shell</code> to jump straight in.</li>
+          </ol>
+        </div>
+
+        <div class="install-box">
+          <div class="seg" role="tablist" aria-label="Install method">
+            <button type="button" role="tab" id="tab-agent" aria-selected="true" aria-controls="pane-agent">Agent prompt</button>
+            <button type="button" role="tab" id="tab-nix" aria-selected="false" aria-controls="pane-nix" tabindex="-1">macOS, Linux</button>
+            <button type="button" role="tab" id="tab-win" aria-selected="false" aria-controls="pane-win" tabindex="-1">Windows</button>
+            <button type="button" role="tab" id="tab-src" aria-selected="false" aria-controls="pane-src" tabindex="-1">Install from source</button>
+          </div>
+
+          <div class="pane" role="tabpanel" id="pane-agent" aria-labelledby="tab-agent">
+            <div class="cmd"><pre><code id="cmd-agent">Install Glasscage from https://github.com/chemouri/glasscage on this machine:
+1. Read README.md and install.sh first and tell me what they will do before running anything.
+2. Check the prerequisites: a running Docker daemon, Node.js 20+, Python 3.10+, and Git.
+3. Run install.sh (add --no-deps if I already have @devcontainers/cli) and make sure `gcage` is on my PATH.
+4. Optionally run `gcage profile lean` for a smaller first build, then `gcage up`.
+5. Verify with `gcage status` and `gcage egress status`, and confirm the ports bind to 127.0.0.1 only.
+6. Never print, log, or paste tokens, API keys, cookies, or files under secrets/.</code></pre><button type="button" class="copy" data-copy="cmd-agent" aria-label="Copy agent setup prompt">Copy</button></div>
+            <p class="install-fine">Paste into Claude Code, Codex, Cursor, or any coding agent. It reviews the installer before running it and verifies the result.</p>
+          </div>
+
+          <div class="pane" role="tabpanel" id="pane-nix" aria-labelledby="tab-nix" hidden>
+            <div class="cmd"><pre><code id="cmd-nix">curl -fsSL https://raw.githubusercontent.com/chemouri/glasscage/main/install.sh | bash</code></pre><button type="button" class="copy" data-copy="cmd-nix" aria-label="Copy macOS and Linux install command">Copy</button></div>
+            <p class="install-fine">Clones into <code>~/.local/share/glasscage</code>, links <code>glasscage</code> + <code>gcage</code> into <code>~/.local/bin</code>, installs shell completion, and checks Docker, Python, and <code>@devcontainers/cli</code>.</p>
+          </div>
+
+          <div class="pane" role="tabpanel" id="pane-win" aria-labelledby="tab-win" hidden>
+            <div class="cmd"><pre><code id="cmd-win">irm https://raw.githubusercontent.com/chemouri/glasscage/main/install.ps1 | iex</code></pre><button type="button" class="copy" data-copy="cmd-win" aria-label="Copy Windows install command">Copy</button></div>
+            <p class="install-fine">PowerShell 5.1 or 7+. Links <code>glasscage</code> and <code>gcage</code> shims into <code>%LOCALAPPDATA%\glasscage\bin</code> and delegates to WSL2 (recommended) or Git Bash.</p>
+          </div>
+
+          <div class="pane" role="tabpanel" id="pane-src" aria-labelledby="tab-src" hidden>
+            <ul class="prereq-list">
+              <li><strong>Docker</strong>: Docker Engine, Docker Desktop, or OrbStack (running daemon)</li>
+              <li><strong>Node.js 20+ &amp; DevContainer CLI</strong>: <code>npm install -g @devcontainers/cli</code></li>
+              <li><strong>Python 3.10+ &amp; Git</strong>: required for the local Control Panel and setup scripts</li>
+              <li><strong>Windows</strong>: WSL2 (recommended) or Git Bash</li>
+            </ul>
+            <div class="cmd"><pre><code id="cmd-src">git clone https://github.com/chemouri/glasscage.git
+cd glasscage
+./scripts/glasscage self-install
+gcage up</code></pre><button type="button" class="copy" data-copy="cmd-src" aria-label="Copy source install commands">Copy</button></div>
+            <p class="install-fine">Optional: run <code>gcage profile lean</code> before <code>gcage up</code> for a smaller first build. See the <a href="https://github.com/chemouri/glasscage#readme" rel="noopener">README</a> for full provisioning and firewall notes.</p>
+          </div>
+
+          <div class="cmd cmd-verify"><pre><code id="cmd-run">gcage up &amp;&amp; gcage</code></pre><button type="button" class="copy" data-copy="cmd-run" aria-label="Copy launch command">Copy</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================== FAQ ============================== -->
+    <section class="sec sec-alt faq" aria-labelledby="faq-title">
+      <div class="shell shell-narrow">
+        <div class="sec-head">
+          <p class="sec-kicker">Questions</p>
+          <h2 id="faq-title" class="sec-title">Straight answers.</h2>
+        </div>
+        <details>
+          <summary>Is Glasscage only for AI coding agents?</summary>
+          <p>No. Coding agents were the starting point, but the container is a general isolated developer workstation with a full virtual desktop, browser access, local port bridges, and network inspection. You can run CLI tools, GUI IDEs, security tools, or browser automation inside it.</p>
+        </details>
+        <details>
+          <summary>Is a container as isolated as a virtual machine?</summary>
+          <p>No. Docker shares your host kernel. Glasscage isolates your filesystem, host firewall, loopback ports, and outbound network traffic for daily development and tool evaluation, not hostile kernel exploits. See <code>SECURITY.md</code> in the repo for the exact threat model.</p>
+        </details>
+        <details>
+          <summary>Do I have to install every tool in the repo?</summary>
+          <p>No. Every optional tool has an on/off switch in <code>.devcontainer/tools.env</code>, and you can keep personal overrides in git-ignored <code>.devcontainer/tools.local.env</code>. Running <code>gcage profile lean</code> gives you a small base build in a couple of minutes.</p>
+        </details>
+        <details>
+          <summary>What if a default port is already taken on my machine?</summary>
+          <p>Loopback service ports are probed automatically when starting or rebuilding the container, stepping to the next free port on <code>127.0.0.1</code> rather than failing with an address-in-use error.</p>
+        </details>
+        <details>
+          <summary>Does the Control Panel or this website send any data out?</summary>
+          <p>No. Both run completely offline with self-hosted fonts, zero third-party scripts, and a strict Content-Security-Policy. The Control Panel listens only on <code>127.0.0.1</code> and validates Host headers, session cookies, and CSRF tokens on every request.</p>
+        </details>
+      </div>
+    </section>
+
+    <!-- ============================== CLOSE ============================== -->
+    <section class="close" aria-label="Get started">
+      <div class="shell close-row">
+        <p class="close-title">Keep your tools contained and every connection in plain sight.</p>
+        <div class="close-actions">
+          <a class="btn btn-solid" href="#install">Install Glasscage</a>
+          <button type="button" class="btn btn-line" data-open-panel>Try Control Panel demo</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="shell foot-row">
+      <p>Glasscage · Apache-2.0 licensed · Local-first and zero-telemetry.</p>
+      <nav aria-label="Footer">
+        <a href="https://github.com/chemouri/glasscage" rel="noopener">GitHub</a>
+        <a href="https://github.com/chemouri/glasscage#readme" rel="noopener">README</a>
+        <a href="https://github.com/chemouri/glasscage/blob/main/SECURITY.md" rel="noopener">Security</a>
+        <a href="https://github.com/chemouri/glasscage/blob/main/CONTRIBUTING.md" rel="noopener">Contributing</a>
+        <a href="https://github.com/chemouri/glasscage/blob/main/NOTICE" rel="noopener">Notice</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script src="site.js"></script>
+  <script src="tui.js"></script>
+</body>
+</html>

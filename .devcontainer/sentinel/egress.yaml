@@ -1,0 +1,525 @@
+# Declarative Egress Whitelist Policy
+# Auditable policy enforcing outbound network access per service/process.
+# Edit this file live from host (shared/egress.yaml) or container (/shared/egress.yaml).
+version: "1.0"
+enabled: true
+mode: "enforce"         # "enforce" (block violations) or "audit" (log violations only)
+default_action: "allow" # default action for unlisted processes: "allow" or "block"
+
+log_file: "/shared/logs/egress-violations.log"
+
+# Mitigations against proxy escape / bypass techniques
+mitigations:
+  block_dns_tunneling: false    # When true, restricts outbound UDP:53 to configured nameservers
+  block_direct_ip: true         # Blocks outbound TLS connections lacking an SNI / hostname
+  enforce_sni_host_match: true  # Prevents domain fronting: TLS SNI must match HTTP Host header
+
+# Global telemetry sinkholes (synthetic 200 OK; evaluated before service rules).
+# Qoder IDE telemetry learned from live captures — it fires even with the IDE's
+# in-app privacy mode (cosy-data-policy: DISAGREE): Alibaba ARMS APM collectors on
+# api*.qoder.sh, product tracking & telemetry/product heartbeats on center.qoder.sh
+# (ships a host CPU/RAM/disk-I/O profiler plus user & machine IDs), and
+# BUSINESS_FINISH analytics events. Same rules as `glassgate templates apply
+# qoder-ide-telemetry` (vendored binary in .devcontainer/sentinel/bin).
+sinkhole_paths:
+  - "^/apm/.*"
+  - "^/algo/api/v1/tracking.*"
+  - "^/algo/api/v1/heartbeat.*"
+  - "^/algo/telemetry/api/v1/.*"
+  - "^/algo/api/v2/service/business/finish.*"
+
+services:
+  # Note: glassgate matches /proc/<pid>/comm. Because scripts/desktop-browser.sh
+  # reuses the Camoufox binary (camoufox / camoufox-bin) for interactive desktop
+  # browsing and OAuth flows, switch sentinel to audit mode or temporarily add
+  # the target OAuth domain when running interactive browser sign-ins under
+  # active egress enforcement.
+  - name: "aistudio2api"
+    enabled: true
+    description: "Google AI Studio gateway and Camoufox browser sign-in"
+    match:
+      processes:
+        - "aistudio2api"
+        - "camoufox"
+        - "camoufox-bin"
+      source_ports:
+        - 2048
+        - 2050
+    # Whitelisted destinations
+    allowed_domains:
+      # Google Account Authentication (Camoufox sign-in & token refresh)
+      - "accounts.google.com"
+      - "accounts.youtube.com"
+      - "myaccount.google.com"
+      - "apis.google.com"
+      - "play.google.com"
+      # AI Studio / MakerSuite Backend RPCs
+      - "aistudio.google.com"
+      - "alkalimakersuite-pa.clients6.google.com"
+      - "alkalimakersuiteapplets.pa.clients6.google.com"
+      - "webchannel-alkalimakersuite-pa.clients6.google.com"
+      - "clients6.google.com"
+      - "waa-pa.clients6.google.com"
+      - "generativelanguage.googleapis.com"
+      - "content.googleapis.com"
+      - "people-pa.clients6.google.com"
+      - "feedback-pa.clients6.google.com"
+      # Static Assets & Fonts
+      - "*.gstatic.com"
+      - "fonts.googleapis.com"
+      - "www.google.com"
+      # Egress IP Detection (locale & timezone check)
+      - "ifconfig.co"
+      - "ipecho.net"
+      - "ipinfo.io"
+      - "api.ipify.org"
+    # Explicitly blocked domains (mitigates living-off-the-land exfiltration)
+    blocked_domains:
+      - "drive.google.com"
+      - "storage.googleapis.com"
+      - "docs.google.com"
+      - "sheets.google.com"
+
+  - name: "gemini-web2api"
+    enabled: true
+    description: "Consumer Gemini Web gateway and Camoufox browser sign-in"
+    match:
+      processes:
+        - "gemini-web2api"
+        - "camoufox"
+        - "camoufox-bin"
+      source_ports:
+        - 8007
+    # Whitelisted destinations
+    allowed_domains:
+      # Google Account Authentication (Camoufox sign-in & token refresh)
+      - "accounts.google.com"
+      - "accounts.youtube.com"
+      - "myaccount.google.com"
+      - "apis.google.com"
+      - "play.google.com"
+      # Gemini Consumer Web RPCs
+      - "gemini.google.com"
+      - "bard.google.com"
+      - "chat.google.com"
+      - "gemini.googleapis.com"
+      - "content.googleapis.com"
+      - "*.googleusercontent.com"
+      - "*.gstatic.com"
+      - "fonts.googleapis.com"
+      - "www.google.com"
+      # Egress IP Detection
+      - "ifconfig.co"
+      - "ipecho.net"
+      - "ipinfo.io"
+      - "api.ipify.org"
+    blocked_domains:
+      - "drive.google.com"
+      - "storage.googleapis.com"
+      - "docs.google.com"
+      - "sheets.google.com"
+
+  - name: "antigravity"
+    enabled: true
+    description: "Antigravity CLI (agy) fail-closed egress whitelist (no wildcards; unlisted domains are blocked)"
+    match:
+      processes:
+        - "agy"
+    allowed_domains:
+      # OAuth2 authentication & userinfo
+      - "accounts.google.com"
+      - "oauth2.googleapis.com"
+      - "www.googleapis.com"
+      # Antigravity / Code Assist coding & model inference RPCs
+      - "daily-cloudcode-pa.googleapis.com"
+      - "aicode.googleapis.com"
+      - "generativelanguage.googleapis.com"
+      # GitHub (needed when user asks the agent to clone/fetch/inspect repos)
+      - "github.com"
+      - "api.github.com"
+      - "raw.githubusercontent.com"
+      - "gist.github.com"
+
+  - name: "kiro"
+    enabled: true
+    description: "Kiro CLI (kiro-cli) fail-closed egress policy (device-flow auth + model API + self-update allowed; telemetry blocked)"
+    match:
+      processes:
+        - "kiro-cli"
+        - "kiro-cli-chat"
+    allowed_domains:
+      # Builder ID / device-flow auth (`kiro-cli login --use-device-flow`)
+      - "prod.us-east-1.auth.desktop.kiro.dev"
+      - "view.awsapps.com"
+      - "amzn.awsapps.com"
+      - "d-1.awsapps.com"
+      - "cognito-identity-fips.us-east-1.amazonaws.com"
+      - "cognito-identity-fips.us-east-2.amazonaws.com"
+      - "cognito-identity-fips.us-west-1.amazonaws.com"
+      - "cognito-identity-fips.us-west-2.amazonaws.com"
+      - "oidc.us-east-1.amazonaws.com"
+      - "oidc.eu-central-1.amazonaws.com"
+      - "sts.amazonaws.com"
+      # Agent runtime / model API (the Kiro/Q backing the chat models)
+      - "runtime.us-east-1.kiro.dev"
+      - "runtime.eu-central-1.kiro.dev"
+      - "management.us-east-1.kiro.dev"
+      - "management.eu-central-1.kiro.dev"
+      - "q.us-east-1.amazonaws.com"
+      - "q.eu-central-1.amazonaws.com"
+      # Account portal (usage / profile) + self-update + changelog
+      - "app.kiro.dev"
+      - "kiro.dev"
+      - "prod.download.cli.kiro.dev"
+      - "desktop-release.q.us-east-1.amazonaws.com"
+      - "download.crew.kiro.dev"
+      # GitHub (needed when the agent clones/fetches/inspects repos)
+      - "github.com"
+      - "api.github.com"
+      - "raw.githubusercontent.com"
+      - "gist.github.com"
+    blocked_domains:
+      # OTLP telemetry endpoints (Kiro degrades to a no-op exporter when
+      # unreachable; KIRO_DISABLE_TELEMETRY=1 disables it outright)
+      - "client-telemetry.us-east-1.amazonaws.com"
+      - "telemetry.us-east-1.kiro.dev"
+      - "telemetry.eu-central-1.kiro.dev"
+
+  - name: "vibe"
+    enabled: true
+    description: "Mistral Vibe CLI (vibe / vibe-rs / vibe-acp) fail-closed egress policy (sign-in console + model API + uv tool upgrades allowed)"
+    match:
+      processes:
+        - "vibe"
+        - "vibe-rs"
+        - "vibe-acp"
+    allowed_domains:
+      # Mistral console + OAuth sign-in + API (browser login and API key)
+      - "api.mistral.ai"
+      - "console.mistral.ai"
+      - "chat.mistral.ai"
+      - "auth.mistral.ai"
+      # uv tool self-management (`devc vibe update` / reinstall)
+      - "pypi.org"
+      - "files.pythonhosted.org"
+      - "astral.sh"
+      # GitHub (agent repo work)
+      - "github.com"
+      - "api.github.com"
+      - "raw.githubusercontent.com"
+      - "gist.github.com"
+
+  - name: "cursor"
+    enabled: true
+    description: "Cursor CLI (agent / cursor-agent) fail-closed egress policy (login + model API + self-update allowed)"
+    match:
+      processes:
+        - "agent"
+        - "cursor-agent"
+    allowed_domains:
+      # Model API + login/device flow
+      - "api2.cursor.sh"
+      - "api.cursor.sh"
+      - "cursor.com"
+      - "www.cursor.com"
+      # Self-update (the installer / updater payload host)
+      - "downloads.cursor.com"
+      # GitHub (agent repo work)
+      - "github.com"
+      - "api.github.com"
+      - "raw.githubusercontent.com"
+      - "gist.github.com"
+
+  - name: "qoder-cli"
+    enabled: true
+    description: "Qoder CLI (qodercli) fail-closed: international auth/inference and releases only"
+    match:
+      processes:
+        - "qodercli"
+    allowed_domains:
+      - "api1.qoder.sh"           # chat/inference host (observed in live captures)
+      - "qoder.com"
+      - "www.qoder.com"
+      - "openapi.qoder.sh"
+      - "api2.qoder.sh"
+      - "center.qoder.sh"
+      - "qts2.qoder.sh"
+      - "download.qoder.com"
+      - "qoder-ide.oss-accelerate.aliyuncs.com"
+      - "github.com"
+      - "api.github.com"
+      - "raw.githubusercontent.com"
+    sinkhole_domains:
+      - "*.log.aliyuncs.com"      # Alibaba SLS XTrace telemetry (synthetic 200 OK stops retry loops)
+    blocked_domains:
+      - "*.sentry.io"
+      - "*.posthog.com"
+      - "*.umeng.com"
+      - "*.mmstat.com"
+
+  - name: "qoder-ide"
+    enabled: true
+    description: "Qoder IDE (vendor ELF qoder-ide, language sidecars) fail-closed; unknown hosts blocked"
+    match:
+      processes:
+        - "qoder-ide"
+        - "qoder-tunnel"
+        - "Qoder"               # bundled Go inference sidecar (observed comm)
+        - "cosy"
+    allowed_domains:
+      - "api1.qoder.sh"           # chat/inference host (observed in live captures)
+      - "qoder.com"
+      - "www.qoder.com"
+      - "openapi.qoder.sh"
+      - "api2.qoder.sh"
+      - "center.qoder.sh"
+      - "qts2.qoder.sh"
+      - "download.qoder.com"
+      - "qoder-ide.oss-accelerate.aliyuncs.com"
+      - "marketplace.visualstudio.com"
+      - "*.gallery.vsassets.io"
+      - "open-vsx.org"
+      - "github.com"
+      - "api.github.com"
+      - "raw.githubusercontent.com"
+    sinkhole_domains:
+      - "*.log.aliyuncs.com"      # Alibaba SLS XTrace telemetry (synthetic 200 OK stops retry loops)
+    blocked_domains:
+      - "*.sentry.io"
+      - "*.posthog.com"
+      - "*.umeng.com"
+      - "*.mmstat.com"
+
+  - name: "t3-code"
+    enabled: true
+    description: "T3 Code coding-agent control plane (vendor comm t3code) fail-closed; unknown hosts blocked"
+    match:
+      processes:
+        - "t3code"
+    allowed_domains:
+      - "t3.codes"
+      - "www.t3.codes"
+      - "app.t3.codes"
+      - "github.com"
+      - "api.github.com"
+      - "objects.githubusercontent.com"
+      - "raw.githubusercontent.com"
+      - "registry.npmjs.org"
+    blocked_domains:
+      - "*.sentry.io"
+      - "*.posthog.com"
+
+  - name: "trae-ide"
+    enabled: true
+    description: "Trae IDE (TraeCode intl/SG desktop build, process 'trae' and children) fail-closed egress policy (trae.ai realm + model API + release CDN + marketplaces allowed; ByteDance telemetry hosts blocked)"
+    match:
+      processes:
+        - "trae"
+    allowed_domains:
+      # The whole trae.ai realm: website, docs, download center, account
+      # portal and the OAuth login hosts all live under it
+      - "trae.ai"
+      - "*.trae.ai"
+      # Model API (international realm, US/SG edges)
+      - "core-normal.traeapi.us"
+      - "*.traeapi.us"
+      # Release CDN: image install + `devc trae-ide update` re-downloads
+      - "lf-cdn.trae.ai"
+      - "update.trae.ai"
+      # Extension marketplaces (VS Code-compatible) + Open VSX
+      - "marketplace.visualstudio.com"
+      - "*.gallery.vsassets.io"
+      - "update.code.visualstudio.com"
+      - "open-vsx.org"
+      - "*.vsassets.io"
+      # GitHub (agent repo work)
+      - "github.com"
+      - "api.github.com"
+      - "raw.githubusercontent.com"
+      - "gist.github.com"
+    blocked_domains:
+      # Telemetry / monitoring hosts documented in public analyses of the IDE
+      # (Unit 221B 2025, The Register / Cybernews 2025): the product keeps
+      # reporting to ByteDance monitoring endpoints even with the settings
+      # toggle off. trae-ide-ctl.sh seeds telemetry.telemetryLevel=off and
+      # trae.telemetry.enabled=false into User/settings.json; this list is
+      # the network-level backstop while the sentinel enforces.
+      - "*.byteoversea.com"             # ByteDance intl telemetry (incl. mon-va.)
+      - "*.byteintlapi.com"             # ByteDance intl API / monitoring
+      - "*.bytednsdoc.com"              # ByteDance monitoring
+      - "mon.zijieapi.com"              # web/CLI monitor endpoint
+      - "argos-data-collector.zijieapi.com"  # OTLP metrics collector
+      - "argos.byted.org"               # AI APM sessions
+      - "gator.volces.com"              # event collector
+
+  - name: "openwork"
+    enabled: true
+    description: "OpenWork desktop app + embedded openwork-server + bundled opencode/opencode2 sidecars (different-ai/openwork) fail-closed egress policy (OpenWork Cloud/Den + LLM providers + MCP/GitHub allowed; Sentry & PostHog telemetry blocked)"
+    match:
+      processes:
+        - "openwork"
+        - "opencode"
+        - "opencode2"
+    allowed_domains:
+      # OpenWork Cloud / Den portal, control-plane API, free inference relay, docs & connect links
+      - "openworklabs.com"
+      - "*.openworklabs.com"
+      - "inference.openworklabs.com"
+      - "openwork.software"
+      - "*.openwork.software"
+      # OpenCode catalog & docs
+      - "opencode.ai"
+      - "*.opencode.ai"
+      - "models.dev"
+      # LLM provider APIs & OAuth flows used by OpenWork / OpenCode
+      - "api.anthropic.com"
+      - "claude.ai"
+      - "console.anthropic.com"
+      - "platform.claude.com"
+      - "api.openai.com"
+      - "auth.openai.com"
+      - "chatgpt.com"
+      - "generativelanguage.googleapis.com"
+      - "oauth2.googleapis.com"
+      - "accounts.google.com"
+      - "www.googleapis.com"
+      - "openrouter.ai"
+      - "api.openrouter.ai"
+      - "api.x.ai"
+      - "api.mistral.ai"
+      - "api.deepseek.com"
+      - "api.groq.com"
+      - "api.together.xyz"
+      - "api.fireworks.ai"
+      - "api.cohere.ai"
+      - "api.perplexity.ai"
+      # Release downloads (`devc openwork update`), repo work & MCP packages
+      - "github.com"
+      - "api.github.com"
+      - "raw.githubusercontent.com"
+      - "gist.github.com"
+      - "objects.githubusercontent.com"
+      - "release-assets.githubusercontent.com"
+      - "registry.npmjs.org"
+    blocked_domains:
+      # Sentry crash/error reporting (also disarmed via OPENWORK_DESKTOP_SENTRY_DISABLED=1
+      # and null DSN in /opt/openwork/resources/openwork-sentry.json)
+      - "o4511588323491840.ingest.us.sentry.io"
+      - "*.ingest.us.sentry.io"
+      - "*.ingest.sentry.io"
+      - "*.sentry.io"
+      - "sentry.io"
+      # PostHog product analytics (desktop-analytics.mjs)
+      - "us.i.posthog.com"
+      - "app.posthog.com"
+      - "*.posthog.com"
+
+  - name: "strix"
+    enabled: true
+    description: "Strix AI pentest agent (strix) fail-closed egress policy (LLM providers + Docker sandbox image + target repo access allowed; observability blocked)"
+    match:
+      processes:
+        - "strix"
+    allowed_domains:
+      # LLM providers via litellm (STRIX_LLM picks one; the common set here)
+      - "api.openai.com"
+      - "api.anthropic.com"
+      - "generativelanguage.googleapis.com"
+      - "api.openrouter.ai"
+      - "api.mistral.ai"
+      - "api.deepseek.com"
+      - "api.groq.com"
+      - "api.together.xyz"
+      - "api.fireworks.ai"
+      - "api.perplexity.ai"
+      - "openrouter.ai"
+      - "api.vercel.ai"
+      # ChatGPT subscription OAuth (strix auth login chatgpt)
+      - "auth.openai.com"
+      - "chatgpt.com"
+      # Sandbox image pull (Docker) + compose/registry plumbing
+      - "ghcr.io"
+      - "registry-1.docker.io"
+      - "auth.docker.io"
+      - "production.cloudflare.docker.com"
+      - "index.docker.io"
+      # Target repos / scan sources + update check
+      - "github.com"
+      - "api.github.com"
+      - "raw.githubusercontent.com"
+      - "objects.githubusercontent.com"
+      - "pypi.org"
+      - "files.pythonhosted.org"
+      # Search API used by the agent (Exa)
+      - "api.exa.ai"
+      # Postman collections (postman:// targets)
+      - "api.getpostman.com"
+    blocked_domains:
+      # Observability (Traceloop/Arize) - only used when TRACELOOP_API_KEY is set
+      - "api.traceloop.com"
+
+  - name: "decepticon"
+    enabled: true
+    description: "Decepticon red-team agent (decepticon) fail-closed egress policy (installer/releases + LLM providers + Docker registries + LangSmith allowed)"
+    match:
+      processes:
+        - "decepticon"
+    allowed_domains:
+      # Official installer + release assets (binary, checksums, compose configs)
+      - "decepticon.red"
+      - "github.com"
+      - "api.github.com"
+      - "raw.githubusercontent.com"
+      - "objects.githubusercontent.com"
+      # LLM providers reachable through its local LiteLLM proxy (tier-mapped set)
+      - "api.anthropic.com"
+      - "api.openai.com"
+      - "generativelanguage.googleapis.com"
+      - "api.openrouter.ai"
+      - "api.mistral.ai"
+      - "api.deepseek.com"
+      - "api.minimax.io"
+      - "api.x.ai"
+      - "openrouter.ai"
+      # Subscription OAuth logins (Claude/ChatGPT/Gemini/Copilot/Grok/Perplexity)
+      - "auth.anthropic.com"
+      - "auth.openai.com"
+      - "chatgpt.com"
+      - "claude.ai"
+      - "copilot.microsoft.com"
+      - "accounts.google.com"
+      - "grok.com"
+      - "perplexity.ai"
+      # Docker registries for the compose stack + sandbox images
+      - "ghcr.io"
+      - "registry-1.docker.io"
+      - "auth.docker.io"
+      - "production.cloudflare.docker.com"
+      - "index.docker.io"
+      # Optional LangSmith tracing
+      - "api.smith.langchain.com"
+      - "langsmith.com"
+    blocked_domains: []
+      # Anything else (telemetry, unknown SaaS) is blocked while enforcing
+
+  - name: "devin"
+    enabled: true
+    description: "Devin CLI fail-closed egress policy (model API allowed, telemetry & analytics blocked)"
+    match:
+      processes:
+        - "devin"
+    allowed_domains:
+      - "server.codeium.com"
+      - "github.com"
+      - "api.github.com"
+      - "raw.githubusercontent.com"
+      - "gist.github.com"
+    blocked_domains:
+      - "unleash.codeium.com"
+      - "*.ingest.sentry.io"
+      - "*.ingest.us.sentry.io"
+      - "api.devin.ai"
+      - "static.devin.ai"
+    blocked_paths:
+      - ".*/exa\\.product_analytics_pb.*"
+      - ".*/exa\\.telemetry.*"

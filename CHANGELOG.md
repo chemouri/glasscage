@@ -1,0 +1,34 @@
+# Changelog
+
+All notable changes to Glasscage are documented in this file.
+Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
+
+## [0.3.0] - 2026-12-14
+
+Initial public release of Glasscage.
+
+### Added
+
+- **Self-built Ubuntu 26.04 devcontainer workstation**
+  - Builds locally with zero third-party devcontainer image dependencies, read-only `.devcontainer/` mount, and isolated per-tool scratchpad directories under `/scratchpad/`.
+  - Host repositories are mounted explicitly via `gcage link add <path>` (read-only host `~/.gitconfig` for commit attribution; pushing from inside the container is disabled by default).
+  - Every optional tool is gated behind `.devcontainer/tools.env` with git-ignored `.devcontainer/tools.local.env` overrides and profile presets (`gcage profile lean|default|security|full`).
+- **Host CLI (`glasscage` / `gcage`) & One-Line Installers**
+  - Unified host lifecycle CLI with bash and zsh tab completion (`install.sh` for macOS/Linux, `install.ps1` for Windows PowerShell, plus source install).
+  - Automatic loopback host-port probing for local gateway services (starts at standard port, steps up only if busy, and reuses the container's existing binding on restart/rebuild).
+  - Bidirectional single-port bridges (`gcage host-port` and `gcage forward`) bound strictly to `127.0.0.1`.
+- **Offline Local Web Control Panel (`control-panel/`)**
+  - Runs strictly on `127.0.0.1` with zero external fonts, scripts, or CDNs (`default-src 'none'` CSP), strict `Host` header allowlist, 256-bit capability token -> `HttpOnly; SameSite=Strict` HMAC-SHA3-256 session cookie, per-session CSRF + Origin checks, and optional Post-Quantum hybrid TLS 1.3 (`gcage panel --tls`, `X25519MLKEM768`).
+  - Live CPU, memory, disk, and process telemetry, service controls, tool switchboard, egress policy tester, safe copy-paste CLI wizards, and skill-grounded integration prompts.
+- **Portable Virtual Desktop (`virtual-desktop/`)**
+  - Built-in TigerVNC + noVNC web desktop on `http://127.0.0.1:7900/` (with `Xvfb + x11vnc` fallback), dynamic browser-window resizing, Openbox window manager, clickable `tint2` dock, clipboard bridge, and CLI automation (`gcage display screenshot|record|click|type|windows|resize`).
+  - Generic desktop app controller (`gcage desktop`) driven by single-file configs in `scripts/desktop-apps/*.conf` with isolated Chrome DevTools ports.
+  - Also usable standalone via `virtual-desktop/docker-compose.yml`.
+- **Transparent Network Inspection & Egress Policy (Glassgate `0.2.1`)**
+  - Dual-arch Linux binaries (`amd64` + `arm64`) with SHA-256 verification and transparent TLS inspection on `127.0.0.1:8090`.
+  - Global and per-process egress allowlists and blocklists (`/shared/egress.yaml`), URI/path filtering, DNS lockdown (`UDP:53`), and QUIC/HTTP3 (`UDP:443`) + IPv6 transparent bypass prevention.
+  - Unified Match & Replace and Find & Block engine (`/shared/rewrites.yaml`, `glassgate` rewrites CLI) plus Wireshark/PCAP export (`gcage inspect`).
+- **Credentials, Skills & Open-Source Hygiene**
+  - Docker named volumes paired with atomic host backups (`gcage backup-secrets` / `gcage restore-secrets`) and WAL-safe SQLite snapshots so logins survive rebuilds and deleted tokens stay deleted.
+  - Local agent skill sync (`gcage sync-skills`) including the upstream Glassgate runbook (`skills/glassgate/SKILL.md`, refreshable via `scripts/update-glassgate-bin.sh --sync-skill`).
+  - Apache-2.0 `LICENSE`, `NOTICE`, `SECURITY.md`, `CONTRIBUTING.md`, GitHub issue/PR templates, CI validation + repository hygiene guard (`scripts/check-repo-hygiene.py`), and a 100% offline project site (`docs/site/`) with GitHub Pages deployment workflow.
