@@ -140,9 +140,9 @@ class RouterManager:
         print(f'[security-router] Provisioning {ROUTER_NAME} (Glassgate on {SEC_NETWORK} {ROUTER_IP}, UI 127.0.0.1:{ROUTER_UI_PORT})...', flush=True)
         startup = (
             'set -e; '
-            'if ! command -v nft >/dev/null 2>&1 || ! command -v dnsmasq >/dev/null 2>&1; then '
+            'if ! command -v nft >/dev/null 2>&1 || ! command -v dnsmasq >/dev/null 2>&1 || ! command -v socat >/dev/null 2>&1; then '
             'DEBIAN_FRONTEND=noninteractive apt-get update -qq && '
-            'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nftables dnsmasq iproute2 >/dev/null; '
+            'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nftables dnsmasq iproute2 socat >/dev/null; '
             'fi; '
             'for i in $(seq 1 20); do ip -4 addr show | grep -q 10.234.0.2 && break; sleep 0.5; done; '
             'IFACE=$(ip -o -4 addr show | awk \'/10\\.234\\.0\\.2/{print $2; exit}\'); '
@@ -400,6 +400,7 @@ class Runtime:
         guest_home = str(self.root)
         _run([
             'docker', 'run', '-d', '--name', self.name,
+            '--cap-add', 'NET_ADMIN',
             '--label', f'gcage.security-owner={self.owner}',
             '--restart', 'unless-stopped',
             '-v', '/var/run/docker.sock:/var/run/docker.sock',
@@ -411,18 +412,49 @@ class Runtime:
         _run(['docker', 'network', 'connect', SEC_NETWORK, self.name])
         _run(['docker', 'exec', self.name, 'bash', '-c',
               'DEBIAN_FRONTEND=noninteractive apt-get update -qq && '
-              'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends docker.io docker-compose-v2 ca-certificates curl socat >/dev/null'])
+              'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends docker.io docker-compose-v2 ca-certificates curl socat iproute2 >/dev/null'])
         sock_gid = _run(['stat', '-c', '%g', '/var/run/docker.sock'], capture=True)
         _run(['docker', 'exec', self.name, 'groupadd', '-f', '-g', sock_gid, 'hostdocker'])
         _run(['docker', 'exec', self.name, 'bash', '-c',
               f'id securitytool >/dev/null 2>&1 || useradd -m -d {guest_home} -s /bin/bash -G hostdocker securitytool'])
         _run(['docker', 'exec', self.name, 'chown', '-R', 'securitytool:securitytool', guest_home])
+        self._isolate_to_router_network()
 
         if self.plugin['id'] == 'decepticon':
             self._ensure_decepticon_env()
 
         self.command('version')
         print(f'[security-tool] Provisioned {self.name}. Router UI: http://127.0.0.1:{ROUTER_UI_PORT}/', flush=True)
+
+    def _isolate_to_router_network(self) -> None:
+        """Disconnect default bridge and force default route + DNS through gcage-sec-router."""
+        info = _container_state(self.name) or {}
+        nets = info.get('NetworkSettings', {}).get('Networks', {}) or {}
+        if SEC_NETWORK not in nets:
+            _run(['docker', 'network', 'connect', SEC_NETWORK, self.name], check=False)
+        if 'bridge' in nets:
+            _run(['docker', 'network', 'disconnect', 'bridge', self.name], check=False)
+        _run([
+            'docker', 'exec', '-u', '0', self.name, 'sh', '-c',
+            f'(command -v ip >/dev/null 2>&1 && ip route replace default via {ROUTER_IP} || true) && '
+            f'printf "nameserver {ROUTER_IP}\\n" > /etc/resolv.conf',
+        ], check=False)
+        ca = _run(['docker', 'exec', ROUTER_NAME, 'sh', '-c',
+                   'cat /gateway/config/creds/ca/ca.crt 2>/dev/null || true'], capture=True, check=False)
+        if ca and 'BEGIN CERTIFICATE' in ca:
+            _run(['docker', 'exec', '-u', '0', '-e', f'CA_PEM={ca}', self.name, 'sh', '-c',
+                  'printf "%s\\n" "$CA_PEM" > /usr/local/share/ca-certificates/glassgate-sec-router.crt && '
+                  'update-ca-certificates >/dev/null 2>&1 || true'], check=False)
+
+    @staticmethod
+    def _boundary_posture(info: dict | None) -> tuple[bool, bool]:
+        if not info:
+            return False, False
+        mounts = info.get('Mounts') or []
+        has_host_sock = any(m.get('Source') == '/var/run/docker.sock' for m in mounts)
+        nets = set((info.get('NetworkSettings', {}).get('Networks') or {}).keys())
+        net_isolated = (SEC_NETWORK in nets) and ('bridge' not in nets) and ('host' not in nets)
+        return net_isolated, has_host_sock
 
     def _decepticon_home(self) -> pathlib.Path:
         # The launcher resolves its runtime home as $HOME/.decepticon (the exec
@@ -603,6 +635,7 @@ class Runtime:
     def command(self, action: str, extra_args: list[str] | None = None) -> None:
         extra_args = extra_args or []
         guest_home = str(self.root)
+        info: dict | None = None
         try:
             info = self.inspect()
             running = bool(info['State'].get('Running'))
@@ -611,6 +644,7 @@ class Runtime:
             status = 'Not created'
             running = False
 
+        net_isolated, has_host_sock = self._boundary_posture(info)
         router_st = self.router.status()
         if action == 'status':
             print(json.dumps({
@@ -619,17 +653,23 @@ class Runtime:
                 'status': status,
                 'version_pin': self.plugin['version'],
                 'network': SEC_NETWORK,
+                'network_isolated': net_isolated,
+                'host_docker_socket': has_host_sock,
                 'router_running': router_st['running'],
                 'router_healthy': router_st['healthy'],
                 'router_firewall_active': router_st['firewall_active'],
                 'router_ui': router_st['ui_url'],
-                'scan_ready': running and router_st['healthy'] and router_st['firewall_active'],
+                'scan_ready': (
+                    running and net_isolated and (not has_host_sock)
+                    and router_st['healthy'] and router_st['firewall_active']
+                ),
             }, indent=2))
         elif action == 'start':
             self.router.ensure()
             if not running:
                 _run(['docker', 'start', self.name])
             self.wait()
+            self._isolate_to_router_network()
         elif action == 'stop':
             if running:
                 _run(['docker', 'stop', '--time', '30', self.name])
@@ -652,6 +692,7 @@ class Runtime:
             if not running:
                 _run(['docker', 'start', self.name])
                 self.wait()
+            self._isolate_to_router_network()
             if self.plugin['id'] == 'decepticon':
                 # Seed/refresh the launcher config at its resolved home before
                 # any subcommand runs: without <root>/.decepticon/.env the
@@ -664,6 +705,9 @@ class Runtime:
                 self._ensure_decepticon_bridge()
             env_args = [
                 '-e', f'HOME={guest_home}',
+                '-e', f'HTTP_PROXY=http://{ROUTER_IP}:8080',
+                '-e', f'HTTPS_PROXY=http://{ROUTER_IP}:8080',
+                '-e', 'NO_PROXY=127.0.0.1,localhost',
                 '-e', f'TERM={os.environ.get("TERM", "xterm-256color")}',
                 '-e', f'COLORTERM={os.environ.get("COLORTERM", "truecolor")}',
                 '-e', f'COLORFGBG={os.environ.get("COLORFGBG", "15;0")}',
@@ -751,12 +795,18 @@ def main() -> int:
                 rt = Runtime(workspace, p)
                 info = _container_state(rt.name)
                 running = bool(info and info['State'].get('Running'))
+                net_isolated, has_host_sock = rt._boundary_posture(info)
                 items.append({
                     'id': p['id'],
                     'version': p['version'],
                     'runtime': 'docker-router',
                     'status': 'Running' if running else ('Stopped' if info else 'Not created'),
-                    'scan_ready': running and router_st['healthy'] and router_st['firewall_active'],
+                    'network_isolated': net_isolated,
+                    'host_docker_socket': has_host_sock,
+                    'scan_ready': (
+                        running and net_isolated and (not has_host_sock)
+                        and router_st['healthy'] and router_st['firewall_active']
+                    ),
                 })
             print(json.dumps({'router': router_st, 'tools': items}, indent=2))
             return 0

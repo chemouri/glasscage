@@ -1,6 +1,6 @@
 # Claude Code Devcontainer
 # Based on Microsoft devcontainer image for better devcontainer integration
-FROM ghcr.io/astral-sh/uv:0.13.7 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 AS uv
 FROM mcr.microsoft.com/devcontainers/base:ubuntu26.04@sha256:e15941f70f26542ef9b0ef4bb64f88b8ecdfe8c3372e730ab6e405792805e742
 
 ARG TZ
@@ -543,7 +543,7 @@ USER vscode
 # enterprise-only (console.enterprise.trae.cn), so for a personal trae.ai
 # account the desktop app is the only supported client. It runs inside the
 # container on the virtual display (Xvfb :99, scripts/display-ctl.sh): a
-# human drives it through noVNC at http://127.0.0.1:7900/vnc.html and signs
+# human drives it through noVNC via `gcage display url` and signs
 # in with the personal trae.ai account there; automation talks to its
 # Chromium DevTools Protocol on 127.0.0.1:9335 (--remote-debugging-port,
 # loopback only).
@@ -596,7 +596,7 @@ USER vscode
 # embedded in-process openwork-server + bundled opencode/opencode2 sidecars).
 # Runs inside the container on the virtual display (Xvfb :99,
 # scripts/display-ctl.sh): a human drives it through noVNC at
-# http://127.0.0.1:7900/vnc.html (or http://127.0.0.1:7900/); automation talks
+# tokenized link from `gcage display url`; automation talks
 # to its Chromium DevTools Protocol on 127.0.0.1:9336 (loopback only).
 #
 # The ~404 MB tarball is fetched from different-ai/openwork's GitHub releases,

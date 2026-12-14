@@ -144,3 +144,34 @@ class SecurityRuntimeTests(unittest.TestCase):
     def test_decepticon_loopback_forwards_cover_launcher_probes(self):
         self.assertEqual(module.Runtime.DECEPTICON_LOOPBACK_FORWARDS,
                          {'7474': 'neo4j:7474', '2024': 'langgraph:2024'})
+
+    def test_provision_disconnects_default_bridge_and_sets_router_route(self):
+        source = (ROOT / 'scripts/security-runtime.py').read_text()
+        self.assertIn("'docker', 'network', 'disconnect', 'bridge'", source)
+        self.assertIn("ip route replace default via {ROUTER_IP}", source)
+        self.assertIn("HTTP_PROXY=http://{ROUTER_IP}:8080", source)
+
+    def test_status_never_claims_scan_ready_with_bridge_or_host_dockersock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = module.Runtime(pathlib.Path(tmp), module.plugins()['strix'])
+            fake_info = {
+                'Config': {'Labels': {'gcage.security-owner': runtime.owner}},
+                'State': {'Running': True},
+                'Mounts': [{'Source': '/var/run/docker.sock', 'Destination': '/var/run/docker.sock'}],
+                'NetworkSettings': {'Networks': {'bridge': {}, 'gcage-sec-net': {}}},
+            }
+            fake_router = {
+                'running': True, 'healthy': True, 'firewall_active': True,
+                'ui_url': 'http://127.0.0.1:8092/',
+            }
+            import io
+            from contextlib import redirect_stdout
+            buf = io.StringIO()
+            with patch.object(module, '_container_state', return_value=fake_info):
+                with patch.object(runtime.router, 'status', return_value=fake_router):
+                    with redirect_stdout(buf):
+                        runtime.command('status')
+            payload = json.loads(buf.getvalue())
+            self.assertFalse(payload['scan_ready'])
+            self.assertTrue(payload['host_docker_socket'])
+            self.assertFalse(payload['network_isolated'])
