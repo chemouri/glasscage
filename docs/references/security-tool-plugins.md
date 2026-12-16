@@ -13,7 +13,7 @@ and a dedicated **Glassgate egress router** (`gcage-sec-router`) outside the gen
    fails at the kernel level (`Network is unreachable`).
 3. **Fail-closed Glassgate Router (`gcage-sec-router`, `10.234.0.2`)**:
    - Attached to `gcage-sec-net` (`10.234.0.2`) and outbound `bridge`.
-   - Runs Glassgate v0.2.1 with `--transparent --containers --all-ports`, `nftables` `prerouting` interception,
+   - Runs Glassgate v0.5.0 with `--transparent --containers --all-ports`, `nftables` `prerouting` interception,
      `dnsmasq` on `10.234.0.2:53`, and `policy drop` on raw `FORWARD`.
    - Publishes its Glassgate Web UI on host loopback **`http://127.0.0.1:8092/`** (token-gated).
    - Default policy (`scratchpad/security-tools/router/egress.yaml`) is `default_action: block` (allowlist only).

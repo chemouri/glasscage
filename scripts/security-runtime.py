@@ -5,7 +5,7 @@ Topology:
   - Isolated internal Docker network `gcage-sec-net` (10.234.0.0/24, --internal,
     zero host NAT and zero direct internet route).
   - `gcage-sec-router` attached to `gcage-sec-net` (10.234.0.2) and `bridge`.
-    Runs Glassgate v0.2.1 in transparent container-interception mode with
+    Runs Glassgate v0.5.0 in transparent container-interception mode with
     nftables prerouting + dnsmasq on 10.234.0.2:53 + DROP on raw FORWARD.
     Publishes its Glassgate Web UI on host loopback 127.0.0.1:8092 (default).
   - Dedicated CLI containers (`gcage-sec-strix`, `gcage-sec-decepticon`) run
