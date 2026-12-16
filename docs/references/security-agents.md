@@ -21,7 +21,7 @@ To protect your main workspace:
   - `gcage strix scan --target <target>`
   - `gcage decepticon scan --target <target>`
   - Or click **Scan** in the Control Panel (**Services & Desktop** -> **Security Sandbox Router & Isolated Tools**).
-- **Network Isolation**: Scans run in dedicated CLI containers (`gcage-sec-strix`, `gcage-sec-decepticon`) attached to the `--internal` bridge `gcage-sec-net` (`10.234.0.0/24`) and route through `gcage-sec-router` (Glassgate v0.2.1). Outbound traffic is fail-closed.
+- **Network Isolation**: Scans run in dedicated CLI containers (`gcage-sec-strix`, `gcage-sec-decepticon`) attached to the `--internal` bridge `gcage-sec-net` (`10.234.0.0/24`) and route through `gcage-sec-router` (Glassgate v0.5.0). Outbound traffic is fail-closed.
 
 Only run these tools against systems you own or have written authorization
 to test.

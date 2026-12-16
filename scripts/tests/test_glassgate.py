@@ -28,6 +28,28 @@ class GlassgateTests(unittest.TestCase):
         self.assertEqual(metadata["components"]["sentinel"]["version"], version)
         self.assertTrue(metadata["runtime"]["glassgate"].startswith(version))
 
+    def test_vendored_glassgate_binaries_checksums_and_smoke(self):
+        import hashlib
+        import platform
+
+        bin_dir = ROOT / ".devcontainer/sentinel/bin"
+        expected_ver = (bin_dir / "VERSION").read_text().strip()
+        for arch in ("amd64", "arm64"):
+            bin_path = bin_dir / f"glassgate-linux-{arch}"
+            sha_path = bin_dir / f"glassgate-linux-{arch}.sha256"
+            self.assertTrue(bin_path.is_file(), f"missing {bin_path}")
+            self.assertTrue(sha_path.is_file(), f"missing {sha_path}")
+            expected_sha = sha_path.read_text().split()[0]
+            actual_sha = hashlib.sha256(bin_path.read_bytes()).hexdigest()
+            self.assertEqual(actual_sha, expected_sha, f"checksum mismatch for {bin_path.name}")
+
+        host_arch = {"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine())
+        if host_arch:
+            native_bin = bin_dir / f"glassgate-linux-{host_arch}"
+            res = subprocess.run([str(native_bin), "--no-banner", "--version"],
+                                 capture_output=True, text=True, timeout=5, check=True)
+            self.assertIn(expected_ver, res.stdout)
+
     def test_wrapper_exports_new_and_legacy_environment(self):
         import os
         with tempfile.TemporaryDirectory() as tmp:
