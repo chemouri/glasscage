@@ -57,8 +57,29 @@ error() { printf '[install] error: %s\n' "$*" >&2; }
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+pkg_hint() {
+  local pkg="$1"
+  case "$(uname -s)" in
+    Darwin)
+      printf 'brew install %s' "$pkg" ;;
+    Linux)
+      if have apt-get; then
+        printf 'sudo apt-get update && sudo apt-get install -y %s' "$pkg"
+      elif have dnf; then
+        printf 'sudo dnf install -y %s' "$pkg"
+      elif have pacman; then
+        printf 'sudo pacman -S --needed %s' "$pkg"
+      else
+        printf 'install %s using your system package manager' "$pkg"
+      fi ;;
+    *)
+      printf 'install %s' "$pkg" ;;
+  esac
+}
+
 if ! have git; then
-  error "git is required to install Glasscage. Install git first and re-run."
+  error "git is required to install Glasscage."
+  printf '  Install git first (%s) and re-run.\n' "$(pkg_hint git)" >&2
   exit 1
 fi
 
@@ -83,32 +104,51 @@ source "$TARGET_DIR/scripts/_brand.sh"
 load_brand "$TARGET_DIR"
 
 PRIMARY_CLI="${BRAND_CLI:-gcage}"
-FIRST_ALIAS="$(awk '{print $1}' <<< "${BRAND_ALIASES:-}")"
-SHORT_CMD="${FIRST_ALIAS:-$PRIMARY_CLI}"
 
 # Link CLI commands and shell completions into ~/.local/bin
 "$TARGET_DIR/scripts/gcage" self-install
 
-# Check runtime prerequisites so the user knows what is ready before `up`
+# Check runtime prerequisites so the user gets an actionable prompt for anything missing
 MISSING=()
 
 if ! have docker; then
-  MISSING+=("Docker Engine, Docker Desktop, or OrbStack")
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    MISSING+=("Docker Desktop or OrbStack  ->  https://docs.docker.com/desktop/setup/install/mac-install/  (or: brew install --cask orbstack)")
+  else
+    MISSING+=("Docker Engine or Docker Desktop  ->  https://docs.docker.com/engine/install/")
+  fi
 elif ! docker info >/dev/null 2>&1; then
-  warn "Docker is installed, but the daemon is not running yet. Start Docker before running '$SHORT_CMD up'."
+  warn "Docker is installed, but the daemon is not running yet (or your user cannot access the Docker socket). Start Docker before running '$PRIMARY_CLI up'."
 fi
 
 if ! have python3; then
-  MISSING+=("Python 3.10+ (needed for the local Control Panel and post-install setup)")
+  MISSING+=("Python 3.10+ (needed for the local Control Panel and setup scripts)  ->  $(pkg_hint python3)")
+elif ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
+  py_ver="$(python3 --version 2>&1 || echo 'unknown')"
+  MISSING+=("Python 3.10+ (found $py_ver; upgrade Python for the local Control Panel)  ->  $(pkg_hint python3)")
 fi
 
-if ! have devcontainer; then
+if have node; then
+  if ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)' >/dev/null 2>&1; then
+    node_ver="$(node --version 2>/dev/null || echo 'unknown')"
+    warn "Node.js 20+ is recommended for @devcontainers/cli (found $node_ver)."
+  fi
+fi
+
+if ! have devcontainer && [[ ! -x "$HOME/.local/bin/devcontainer" ]]; then
   if [[ "$NO_DEPS" == "0" ]] && have npm; then
     info "Installing @devcontainers/cli via npm..."
-    if ! npm install -g @devcontainers/cli >/dev/null 2>&1; then
-      warn "Could not install @devcontainers/cli globally without elevated permissions."
+    if npm install -g @devcontainers/cli >/dev/null 2>&1; then
+      info "Installed @devcontainers/cli globally."
+    elif npm install -g --prefix "$HOME/.local" @devcontainers/cli >/dev/null 2>&1; then
+      info "Installed @devcontainers/cli into $HOME/.local/bin/devcontainer."
+    else
+      warn "Could not install @devcontainers/cli automatically."
       MISSING+=("@devcontainers/cli  ->  npm install -g @devcontainers/cli")
     fi
+  elif ! have node || ! have npm; then
+    MISSING+=("Node.js 20+ & npm (required for @devcontainers/cli)  ->  https://nodejs.org/  (or: $(pkg_hint nodejs))")
+    MISSING+=("@devcontainers/cli  ->  npm install -g @devcontainers/cli")
   else
     MISSING+=("@devcontainers/cli  ->  npm install -g @devcontainers/cli (requires Node.js 20+)")
   fi
@@ -124,15 +164,16 @@ if [[ ":$PATH:" != *":$HOME/.local/bin:"* ]]; then
 fi
 
 if (( ${#MISSING[@]} > 0 )); then
-  warn "Before building the container, install the missing prerequisites:"
+  warn "Missing dependencies — install these before building the container:"
   for item in "${MISSING[@]}"; do
     printf '  - %s\n' "$item"
   done
   printf '\n'
 fi
 
-printf 'Next steps:\n'
-printf '  cd %s\n' "$TARGET_DIR"
-printf '  %s up              # Build and start the container\n' "$SHORT_CMD"
-printf '  %s                 # Open the local Web Control Panel\n' "$SHORT_CMD"
-printf '  %s profile lean    # Optional: switch to the minimal preset before building\n' "$SHORT_CMD"
+printf 'Next steps (in order):\n'
+printf '  cd "%s"\n' "$TARGET_DIR"
+printf '  docker info             # If this fails, install or start Docker before continuing\n'
+printf '  %s profile lean    # Pick the minimal preset before the first build\n' "$PRIMARY_CLI"
+printf '  %s up              # Build and start once all prerequisites are ready\n' "$PRIMARY_CLI"
+printf '  %s                 # Open the local Web Control Panel\n' "$PRIMARY_CLI"
