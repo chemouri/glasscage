@@ -91,6 +91,7 @@ Control Panel (default when run with no arguments in an interactive terminal):
 
 Container lifecycle:
     up                  Start the devcontainer in current directory
+    status [workspace]  Show whether the workspace container is running
     rebuild             Build-first rollout with readiness + rollback (preserves volumes; prunes
                         dangling images afterwards - DEVC_NO_PRUNE=1 to skip)
     down                Stop the devcontainer
@@ -381,12 +382,26 @@ check_no_sys_admin() {
   local workspace="${1:-.}"
   local dc_json="$workspace/.devcontainer/devcontainer.json"
   [[ -f "$dc_json" ]] || return 0
-  if jq -e \
-    '.runArgs[]? | select(test("SYS_ADMIN"))' \
-    "$dc_json" >/dev/null 2>&1; then
-    log_error "SYS_ADMIN capability detected in runArgs."
-    log_error "This defeats the read-only .devcontainer mount."
-    exit 1
+  if command -v jq >/dev/null 2>&1; then
+    if jq -e \
+      '.runArgs[]? | select(test("SYS_ADMIN"))' \
+      "$dc_json" >/dev/null 2>&1; then
+      log_error "SYS_ADMIN capability detected in runArgs."
+      log_error "This defeats the read-only .devcontainer mount."
+      exit 1
+    fi
+  elif command -v python3 >/dev/null 2>&1; then
+    if python3 - "$dc_json" <<'PY' 2>/dev/null; then
+import json, re, sys
+# devcontainer.json may contain // comments
+txt = re.sub(r'(?m)^\s*//.*$', '', open(sys.argv[1], encoding='utf-8').read())
+data = json.loads(txt)
+sys.exit(0 if any('SYS_ADMIN' in str(a) for a in data.get('runArgs', [])) else 1)
+PY
+      log_error "SYS_ADMIN capability detected in runArgs."
+      log_error "This defeats the read-only .devcontainer mount."
+      exit 1
+    fi
   fi
 }
 
@@ -481,10 +496,51 @@ PY
   fi
 }
 
+check_docker_ready() {
+  if ! command -v docker >/dev/null 2>&1; then
+    log_error "Docker was not found. Install Docker and start it before building the container."
+    return 1
+  fi
+  if ! docker info >/dev/null 2>&1; then
+    log_error "Cannot reach Docker. Start the Docker daemon and check that this account can use it."
+    return 1
+  fi
+}
+
+checked_workspace_folder() {
+  local folder="${1:-.}"
+  if [[ ! -f "$folder/.devcontainer/devcontainer.json" ]]; then
+    log_error "No Glasscage workspace in '$folder'. Change to your Glasscage checkout or pass its path."
+    return 1
+  fi
+  (cd -- "$folder" && pwd -P)
+}
+
+cmd_status() {
+  local workspace_folder rows states
+  workspace_folder="$(checked_workspace_folder "${1:-.}")" || return 1
+  check_docker_ready || return 1
+  if ! rows="$(docker ps -a --filter "label=devcontainer.local_folder=$workspace_folder" --format '{{.Names}}: {{.State}} ({{.Status}})')"; then
+    log_error "Could not read the workspace container status from Docker."
+    return 1
+  fi
+  if [[ -z "$rows" ]]; then
+    log_info "No devcontainer found for $workspace_folder. Run 'gcage up' from that checkout."
+    return 1
+  fi
+  printf '%s\n' "$rows"
+  if ! states="$(docker ps -q --filter "label=devcontainer.local_folder=$workspace_folder")"; then
+    log_error "Could not check whether the workspace container is running."
+    return 1
+  fi
+  [[ -n "$states" ]]
+}
+
 cmd_up() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder "${1:-}")"
+  workspace_folder="$(checked_workspace_folder "${1:-.}")" || return 1
 
+  check_docker_ready || return 1
   check_devcontainer_cli
   check_no_sys_admin "$workspace_folder"
   python3 "$SCRIPT_DIR/link-folder.py" sync 2>/dev/null || true
@@ -508,8 +564,9 @@ cmd_up() {
 
 cmd_rebuild() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder "${1:-}")"
+  workspace_folder="$(checked_workspace_folder "${1:-.}")" || return 1
 
+  check_docker_ready || return 1
   check_devcontainer_cli
   check_no_sys_admin "$workspace_folder"
   python3 "$SCRIPT_DIR/link-folder.py" sync 2>/dev/null || true
@@ -1095,7 +1152,7 @@ cmd_decepticon() {
 
 cmd_profile() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder .)" || return 1
   python3 "$SCRIPT_DIR/../control-panel/backend/profiles.py" "$workspace_folder" "$@"
 }
 
@@ -1544,7 +1601,7 @@ cmd_cp() {
 #   gcage cliproxy <TAB>     -> "cliproxy" -> that command's subcommands
 #   gcage vpn switch <TAB>   -> "vpn switch" -> the provider's locations
 # Filtering the partial word is the shell's job, not ours.
-DEVC_COMMANDS="panel ui up rebuild down shell exec destroy upgrade pin-claude tools sentinel egress \
+DEVC_COMMANDS="panel ui up status rebuild down shell exec destroy upgrade pin-claude tools sentinel egress \
 cliproxy omniroute aistudio2api aistudio geminiweb display kimi grok kiro vibe cursor qoder-cli qoder-ide trae-ide openwork t3-code desktop security-tool strix decepticon profile devin vpn inspect wireshark autostart prune host-port \
 forward sync-skills link backup-secrets restore-secrets mount sync cp \
 self-install update banner help"
@@ -1783,8 +1840,16 @@ discover_resources() {
 
   while IFS= read -r vol; do
     [[ -n "$vol" ]] && VOLUMES+=("$vol")
-  done < <(docker inspect "$CONTAINER_ID" --format '{{json .Mounts}}' 2>/dev/null \
-    | jq -r '.[] | select(.Type == "volume") | .Name' 2>/dev/null)
+  done < <(
+    mounts_json="$(docker inspect "$CONTAINER_ID" --format '{{json .Mounts}}' 2>/dev/null || true)"
+    if command -v jq >/dev/null 2>&1; then
+      printf '%s\n' "$mounts_json" | jq -r '.[] | select(.Type == "volume") | .Name' 2>/dev/null
+    elif command -v python3 >/dev/null 2>&1; then
+      printf '%s\n' "$mounts_json" | python3 -c 'import json,sys
+for m in json.loads(sys.stdin.read() or "[]"):
+    if m.get("Type") == "volume" and m.get("Name"): print(m["Name"])' 2>/dev/null
+    fi
+  )
 
   IMAGE=$(docker inspect "$CONTAINER_ID" --format '{{.Config.Image}}' 2>/dev/null || true)
   if [[ -n "$IMAGE" ]]; then
@@ -1929,6 +1994,9 @@ main() {
     ;;
   up)
     cmd_up "$@"
+    ;;
+  status)
+    cmd_status "$@"
     ;;
   rebuild)
     cmd_rebuild "$@"

@@ -6,7 +6,7 @@ import re
 import sys
 
 
-def load_profiles(workspace, tools):
+def load_profiles(workspace, tools, only=None):
     directory = pathlib.Path(workspace) / '.devcontainer/profiles'
     if not directory.is_dir():
         directory = pathlib.Path(__file__).resolve().parents[2] / '.devcontainer/profiles'
@@ -35,7 +35,7 @@ def load_profiles(workspace, tools):
                   'tools': sorted(included), 'off': set(tools) - included}
         resolved[name] = result
         return result
-    return {name: resolve(name) for name in raw}
+    return {name: resolve(name) for name in (only if only is not None else raw)}
 
 
 def tool_names(workspace):
@@ -50,11 +50,17 @@ def main():
     parser.add_argument('action', nargs='?', default='show')
     parser.add_argument('name', nargs='?')
     args = parser.parse_args()
-    profiles = load_profiles(args.workspace, tool_names(args.workspace))
+    name = args.name if args.action in ('view', 'apply') else args.action
+    # Setup recommends lean before a first build. An unrelated profile's
+    # configuration error must not prevent this minimal preset from loading.
+    only = ('lean',) if name == 'lean' else None
+    try:
+        profiles = load_profiles(args.workspace, tool_names(args.workspace), only=only)
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
     if args.action in ('show', 'list'):
         for p in profiles.values(): print(f"{p['id']}: {len(p['tools'])} tools — {p['summary']}")
         return
-    name = args.name if args.action in ('view', 'apply') else args.action
     if name not in profiles: parser.error('Unknown profile: ' + str(name))
     profile = profiles[name]
     if args.action == 'view':
@@ -66,7 +72,7 @@ def main():
     def rewrite(match):
         key = match[2].lower().replace('_', '-')
         key = {'deception': 'decepticon'}.get(key, key)
-        return match[1] + ('0' if key in profile['off'] else '1')
+        return match[1] + ('1' if key in profile['tools'] else '0')
     source = path.read_text()
     source = re.sub(r'(^\s*INSTALL_([A-Z0-9_]+)\s*=\s*)\S+', rewrite, source, flags=re.M)
     path.write_text(source)

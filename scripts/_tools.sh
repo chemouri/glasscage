@@ -17,16 +17,17 @@ TOOLS_ENV_FILE="${TOOLS_ENV_FILE:-$_TOOLS_SH_DIR/../.devcontainer/tools.env}"
 
 # Every tool with a switch, in Dockerfile order. Lower-case names, matching the
 # INSTALL_<NAME> keys upper-cased.
-TOOL_NAMES=(claude multica agy devin cliproxy omniroute aistudio2api kimi grok kiro vibe cursor qoder-cli qoder-ide trae-ide openwork strix decepticon sentinel)
+TOOL_NAMES=(claude multica agy devin cliproxy omniroute aistudio2api kimi grok kiro vibe cursor qoder-cli qoder-ide trae-ide openwork t3-code strix decepticon sentinel)
 
 # tool_env_key <name> - the INSTALL_<KEY> in tools.env for a tool name.
 # Mostly identity (with '-' -> '_', e.g. trae-ide -> INSTALL_TRAE_IDE), but
 # some keys were named before the tool (decepticon -> INSTALL_DECEPTION) -
 # without this map those switches silently never matched.
+# Keep Bash 3.2 compatible (macOS ships /bin/bash 3.2 without ${var^^}/${var,,}).
 tool_env_key() {
   case "$1" in
     decepticon) echo "INSTALL_DECEPTION" ;;
-    *) echo "INSTALL_$(printf '%s' "${1^^}" | tr '-' '_')" ;;
+    *) echo "INSTALL_$(printf '%s' "$1" | tr '[:lower:]-' '[:upper:]_')" ;;
   esac
 }
 
@@ -45,7 +46,8 @@ tool_enabled() {
   fi
   [ -n "$val" ] || return 0
   val="${val//[\"\']/}"
-  case "${val,,}" in
+  val="$(printf '%s' "$val" | tr '[:upper:]' '[:lower:]')"
+  case "$val" in
     0|false|no|off) return 1 ;;
     *) return 0 ;;
   esac

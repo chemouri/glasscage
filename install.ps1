@@ -14,7 +14,7 @@ function Write-Info([string]$Msg) { Write-Host "[install] $Msg" }
 function Write-Warn([string]$Msg) { Write-Warning "[install] $Msg" }
 
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-    throw "Git is required to install Glasscage. Install Git for Windows (https://git-scm.com/) and re-run."
+    throw "Git is required to install Glasscage. Install Git for Windows (https://git-scm.com/ or 'winget install Git.Git') and re-run."
 }
 
 # Clone or update repo
@@ -71,17 +71,26 @@ if ($brand.BRAND_ALIASES) {
     }
 }
 
-# Detect shell runner (WSL preferred, Git Bash fallback)
-$hasWsl = [bool](Get-Command wsl.exe -ErrorAction SilentlyContinue)
+# Detect shell runner (working WSL2 distro preferred, Git Bash fallback).
+# Do not treat the bare Windows wsl.exe stub as a working WSL2 distro.
+$hasWslCmd = [bool](Get-Command wsl.exe -ErrorAction SilentlyContinue)
+$hasWslDistro = $false
+if ($hasWslCmd) {
+    try {
+        $distros = @(wsl.exe -l -q 2>$null | ForEach-Object { ($_ -replace "`0", "").Trim() } | Where-Object { $_ })
+        if ($LASTEXITCODE -eq 0 -and $distros.Count -gt 0) {
+            $hasWslDistro = $true
+        }
+    } catch {
+        $hasWslDistro = $false
+    }
+}
+
 $gitBash = @(
     (Join-Path $env:ProgramFiles "Git\bin\bash.exe"),
     (Join-Path ${env:ProgramFiles(x86)} "Git\bin\bash.exe"),
     (Join-Path $env:LOCALAPPDATA "Programs\Git\bin\bash.exe")
 ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
-
-if (-not $hasWsl -and -not $gitBash) {
-    Write-Warn "Neither WSL2 nor Git Bash was found. Install WSL2 (recommended) or Git for Windows so the launcher scripts can run."
-}
 
 # Create .cmd shims in %LOCALAPPDATA%\glasscage\bin
 $binDir = Join-Path $env:LOCALAPPDATA "glasscage\bin"
@@ -96,17 +105,20 @@ foreach ($name in $cliNames) {
         "set REPO_DIR=$Dir",
         "where wsl.exe >nul 2>nul",
         "if %ERRORLEVEL%==0 (",
-        "  for /f `"delims=`" %%P in ('wsl.exe wslpath -a `"%REPO_DIR%`" 2^>nul') do set WSL_REPO=%%P",
-        "  if defined WSL_REPO (",
-        "    wsl.exe bash -lc `"'%WSL_REPO%/scripts/gcage' `"$`@`"`" -- %*",
-        "    exit /b %ERRORLEVEL%",
+        "  wsl.exe -l -q >nul 2>nul",
+        "  if %ERRORLEVEL%==0 (",
+        "    for /f `"delims=`" %%P in ('wsl.exe wslpath -a `"%REPO_DIR%`" 2^>nul') do set WSL_REPO=%%P",
+        "    if defined WSL_REPO if `"%WSL_REPO:~0,1%`"==`"/`" (",
+        "      wsl.exe bash -lc `"'%WSL_REPO%/scripts/gcage' `"$`@`"`" -- %*",
+        "      exit /b %ERRORLEVEL%",
+        "    )",
         "  )",
         ")",
         "if exist `"$gitBash`" (",
         "  `"$gitBash`" `"$scriptUnix`" %*",
         "  exit /b %ERRORLEVEL%",
         ")",
-        "echo Glasscage requires WSL2 or Git Bash to run scripts/gcage. 1>&2",
+        "echo Glasscage requires a working WSL2 distribution or Git Bash to run scripts/gcage. 1>&2",
         "exit /b 1"
     )
     Set-Content -Path $shimPath -Value $shimLines -Encoding Ascii
@@ -123,38 +135,72 @@ if (-not ($pathEntries -contains $binDir)) {
     Write-Info "Added $binDir to your user PATH (open a new terminal if commands are not picked up immediately)."
 }
 
-# Check prerequisites
+# Check prerequisites and prompt for anything missing
 $missing = New-Object System.Collections.Generic.List[string]
+
+if (-not $hasWslDistro -and -not $gitBash) {
+    $missing.Add("WSL2 Linux distribution ('wsl --install') or Git Bash (included with Git for Windows)")
+} elseif (-not $hasWslDistro) {
+    Write-Warn "No WSL2 Linux distribution is installed (falling back to Git Bash; WSL2 is recommended: 'wsl --install')."
+}
+
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
-    $missing.Add("Docker Desktop with WSL2 backend (https://www.docker.com/products/docker-desktop/)")
+    $missing.Add("Docker Desktop with WSL2 backend (https://www.docker.com/products/docker-desktop/ or 'winget install Docker.DockerDesktop')")
+} else {
+    docker info *> $null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warn "Docker is installed, but the daemon is not running yet. Start Docker Desktop before running '$($brand.BRAND_CLI) up'."
+    }
 }
-if (-not (Get-Command python -ErrorAction SilentlyContinue) -and -not (Get-Command py -ErrorAction SilentlyContinue)) {
-    $missing.Add("Python 3.10+ (needed for the local Control Panel)")
+
+$hasPython = $false
+foreach ($pyCmd in @("python", "py")) {
+    if (Get-Command $pyCmd -ErrorAction SilentlyContinue) {
+        try {
+            if ($pyCmd -eq "py") {
+                & py -3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" *> $null
+            } else {
+                & python -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" *> $null
+            }
+            if ($LASTEXITCODE -eq 0) {
+                $hasPython = $true
+                break
+            }
+        } catch {
+            # Ignore Windows Store alias or broken stub
+        }
+    }
 }
+if (-not $hasPython) {
+    $missing.Add("Python 3.10+ (needed for the local Control Panel: https://www.python.org/downloads/ or 'winget install Python.Python.3.12')")
+}
+
 if (-not (Get-Command devcontainer -ErrorAction SilentlyContinue)) {
     if (-not $NoDeps -and (Get-Command npm -ErrorAction SilentlyContinue)) {
         Write-Info "Installing @devcontainers/cli via npm..."
-        try {
-            npm install -g @devcontainers/cli | Out-Null
-        } catch {
+        npm install -g @devcontainers/cli | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warn "Could not install @devcontainers/cli automatically."
             $missing.Add("@devcontainers/cli  ->  npm install -g @devcontainers/cli")
         }
+    } elseif (-not (Get-Command node -ErrorAction SilentlyContinue) -or -not (Get-Command npm -ErrorAction SilentlyContinue)) {
+        $missing.Add("Node.js 20+ & npm (required for @devcontainers/cli: https://nodejs.org/ or 'winget install OpenJS.NodeJS.LTS')")
+        $missing.Add("@devcontainers/cli  ->  npm install -g @devcontainers/cli")
     } else {
         $missing.Add("@devcontainers/cli  ->  npm install -g @devcontainers/cli (requires Node.js 20+)")
     }
 }
 
-$shortCmd = if ($cliNames.Count -gt 1) { $cliNames[1] } else { $cliNames[0] }
-
 Write-Host ""
 Write-Info "$($brand.BRAND_NAME) is installed at $Dir"
 if ($missing.Count -gt 0) {
-    Write-Warn "Before building the container, install these prerequisites:"
+    Write-Warn "Missing dependencies — install these before building the container:"
     foreach ($m in $missing) { Write-Host "  - $m" }
     Write-Host ""
 }
-Write-Host "Next steps:"
+Write-Host "Next steps (in order):"
 Write-Host "  cd `"$Dir`""
-Write-Host "  $shortCmd up              # Build and start the container"
-Write-Host "  $shortCmd                 # Open the local Web Control Panel"
-Write-Host "  $shortCmd profile lean    # Optional: switch to the minimal preset before building"
+Write-Host "  docker info             # If this fails, install or start Docker before continuing"
+Write-Host "  $($brand.BRAND_CLI) profile lean    # Pick the minimal preset before the first build"
+Write-Host "  $($brand.BRAND_CLI) up              # Build and start once all prerequisites are ready"
+Write-Host "  $($brand.BRAND_CLI)                 # Open the local Web Control Panel"

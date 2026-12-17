@@ -275,12 +275,104 @@ heal_log() {
   printf '[%s] %s\n' "$(date -Is 2>/dev/null || date)" "$*" >> "$HEAL_LOG" 2>/dev/null || true
 }
 
+wait_runtime_or_sleep() {
+  local secs="${1:-60}"
+  if ! command -v python3 >/dev/null 2>&1; then
+    sleep "$secs"
+    return 0
+  fi
+  exec python3 - "$RUNTIME_DIR" "$secs" <<'PY' 2>/dev/null || exec sleep "$secs"
+import ctypes, json, os, select, sys, time
+
+runtime_dir = sys.argv[1]
+timeout_s = max(1, int(sys.argv[2]))
+camoufox_dir = os.path.join(runtime_dir, "camoufox")
+pdir = os.path.join(camoufox_dir, "distribution")
+pfile = os.path.join(pdir, "policies.json")
+
+ca_candidates = [
+    "/usr/local/share/ca-certificates/glassgate-ca.crt",
+    "/usr/local/share/ca-certificates/glassgate-host-ca.crt",
+    "/usr/local/share/ca-certificates/egress-sentinel-ca.crt",
+    "/usr/local/share/ca-certificates/egress-sentinel-host-ca.crt",
+]
+
+def sync_policies():
+    if not os.path.isdir(camoufox_dir):
+        return
+    certs = [c for c in ca_candidates if os.path.isfile(c)] or ca_candidates
+    data = {}
+    if os.path.isfile(pfile):
+        try:
+            with open(pfile, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            data = {}
+    policies = data.setdefault("policies", {})
+    want = {"ImportEnterpriseRoots": True, "Install": certs}
+    if policies.get("Certificates") != want:
+        os.makedirs(pdir, exist_ok=True)
+        policies["Certificates"] = want
+        with open(pfile, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+            f.write("\n")
+
+sync_policies()
+
+fd = -1
+try:
+    libc = ctypes.CDLL("libc.so.6", use_errno=True)
+    fd = libc.inotify_init1(0o0004000 | 0o2000000)  # IN_NONBLOCK | IN_CLOEXEC
+    if fd >= 0:
+        wd = libc.inotify_add_watch(fd, os.fsencode(runtime_dir), 0x380)
+        if wd < 0:
+            os.close(fd)
+            fd = -1
+except Exception:
+    if fd >= 0:
+        os.close(fd)
+    fd = -1
+
+deadline = time.monotonic() + timeout_s
+if fd >= 0:
+    try:
+        poll = select.poll()
+        poll.register(fd, select.POLLIN)
+        while True:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                break
+            events = poll.poll(int(rem * 1000))
+            if not events:
+                break
+            try:
+                os.read(fd, 4096)
+            except BlockingIOError:
+                pass
+            sync_policies()
+    finally:
+        os.close(fd)
+else:
+    while time.monotonic() < deadline:
+        time.sleep(min(1.0, max(0.1, deadline - time.monotonic())))
+        sync_policies()
+PY
+}
+
 cmd_sync_loop() {
-  local restarts=0 stable=0
+  local restarts=0 stable=0 wait_pid=""
   ensure_dirs
+  ensure_camoufox_policies
   echo $$ > "$SYNC_PID_FILE"
-  trap 'rm -f "$SYNC_PID_FILE"' EXIT
-  while sleep "$SYNC_INTERVAL"; do
+  trap '[ -n "${wait_pid:-}" ] && kill "$wait_pid" 2>/dev/null || true; rm -f "$SYNC_PID_FILE"' EXIT
+  trap 'exit 0' TERM INT
+  while true; do
+    wait_runtime_or_sleep "$SYNC_INTERVAL" &
+    wait_pid=$!
+    wait "$wait_pid" 2>/dev/null || true
+    wait_pid=""
+    ensure_camoufox_policies
+    fix_runtime_exec_bits
     do_backup >/dev/null 2>&1 || true
     [ "$HEAL" = "1" ] || continue
     if is_running; then
@@ -430,6 +522,8 @@ cmd_start() {
       do_stop
       do_launch || return 1
     else
+      ensure_camoufox_policies
+      fix_runtime_exec_bits
       info "already running (pid $(cat "$PID_FILE" 2>/dev/null))"
       start_sync
     fi
