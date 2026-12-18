@@ -346,9 +346,15 @@ class SandboxCollector:
         self.running_version = panel_version(pathlib.Path(__file__).resolve().parents[2])
         self._lock = threading.Lock()
         self._cache: dict[str, tuple[float, Any]] = {}
+        # Bumped by every invalidate(). A probe that started before a job
+        # changed the sandbox must not write its stale answer back into the
+        # cache after the job cleared it, or the refresh the job triggers
+        # would read the old state (e.g. VPN still down after `vpn up`).
+        self._generation = 0
 
     def invalidate(self, *keys: str) -> None:
         with self._lock:
+            self._generation += 1
             if not keys:
                 self._cache.clear()
             else:
@@ -361,9 +367,11 @@ class SandboxCollector:
             hit = self._cache.get(key)
             if hit is not None and (now - hit[0]) < ttl:
                 return hit[1]
+            generation = self._generation
         val = fn()
         with self._lock:
-            self._cache[key] = (time.monotonic(), val)
+            if generation == self._generation:
+                self._cache[key] = (time.monotonic(), val)
         return val
 
     # ---- Container discovery ----

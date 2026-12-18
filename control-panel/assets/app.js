@@ -310,10 +310,16 @@ Steps:
   }
 
   // ---- Data Fetchers (Non-blocking stale-while-revalidate) ----
+  // Each slice keeps a request counter: a slow poll issued before a job
+  // finished must not land after the post-job refresh and overwrite it.
+  const sliceSeq = {};
+
   async function loadSlice(name, { silent = false } = {}) {
     if (!silent && !state.data[name]) state.loading.add(name);
+    const seq = (sliceSeq[name] = (sliceSeq[name] || 0) + 1);
     try {
       const d = await apiGet(`/api/${name}`);
+      if (seq !== sliceSeq[name]) return;
       state.data[name] = d;
       if (name === 'overview' && Array.isArray(d.active_jobs)) {
         mergeJobs(d.active_jobs);
@@ -369,12 +375,36 @@ Steps:
     }
   }
 
+  // A job changes sandbox state: refresh the open view now, and once more a
+  // moment later for daemons that report ready only after their command
+  // returns. Bursts of events (several jobs ending) collapse into one pass.
+  let refreshTimers = [];
+  function refreshAfterChange() {
+    refreshTimers.forEach(clearTimeout);
+    refreshTimers = [150, 3000].map((ms) => setTimeout(() => loadViewData(state.view, { force: true }), ms));
+  }
+
+  // Events sent while the stream was down are lost, so a reconnect re-reads
+  // the job list and the open view instead of trusting what is on screen.
+  async function resyncAfterReconnect() {
+    try {
+      const { jobs } = await apiGet('/api/jobs');
+      if (Array.isArray(jobs)) mergeJobs(jobs);
+    } catch { /* the view refresh below still runs */ }
+    renderSidebar();
+    renderDrawer();
+    refreshAfterChange();
+  }
+
   // ---- SSE Live Stream ----
   function connectSSE() {
     const es = new EventSource('/api/events');
+    let everConnected = false;
     es.addEventListener('connected', () => {
       state.sseConnected = true;
       renderLiveDot();
+      if (everConnected) resyncAfterReconnect();
+      everConnected = true;
     });
     es.addEventListener('job_update', (ev) => {
       try {
@@ -395,9 +425,7 @@ Steps:
         if (state.drawerOpen && state.activeJobId === msg.id) appendDrawerLogLine(msg.line);
       } catch { /* ignore */ }
     });
-    es.addEventListener('state_changed', () => {
-      loadViewData(state.view, { force: true });
-    });
+    es.addEventListener('state_changed', refreshAfterChange);
     es.onerror = () => {
       state.sseConnected = false;
       renderLiveDot();
