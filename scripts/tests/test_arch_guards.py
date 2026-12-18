@@ -7,6 +7,9 @@ classes cannot silently regress:
 - CI compiles every git-tracked Python file (`git ls-files '*.py'`), never a stale partial list
 - `AGENTS.md` preserves the prompt-injection untrusted-data boundary rule
 - No bare unauthenticated `:7900/vnc.html` instructions reintroduced in active scripts/demos
+- AGENTS.md repository rules: no attribution trailers, CHANGELOG release == metadata.json
+  version, panel/skill paths exist, integration routes through tool-integration, and
+  state-changing panel actions refresh the UI (job, or invalidate + state_changed)
 """
 
 import pathlib
@@ -91,3 +94,92 @@ class ArchitectureGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RepositoryRuleGuardTests(unittest.TestCase):
+    """Enforces the "Changing this repository" rules in AGENTS.md."""
+
+    # Dispatcher actions that only read state; everything else must refresh the UI.
+    READ_ONLY_ACTIONS = frozenset({
+        "test_egress_domain",
+        "get_sentinel_open_url",
+        "get_desktop_open_url",
+        "get_security_router_open_url",
+    })
+    REPO_PATH_RE = re.compile(
+        r"(?<![\w/.-])((?:skills|docs|scripts|control-panel|\.devcontainer)/[\w./-]+\.(?:md|sh|py|conf|json|yaml))(?![\w/-])"
+    )
+
+    def test_agents_md_declares_repository_rules(self):
+        text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        for phrase in ("Co-Authored-By", "## [Unreleased]", "tag `vX.Y.Z`",
+                       "skills/tool-integration/", "state_changed"):
+            self.assertIn(phrase, text, f"AGENTS.md lost the rule mentioning {phrase!r}")
+
+    def test_newest_changelog_release_matches_metadata_version(self):
+        import json
+        version = json.loads((ROOT / "metadata.json").read_text(encoding="utf-8"))["version"]
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        released = re.findall(r"^## \[(\d+\.\d+\.\d+)\] - \d{4}-\d{2}-\d{2}$", changelog, re.M)
+        self.assertTrue(released, "CHANGELOG.md has no released `## [X.Y.Z] - YYYY-MM-DD` section")
+        self.assertEqual(released[0], version,
+                         "newest CHANGELOG release must equal metadata.json `version`")
+        headings = re.findall(r"^## \[([^\]]+)\]", changelog, re.M)
+        self.assertLessEqual(headings.count("Unreleased"), 1)
+        if "Unreleased" in headings:
+            self.assertEqual(headings[0], "Unreleased", "[Unreleased] must sit above every release")
+
+    def test_head_commit_has_no_attribution_trailer(self):
+        import subprocess
+        if not (ROOT / ".git").exists():
+            self.skipTest("not a git checkout")
+        res = subprocess.run(["git", "-C", str(ROOT), "log", "-1", "--format=%B"],
+                             capture_output=True, text=True, check=False)
+        if res.returncode != 0:
+            self.skipTest("git log unavailable")
+        self.assertNotRegex(res.stdout, re.compile(r"^co-authored-by:", re.I | re.M),
+                            "commits must not carry a Co-Authored-By trailer (see AGENTS.md)")
+
+    def test_panel_and_integration_skill_reference_existing_paths(self):
+        sources = [ROOT / "control-panel" / "assets" / "app.js"]
+        sources += sorted((ROOT / "skills" / "tool-integration").rglob("*.md"))
+        missing = []
+        for src in sources:
+            text = src.read_text(encoding="utf-8")
+            for path in set(self.REPO_PATH_RE.findall(text)):
+                if not (ROOT / path).exists():
+                    missing.append(f"{src.relative_to(ROOT)} -> {path}")
+            if src.suffix == ".md":  # relative markdown links inside the skill
+                for link in re.findall(r"\]\(([^)#:\s]+)\)", text):
+                    if not (src.parent / link).exists():
+                        missing.append(f"{src.relative_to(ROOT)} -> {link}")
+        self.assertEqual(missing, [], "referenced paths do not exist")
+
+    def test_integrate_tool_blueprint_routes_through_tool_integration_skill(self):
+        app = (ROOT / "control-panel" / "assets" / "app.js").read_text(encoding="utf-8")
+        block = app.split("id: 'integrate-tool'", 1)
+        self.assertEqual(len(block), 2, "the single Integrate a Tool blueprint is gone")
+        self.assertIn("skill: 'skills/tool-integration/SKILL.md'", block[1].split("\n    },\n", 1)[0])
+        skills = {p.parent.name for p in (ROOT / "skills").glob("*/SKILL.md")}
+        self.assertNotIn("desktop-ui-tools", skills, "integration skills are consolidated in tool-integration")
+
+    def test_state_changing_panel_actions_refresh_the_ui(self):
+        import ast
+        actions_src = (ROOT / "control-panel" / "backend" / "actions.py").read_text(encoding="utf-8")
+        server_src = (ROOT / "control-panel" / "devc_panel.py").read_text(encoding="utf-8")
+        tree = ast.parse(actions_src)
+        dispatcher = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "ActionDispatcher")
+        problems = []
+        for fn in dispatcher.body:
+            if not isinstance(fn, ast.FunctionDef) or fn.name.startswith("_") or fn.name in self.READ_ONLY_ACTIONS:
+                continue
+            body = ast.get_source_segment(actions_src, fn)
+            if "self.jobs.start_job(" in body:
+                continue  # JobManager invalidates and emits state_changed when the job ends
+            if "self.collector.invalidate(" not in body:
+                problems.append(f"{fn.name}: neither a job nor invalidates the collector cache")
+            route = re.search(
+                rf"panel\.actions\.{fn.name}\(.*?\n(.*?)\n\s*return", server_src, re.S)
+            if not route or 'broadcast_sse("state_changed"' not in route.group(1):
+                problems.append(f"{fn.name}: its POST route does not broadcast state_changed")
+        self.assertEqual(problems, [], "add a job, or invalidate + broadcast, or list it as read-only")
