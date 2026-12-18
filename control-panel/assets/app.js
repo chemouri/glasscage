@@ -35,71 +35,70 @@
     { id: 'integrations', label: 'Integrations', sub: 'Skill-grounded prompt templates for new apps, IDEs & gateways', section: 'Guides', key: '7' },
   ];
 
+  // Not a catalog category: a menu entry for a command that is already
+  // installed, so it is offered next to the catalog profiles but skips the
+  // install checklist.
+  const LAUNCHER_PROFILE = {
+    id: 'launcher',
+    label: 'Openbox menu entry only (no install)',
+    module: 'skills/tool-integration/references/use-case-desktop-gui.md',
+  };
+
   const PROMPT_BLUEPRINTS = [
     {
-      id: 'desktop-app',
-      title: 'Add New Desktop App / IDE',
-      desc: 'Install a GUI/Electron/Qt app on :99 with .conf, tint2 dock, CDP & egress rules.',
-      skill: 'skills/desktop-ui-tools/SKILL.md',
+      id: 'integrate-tool',
+      title: 'Integrate a Tool',
+      desc: 'CLI agent, AI gateway, desktop app, security launcher or an Openbox menu entry, through one guided skill.',
+      skill: 'skills/tool-integration/SKILL.md',
       fields: [
-        { id: 'appName', label: 'App slug (kebab-case)', placeholder: 'cursor-ide', default: 'my-ide' },
-        { id: 'displayName', label: 'Display Name', placeholder: 'Cursor IDE', default: 'My IDE' },
-        { id: 'sourceUrl', label: 'Repo or Linux release URL', placeholder: 'https://github.com/org/app/releases', default: 'https://github.com/org/my-ide' },
-        { id: 'cdpPort', label: 'CDP Loopback Port', placeholder: '9337', default: '9337' },
-        { id: 'protocol', label: 'OAuth URI scheme (optional)', placeholder: 'myide', default: 'myide' },
+        // `when` lists the profile ids a field applies to ('' = auto-detect);
+        // `rerender` swaps the visible fields when the profile changes.
+        { id: 'profile', group: 'What you are adding', label: 'Integration profile', kind: 'select', source: 'profiles', none: 'Auto — detect from the facts below', rerender: true, default: '' },
+        { id: 'toolId', group: 'What you are adding', when: ['', 'agents', 'gateways', 'desktop', 'security'], label: 'Tool slug (kebab-case)', placeholder: 'my-gateway', default: 'my-tool' },
+        { id: 'repo', group: 'What you are adding', when: ['', 'agents', 'gateways', 'desktop', 'security'], wide: true, label: 'Upstream repo, package or release URL', placeholder: 'https://github.com/org/my-tool/releases', default: 'https://github.com/org/my-tool' },
+        { id: 'port', group: 'Network', when: ['', 'agents', 'gateways', 'security'], label: 'Loopback port (if it serves one)', placeholder: 'blank = probe a free port', default: '' },
+        { id: 'displayName', group: 'Desktop app', when: ['desktop'], label: 'Display name', placeholder: 'Cursor IDE', default: 'My IDE' },
+        { id: 'cdpPort', group: 'Desktop app', when: ['desktop'], label: 'CDP loopback port', placeholder: '9337', default: '9337' },
+        { id: 'protocol', group: 'Desktop app', when: ['desktop'], label: 'OAuth URI scheme (optional)', placeholder: 'myide', default: '' },
+        { id: 'menuLabel', group: 'Menu entry', when: [LAUNCHER_PROFILE.id], label: 'Menu item label', placeholder: 'Lazygit (Terminal)', default: 'Claude Code (Terminal)' },
+        { id: 'menuFile', group: 'Menu entry', when: [LAUNCHER_PROFILE.id], label: 'XML snippet filename', placeholder: 'cli-tools.xml', default: 'custom-tools.xml' },
+        { id: 'menuCmd', group: 'Menu entry', when: [LAUNCHER_PROFILE.id], wide: true, mono: true, label: 'Command to run in the terminal', placeholder: 'cd /scratchpad/claude && claude', default: 'cd /scratchpad/claude && claude' },
       ],
-      build: (f) => `Integrate ${f.displayName} (slug: ${f.appName}) as a managed desktop app in this sandbox.
+      // The skill owns the steps; the prompt only hands over the profile and the
+      // facts typed here, so it cannot drift from the checklist.
+      build: (f) => {
+        if (f.profile?.id === LAUNCHER_PROFILE.id) {
+          return `Add a lightweight Openbox desktop menu launcher following \`${LAUNCHER_PROFILE.module}\` and \`docs/references/desktop-apps.md\`.
 
-Follow these repository conventions strictly:
-1. Read \`skills/desktop-ui-tools/SKILL.md\` and \`scripts/desktop-apps/AGENTS.md\`.
-2. Use \`scripts/desktop-apps/openwork.conf\` and \`scripts/desktop-apps/trae-ide.conf\` as structural references.
-3. Add an \`ARG INSTALL_${f.appName.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}=1\` layer in \`.devcontainer/Dockerfile\` unpacking into \`/opt/${f.appName}\` from ${f.sourceUrl} (verify ELF binary with \`file\`/\`readelf\`, never launch GUI during build).
-4. Create \`scripts/desktop-apps/${f.appName}.conf\` with:
-   - \`DESKTOP_DISPLAY_NAME="${f.displayName}"\`
-   - \`DESKTOP_CDP_PORT="${f.cdpPort}"\`
-   - \`DESKTOP_URL_PROTOCOL="${f.protocol}"\`
-   - Privacy/telemetry opt-out seed hook (using mktemp + chmod 600 + mv, never \`umask 077\`).
-5. Wire \`INSTALL_${f.appName.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}=1\` into \`.devcontainer/tools.env\` and \`scripts/gcage\` profiles.
-6. Add config/data volumes to BOTH \`.devcontainer/devcontainer.json\` and \`CORE_MOUNTS\` in \`scripts/link-folder.py\`, plus \`scripts/_secret_paths.sh\` (no executable trees).
-7. Add a fail-closed process rule in \`.devcontainer/sentinel/egress.yaml\`.
-8. Verify launch on \`DISPLAY=:99\`, noVNC visibility (\`gcage display screenshot\`), CDP readiness on \`127.0.0.1:${f.cdpPort}\`, and clean shutdown.`,
-    },
-    {
-      id: 'openbox-shortcut',
-      title: 'Add Openbox Menu / TUI Launcher',
-      desc: 'Drop a zero-rebuild XML launcher into Openbox right-click menu on :99.',
-      skill: 'skills/desktop-ui-tools/SKILL.md',
-      fields: [
-        { id: 'label', label: 'Menu item label', placeholder: 'Lazygit (Terminal)', default: 'Claude Code (Terminal)' },
-        { id: 'filename', label: 'XML snippet filename', placeholder: 'cli-tools.xml', default: 'custom-tools.xml' },
-        { id: 'cmd', label: 'Command to run', placeholder: 'cd /scratchpad/claude && claude', default: 'cd /scratchpad/claude && claude' },
-      ],
-      build: (f) => `Add a lightweight Openbox desktop menu launcher using \`skills/desktop-ui-tools/SKILL.md\` (Section 2).
-
-- Create \`scripts/desktop-apps/openbox-menu.d/${f.filename}\`.
-- Add an \`<item label="${f.label}">\` that opens \`xfce4-terminal\` (or \`xterm\`) executing: \`${f.cmd}\`.
+- Create \`scripts/desktop-apps/openbox-menu.d/${f.menuFile}\`.
+- Add an \`<item label="${f.menuLabel}">\` that opens \`xfce4-terminal\` (or \`xterm\`) executing: \`${f.menuCmd}\`.
 - Quote every hex color argument (e.g. \`-bg "#1e2430"\`) so GLib \`g_shell_parse_argv()\` never treats \`#\` as a comment, and escape \`&\` as \`&amp;\`.
-- Apply immediately without rebuild by running \`gcage display start\` and verify the menu with \`gcage display screenshot\`.`,
-    },
-    {
-      id: 'cli-gateway',
-      title: 'Add New AI CLI or Local Gateway',
-      desc: 'Wire a new CLI agent or loopback AI gateway with tools.env, secrets & startup.d.',
-      skill: 'AGENTS.md',
-      fields: [
-        { id: 'toolId', label: 'Tool slug', placeholder: 'my-gateway', default: 'my-gateway' },
-        { id: 'repo', label: 'Upstream package / repo', placeholder: 'github.com/org/my-gateway', default: 'github.com/org/my-gateway' },
-        { id: 'port', label: 'Published loopback port (if gateway)', placeholder: '8420', default: '8420' },
-      ],
-      build: (f) => `Integrate \`${f.toolId}\` (${f.repo}) into this devcontainer sandbox.
+- Apply immediately without rebuild by running \`gcage display start\` and verify the menu with \`gcage display screenshot\`.`;
+        }
+        const facts = [
+          `- Slug: \`${f.toolId}\` (switch \`INSTALL_${String(f.toolId).toUpperCase().replace(/[^A-Z0-9]+/g, '_')}\`)`,
+          `- Upstream: ${f.repo}`,
+        ];
+        if (f.profile?.id === 'desktop') {
+          facts.push(`- Display name: ${f.displayName}`, `- CDP loopback port: ${f.cdpPort}`);
+          facts.push(f.protocol ? `- OAuth URI scheme: \`${f.protocol}://\`` : '- OAuth URI scheme: none given; find out whether login needs one');
+        } else {
+          facts.push(f.port
+            ? `- Loopback port: ${f.port}, published only as \`127.0.0.1:${f.port}:${f.port}\``
+            : '- Loopback port: none given; if it serves one, probe a free port at start (never hardcode a default) and print it from `status`');
+        }
+        const profileLine = f.profile
+          ? `Profile: ${f.profile.label}, picked in the panel. Read \`${f.profile.module}\` first and confirm in one line that it fits; ask me instead of guessing if it does not.`
+          : 'Profile: not picked. Detect it from the facts below (skill steps 1–2), state it, and ask me when two fit.';
+        return `Integrate \`${f.toolId}\` into this sandbox with \`skills/tool-integration/SKILL.md\`.
 
-Requirements:
-1. Add a toggleable \`ARG INSTALL_${f.toolId.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}=1\` layer to \`.devcontainer/Dockerfile\`.
-2. Register \`${f.toolId}\` in \`.devcontainer/tools.env\`, \`scripts/_tools.sh\`, and \`scripts/gcage\` (\`PROFILE_FULL_ON\`, \`PROFILE_LEAN_OFF\`, \`cmd_${f.toolId.replace(/[^a-z0-9]+/g, '_')}\`, completion).
-3. Create \`scripts/${f.toolId}-ctl.sh\` and \`startup.d/<nn>-${f.toolId}.sh\` respecting \`tool_skip_if_disabled ${f.toolId}\`.
-4. If it listens on a port, bind container loopback or publish strictly on host loopback \`127.0.0.1:${f.port}:${f.port}\` in \`.devcontainer/devcontainer.json\`.
-5. Add its credential directory to \`scripts/_secret_paths.sh\` and \`CORE_MOUNTS\` in \`scripts/link-folder.py\`.
-6. Add a fail-closed process rule to \`.devcontainer/sentinel/egress.yaml\` and verify outbound calls via \`skills/sentinel-network-monitor/SKILL.md\`.`,
+${profileLine}
+
+Facts from the panel:
+${facts.join('\n')}
+
+Follow the skill end to end: research before writing, then every step of \`skills/tool-integration/references/base-checklist.md\` including its Verify section. Report any check you could not run instead of marking it done.`;
+      },
     },
     {
       id: 'egress-audit',
@@ -107,8 +106,8 @@ Requirements:
       desc: 'Capture decrypted TLS flows with Glassgate and lock down egress.yaml.',
       skill: 'skills/sentinel-network-monitor/SKILL.md',
       fields: [
-        { id: 'toolProc', label: 'Process / tool name', placeholder: 'openwork', default: 'openwork' },
-        { id: 'testCmd', label: 'Command or action to exercise', placeholder: 'gcage openwork start', default: 'gcage openwork start' },
+        { id: 'toolProc', group: 'Target', label: 'Process / tool name', placeholder: 'openwork', default: 'openwork' },
+        { id: 'testCmd', group: 'Target', wide: true, mono: true, label: 'Command or action to exercise', placeholder: 'gcage openwork start', default: 'gcage openwork start' },
       ],
       build: (f) => `Audit and harden outbound network egress for \`${f.toolProc}\` using \`skills/sentinel-network-monitor/SKILL.md\`.
 
@@ -125,17 +124,52 @@ Steps:
       desc: 'Safely reach a dev server on the host machine via host.docker.internal.',
       skill: 'skills/host-webapp-access/SKILL.md',
       fields: [
-        { id: 'hostPort', label: 'Host app port', placeholder: '5173', default: '5173' },
-        { id: 'goal', label: 'Task to perform', placeholder: 'Run Playwright smoke test & visual QA', default: 'Inspect UI, run Playwright checks, and capture screenshots' },
+        { id: 'hostPort', group: 'Target', label: 'Host app port', placeholder: '5173', default: '5173' },
+        { id: 'goal', group: 'Target', kind: 'textarea', rows: 2, label: 'Task to perform', placeholder: 'Run Playwright smoke test & visual QA', default: 'Inspect UI, run Playwright checks, and capture screenshots' },
       ],
       build: (f) => `Follow \`skills/host-webapp-access/SKILL.md\` to reach the web app running on my host machine at port ${f.hostPort}.
 
 - Always target \`http://host.docker.internal:${f.hostPort}\` (NEVER \`localhost:${f.hostPort}\`).
-- First probe reachability with \`curl -sS -m 5 -o /dev/null -w '%{http_code}\n' http://host.docker.internal:${f.hostPort}/\`. If it returns \`000\`, pause and ask me to run \`./scripts/gcage host-port add ${f.hostPort}\` on my host.
+- First probe reachability with \`curl -sS -m 5 -o /dev/null -w '%{http_code}\\n' http://host.docker.internal:${f.hostPort}/\`. If it returns \`000\`, pause and ask me to run \`./scripts/gcage host-port add ${f.hostPort}\` on my host.
 - Never suggest \`--network=host\` or binding to \`0.0.0.0\`.
 - Once reachable, ${f.goal}.`,
     },
   ];
+
+  // The free-form task rides on every blueprint: the fields pick the fixture,
+  // the task carries what the owner actually wants (edge cases, constraints).
+  // The profile is resolved from the live catalog, so the build() functions get
+  // the label and reference module instead of hardcoding a category list.
+  function profileOptions() {
+    return [...(state.data.integrations?.profiles || []), LAUNCHER_PROFILE];
+  }
+
+  function profileFor(id) {
+    if (!id) return null;
+    return profileOptions().find((p) => p.id === id) || null;
+  }
+
+  function fieldApplies(f, vals) {
+    return !f.when || f.when.includes(vals.profile || '');
+  }
+
+  function buildPrompt(bp, vals) {
+    const base = bp.build({ ...vals, profile: profileFor(vals.profile) });
+    const task = String(vals.task || '').trim();
+    return task ? `${base}\n\nAdditional info:\n${task}` : base;
+  }
+
+  // Selecting a blueprint field rewrites the preview in place: no full re-render,
+  // so the textarea keeps focus and the caret stays where the user left it.
+  function syncBlueprintField(el) {
+    const bp = PROMPT_BLUEPRINTS.find((b) => b.id === state.blueprintId);
+    if (!bp) return;
+    state.blueprintValues[bp.id][el.dataset.bpField] = el.value;
+    const field = bp.fields.find((f) => f.id === el.dataset.bpField);
+    if (field?.rerender) { renderContent(); return; }
+    const pre = document.getElementById('prompt-preview');
+    if (pre) pre.textContent = buildPrompt(bp, state.blueprintValues[bp.id]);
+  }
 
   // ---- Application State ----
   const state = {
@@ -159,7 +193,7 @@ Steps:
     selectedVpnLoc: '',
     forwardContainerPort: '',
     forwardHostPort: '',
-    blueprintId: 'desktop-app',
+    blueprintId: 'integrate-tool',
     blueprintValues: {},
     busyKeys: new Set(),
     data: {
@@ -186,6 +220,7 @@ Steps:
   for (const bp of PROMPT_BLUEPRINTS) {
     state.blueprintValues[bp.id] = {};
     for (const f of bp.fields) state.blueprintValues[bp.id][f.id] = f.default;
+    state.blueprintValues[bp.id].task = '';
   }
 
   document.documentElement.setAttribute('data-theme', state.theme);
@@ -1166,11 +1201,42 @@ Steps:
     `;
   }
 
+  // Blueprint fields: text by default, a live-catalog select for the profile,
+  // a textarea only where free prose is genuinely needed.
+  function renderField(f, vals) {
+    const id = `bp-f-${esc(f.id)}`;
+    const value = vals[f.id] ?? f.default;
+    if (f.kind === 'select') {
+      const options = f.source === 'profiles' ? profileOptions() : [];
+      return `<select id="${id}" data-bp-field="${esc(f.id)}">
+                <option value="">${esc(f.none || 'auto')}</option>
+                ${options.map((o) => `<option value="${esc(o.id)}"${value === o.id ? ' selected' : ''}>${esc(o.label.charAt(0).toUpperCase() + o.label.slice(1))}</option>`).join('')}
+              </select>`;
+    }
+    if (f.kind === 'textarea') {
+      return `<textarea rows="${esc(f.rows || 2)}" id="${id}" data-bp-field="${esc(f.id)}" placeholder="${esc(f.placeholder)}">${esc(value)}</textarea>`;
+    }
+    const cls = f.mono ? ' class="input--mono" spellcheck="false"' : '';
+    return `<input type="text" id="${id}"${cls} data-bp-field="${esc(f.id)}" placeholder="${esc(f.placeholder)}" value="${esc(value)}" />`;
+  }
+
+  // Fields declare a `group`; groups keep declaration order so each blueprint
+  // reads top-down (what it is → where it comes from → how it runs).
+  function groupFields(fields) {
+    const groups = new Map();
+    for (const f of fields) {
+      const name = f.group || 'Details';
+      if (!groups.has(name)) groups.set(name, []);
+      groups.get(name).push(f);
+    }
+    return [...groups];
+  }
+
   function renderIntegrations() {
     const ig = state.data.integrations;
     const bp = PROMPT_BLUEPRINTS.find((b) => b.id === state.blueprintId) || PROMPT_BLUEPRINTS[0];
     const vals = state.blueprintValues[bp.id] || {};
-    const promptText = bp.build(vals);
+    const promptText = buildPrompt(bp, vals);
 
     return `
       <div class="prompt-layout">
@@ -1191,12 +1257,25 @@ Steps:
             </div>
             <button class="btn btn-primary" id="copy-prompt-btn">${ICONS.copy} Copy Prompt</button>
           </div>
-          <div class="form-grid">
-            ${bp.fields.map((f) => `
-              <div class="field">
-                <label for="bp-f-${esc(f.id)}">${esc(f.label)}</label>
-                <input type="text" id="bp-f-${esc(f.id)}" data-bp-field="${esc(f.id)}" placeholder="${esc(f.placeholder)}" value="${esc(vals[f.id] ?? f.default)}" />
-              </div>`).join('')}
+          <div class="form-groups">
+            ${groupFields(bp.fields.filter((f) => fieldApplies(f, vals))).map(([name, fields]) => `
+              <fieldset class="field-group">
+                <legend>${esc(name)}</legend>
+                <div class="form-grid">
+                  ${fields.map((f) => `
+                    <div class="field${f.wide || f.kind === 'textarea' ? ' field--wide' : ''}">
+                      <label for="bp-f-${esc(f.id)}">${esc(f.label)}</label>
+                      ${renderField(f, vals)}
+                    </div>`).join('')}
+                </div>
+              </fieldset>`).join('')}
+            <fieldset class="field-group">
+              <legend>Notes</legend>
+              <div class="field field--wide">
+                <label for="bp-f-task">Additional info (optional)</label>
+                <textarea rows="2" id="bp-f-task" data-bp-field="task" placeholder="Edge cases, constraints, target version…">${esc(vals.task ?? '')}</textarea>
+              </div>
+            </fieldset>
           </div>
           <pre class="prompt-pre" id="prompt-preview">${esc(promptText)}</pre>
         </section>
@@ -1659,18 +1738,12 @@ Steps:
       else if (el.id === 'egress-proc') { state.egressTestProc = el.value; }
       else if (el.id === 'fwd-cport') { state.forwardContainerPort = el.value; }
       else if (el.id === 'fwd-hport') { state.forwardHostPort = el.value; }
-      else if (el.dataset && el.dataset.bpField) {
-        const bp = PROMPT_BLUEPRINTS.find((b) => b.id === state.blueprintId);
-        if (bp) {
-          state.blueprintValues[bp.id][el.dataset.bpField] = el.value;
-          const pre = document.getElementById('prompt-preview');
-          if (pre) pre.textContent = bp.build(state.blueprintValues[bp.id]);
-        }
-      }
+      else if (el.dataset && el.dataset.bpField) syncBlueprintField(el);
     });
 
     root.addEventListener('change', (ev) => {
       if (ev.target.id === 'vpn-loc') state.selectedVpnLoc = ev.target.value;
+      else if (ev.target.dataset && ev.target.dataset.bpField) syncBlueprintField(ev.target);
     });
 
     root.addEventListener('submit', (ev) => {
