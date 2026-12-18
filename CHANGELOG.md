@@ -3,7 +3,7 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
-## [Unreleased]
+## [0.5.0] - 2026-12-19
 
 ### Added
 
@@ -15,9 +15,20 @@ Versioning follows [Semantic Versioning](https://semver.org/); the current relea
   separate Desktop App, Openbox Menu and AI CLI / Gateway cards. The profile you
   pick shows only the fields that apply; `/api/integrations` now returns the
   profile list derived from the tool catalog.
+- **AGENTS.md repository rules, enforced in CI** by
+  `scripts/tests/test_arch_guards.py`: no attribution trailers, the newest
+  changelog release matches `metadata.json`, referenced panel/skill paths exist,
+  tool integration goes through `tool-integration`, and state-changing panel
+  actions refresh the UI.
 
 ### Changed
 
+- **Glassgate 0.5.0** vendored binaries (amd64/arm64) and agent skill: Match &
+  Act rewrites (replace, block, local HTTP responses, sinkhole) and loadable
+  protocol plugins.
+- Landing page (`docs/site/`) rewritten in plain language with live
+  per-process egress evidence; clean layout and an accessible menu down to
+  320px, guarded in `test_arch_guards.py`.
 - Integration prompts hand the agent the skill, the profile's module and the
   values entered, instead of restating the checklist.
 - Prompt-builder fields are grouped under headings, at most two per row, with
@@ -39,6 +50,15 @@ Versioning follows [Semantic Versioning](https://semver.org/); the current relea
 - Integration prompts no longer reference the nonexistent
   `PROFILE_FULL_ON` / `PROFILE_LEAN_OFF`; the host-webapp `curl -w` format is no
   longer split by a literal newline.
+- Installers: `install.sh` prompts for missing dependencies and prints ordered
+  next steps; `install.ps1` checks WSL distros.
+- `gcage status` and `gcage profile` work from outside the checkout; the
+  `lean` preset loads even when an unrelated profile is misconfigured, and
+  profiles switch tools on by their `tools` list.
+- `scripts/_tools.sh` is Bash 3.2 compatible (macOS) and registers `t3-code`.
+- AIStudio2API and Gemini-Web2API write Camoufox `policies.json` as soon as the
+  runtime is downloaded, so it trusts Glassgate's CA on first launch
+  (`SEC_ERROR_UNKNOWN_ISSUER`).
 
 ## [0.4.0] - 2026-12-14
 

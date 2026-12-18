@@ -1,19 +1,19 @@
 {
   "name": "glasscage",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "license": "Apache-2.0",
   "repository": "https://github.com/chemouri/glasscage",
   "description": "Isolated, transparent local devcontainer workstation for CLI tools, desktop IDEs, browsers, and local gateways.",
   "changelog": "CHANGELOG.md",
   "components": {
     "cli": {
-      "version": "0.4.0",
+      "version": "0.4.1",
       "source": "scripts/gcage, scripts/glasscage, scripts/devc (compatibility alias)",
       "description": "Host lifecycle CLI (`glasscage` / `gcage`) with bash/zsh completions, profile presets, port bridges, and secret snapshots. Lifecycle helpers adapted from trailofbits/claude-code-devcontainer (see NOTICE).",
       "upstream": "https://github.com/trailofbits/claude-code-devcontainer"
     },
     "control-panel": {
-      "version": "1.0.1",
+      "version": "1.1.0",
       "source": "control-panel/",
       "runs_from": "Host, via `gcage` or `gcage panel`",
       "description": "100% offline local Web Control Panel bound strictly to 127.0.0.1 with Host/Origin/CSRF protection, HMAC-SHA3-256 session cookies, optional PQ Hybrid TLS 1.3 (`--tls`, X25519MLKEM768), strict CSP, and allowlisted actions only."
@@ -42,7 +42,7 @@
       "description": "Generic controller (`gcage desktop`) for GUI and Electron apps on virtual display :99 with per-app loopback CDP ports, credential backups, and crash recovery."
     },
     "gateways": {
-      "version": "0.2.0",
+      "version": "0.2.1",
       "source": "scripts/cliproxy-ctl.sh, scripts/omniroute-ctl.sh",
       "runs_from": "startup.d/20-cliproxy.sh, startup.d/25-omniroute.sh",
       "description": "Optional local OpenAI/Anthropic/Gemini-compatible API gateways bound strictly to 127.0.0.1 with automatic host-port probing (`8317+` for CLIProxyAPI, `20128` for OmniRoute) and WAL-safe credential backups."
