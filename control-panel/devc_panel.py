@@ -429,6 +429,10 @@ class ControlPanelServer:
                     pass
                 finally:
                     panel.unregister_sse(q)
+                    # An event stream has no length, so keep-alive would leave
+                    # the browser waiting on a socket that sends nothing more;
+                    # closing it lets EventSource reconnect and resync.
+                    self.close_connection = True
 
             def do_POST(self) -> None:
                 panel.touch()
