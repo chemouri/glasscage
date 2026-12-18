@@ -46,7 +46,7 @@ Non-interactive invocations (`glasscage` without a TTY, or `DEVC_NO_PANEL=1 glas
 - **Tools & Profiles**: Switch `lean / default / full / security` profiles, toggle `.devcontainer/tools.env` switches, and spot live drift between `tools.env` and the built image.
 - **Network & Storage**: Egress whitelist mode (`enforce`/`audit`), live domain policy tester, linked folders (`links/registry.json`), published `appPort`s, and dynamic port forwards.
 - **Safe Wizards**: Copy-ready command templates for Wireshark/inspect, CLI logins, host-port forwarding, interactive shell, and safe teardown.
-- **Integrations**: Interactive Skill Prompt Builder (`desktop-ui-tools`, `sentinel-network-monitor`, `host-webapp-access`) so you can copy tailored prompts straight into Claude Code, OpenCode, or Antigravity.
+- **Integrations**: Interactive Skill Prompt Builder (`tool-integration`, `sentinel-network-monitor`, `host-webapp-access`, `glassgate`) so you can copy tailored prompts straight into Claude Code, OpenCode, or Antigravity.
 - **Calm Ergonomics**: Dark & warm light themes, `S / M / L / XL` text scaling, shimmer loading skeletons, single-column focus per tab, keyboard shortcuts (`1`-`7`, `r`, `j`, `Esc`), and an async live SSE Activity Log Drawer.
 
 ## Structure
