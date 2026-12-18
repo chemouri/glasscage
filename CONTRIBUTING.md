@@ -7,8 +7,8 @@ Thanks for helping improve Glasscage! The repository is built around clean modul
 | What you want to add | Files to touch | Reference |
 | --- | --- | --- |
 | **New CLI agent or gateway** | `.devcontainer/Dockerfile` (gated behind `ARG INSTALL_<TOOL>=1`), `.devcontainer/tools.env`, `scripts/_tools.sh`, `scripts/<tool>-ctl.sh`, `startup.d/<nn>-<tool>.sh`, `scripts/_secret_paths.sh`, `scripts/link-folder.py` (`CORE_MOUNTS`), `.devcontainer/sentinel/egress.yaml` | `scripts/cliproxy-ctl.sh`, `scripts/kimi-ctl.sh` |
-| **New desktop GUI / IDE app** | `.devcontainer/Dockerfile` (unpack into `/opt/<app>`), `scripts/desktop-apps/<app>.conf`, `.devcontainer/tools.env`, `.devcontainer/devcontainer.json` + `CORE_MOUNTS`, `.devcontainer/sentinel/egress.yaml` | `skills/desktop-ui-tools/SKILL.md`, `scripts/desktop-apps/openwork.conf` |
-| **New Openbox menu launcher** | `scripts/desktop-apps/openbox-menu.d/<name>.xml` (zero rebuild) | `skills/desktop-ui-tools/SKILL.md` |
+| **New desktop GUI / IDE app** | `.devcontainer/Dockerfile` (unpack into `/opt/<app>`), `scripts/desktop-apps/<app>.conf`, `.devcontainer/tools.env`, `.devcontainer/devcontainer.json` + `CORE_MOUNTS`, `.devcontainer/sentinel/egress.yaml` | `skills/tool-integration/references/use-case-desktop-gui.md`, `scripts/desktop-apps/openwork.conf` |
+| **New Openbox menu launcher** | `scripts/desktop-apps/openbox-menu.d/<name>.xml` (zero rebuild) | `skills/tool-integration/references/use-case-desktop-gui.md` |
 | **New egress policy rule** | `.devcontainer/sentinel/egress.yaml` | `docs/egress-whitelist-architecture.md` |
 | **New agent skill** | `skills/<skill-name>/SKILL.md` | `skills/sentinel-network-monitor/SKILL.md` |
 
