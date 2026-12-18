@@ -47,7 +47,36 @@ TOOL_DEFS: list[dict[str, Any]] = [
 TOOL_IDS = tuple(t["id"] for t in TOOL_DEFS)
 TOOL_BY_ID = {t["id"]: t for t in TOOL_DEFS}
 
+# The tool-integration skill routes on tool category, so its profile list is
+# derived from the catalog rather than restated in the frontend: a category only
+# appears once a tool declares it, and each profile names the reference module
+# the skill should load. `tests/test_profiles.py` fails if a module is renamed.
+INTEGRATION_PROFILE_DEFS = {
+    "agents": ("coding CLI", "use-case-coding-cli.md"),
+    "gateways": ("AI gateway", "use-case-ai-gateway.md"),
+    "desktop": ("desktop GUI app", "use-case-desktop-gui.md"),
+    "security": ("security launcher", "use-case-security.md"),
+}
+
 PROFILE_PRESETS = load_profiles(pathlib.Path(__file__).resolve().parents[2], TOOL_IDS)
+
+
+def integration_profiles() -> list[dict[str, Any]]:
+    """Integration profiles offered by the panel, in catalog order."""
+    profiles = []
+    for category in dict.fromkeys(t["category"] for t in TOOL_DEFS):
+        label, module = INTEGRATION_PROFILE_DEFS.get(category, (None, None))
+        if not label:
+            continue
+        tools = [t["id"] for t in TOOL_DEFS if t["category"] == category]
+        profiles.append({
+            "id": category,
+            "label": label,
+            "module": "skills/tool-integration/references/" + module,
+            "tools": tools,
+            "tool_count": len(tools),
+        })
+    return profiles
 
 
 def _run(cmd: list[str], *, cwd: pathlib.Path | None = None, timeout: float = 5.0) -> tuple[int, str, str]:
@@ -1148,5 +1177,6 @@ PY
             "ts": int(time.time()),
             "skills": skills,
             "desktop_apps": apps,
+            "profiles": integration_profiles(),
             "workspace_name": self.workspace.name,
         }

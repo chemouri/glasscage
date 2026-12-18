@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from backend.profiles import load_profiles, tool_names
-from backend.collectors import TOOL_IDS
+from backend.collectors import TOOL_IDS, integration_profiles
 from backend.actions import ActionDispatcher, ActionError
 
 
@@ -82,3 +82,22 @@ class ProfileTests(unittest.TestCase):
             with self.assertRaises(ActionError) as exc:
                 action.apply_profile({'preset': 'lean'})
             self.assertEqual(exc.exception.status, 400)
+
+
+class IntegrationProfileTests(unittest.TestCase):
+    """The panel dropdown is derived from the catalog, so it must cover it."""
+
+    def test_profiles_partition_the_tool_catalog(self):
+        profiles = integration_profiles()
+        self.assertEqual([p['id'] for p in profiles], ['agents', 'gateways', 'desktop', 'security'])
+        offered = [t for p in profiles for t in p['tools']]
+        self.assertEqual(sorted(offered), sorted(TOOL_IDS))
+        for p in profiles:
+            self.assertEqual(p['tool_count'], len(p['tools']))
+            self.assertTrue(p['label'])
+
+    def test_every_profile_module_exists(self):
+        repo_root = pathlib.Path(__file__).resolve().parents[2]
+        for p in integration_profiles():
+            self.assertTrue(p['module'].startswith('skills/tool-integration/references/'))
+            self.assertTrue((repo_root / p['module']).is_file(), p['module'])
