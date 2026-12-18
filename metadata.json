@@ -54,9 +54,9 @@
       "description": "Explicit single-port host <-> container bridges bound strictly to 127.0.0.1 or the Docker bridge interface."
     },
     "skills": {
-      "version": "0.3.1",
+      "version": "0.4.0",
       "source": "skills/",
-      "description": "Local agent skills synced via `gcage sync-skills`: glassgate (synced from upstream), sentinel-network-monitor, host-webapp-access, and desktop-ui-tools."
+      "description": "Local agent skills synced via `gcage sync-skills`: glassgate (synced from upstream), sentinel-network-monitor, host-webapp-access, and tool-integration."
     },
     "startup": {
       "version": "0.2.0",

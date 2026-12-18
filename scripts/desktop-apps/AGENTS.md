@@ -1,6 +1,6 @@
 # Desktop Apps & Openbox Menu Conventions
 
-Read `docs/references/desktop-apps.md` and `skills/desktop-ui-tools/SKILL.md` before adding or editing desktop apps here.
+Read `docs/references/desktop-apps.md` before adding or editing desktop apps here; the integration workflow lives in `skills/tool-integration/references/use-case-desktop-gui.md`.
 
 ## Invariants
 
