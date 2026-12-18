@@ -3,6 +3,43 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
+## [Unreleased]
+
+### Added
+
+- **One `tool-integration` skill** for adding an optional tool. It detects the
+  profile (coding CLI, AI gateway, desktop GUI app, security launcher), asks when
+  the request is ambiguous, and routes to a per-profile module plus a shared
+  build / verify / remove checklist. Replaces `desktop-ui-tools`.
+- **Integrate a Tool** card in the control panel `#integrations`, replacing the
+  separate Desktop App, Openbox Menu and AI CLI / Gateway cards. The profile you
+  pick shows only the fields that apply; `/api/integrations` now returns the
+  profile list derived from the tool catalog.
+
+### Changed
+
+- Integration prompts hand the agent the skill, the profile's module and the
+  values entered, instead of restating the checklist.
+- Prompt-builder fields are grouped under headings, at most two per row, with
+  URLs and commands at full width.
+
+### Removed
+
+- `skills/desktop-ui-tools/`: its content already lives in
+  `docs/references/desktop-apps.md` and `scripts/desktop-apps/AGENTS.md`; the
+  Openbox hex-colour quoting rule moved into the docs.
+
+### Fixed
+
+- The panel refreshes after a job ends (e.g. `vpn up`) without a hard reload: a
+  probe that started before the job can no longer refill the cleared cache,
+  out-of-order poll replies are dropped, an ended event stream closes its
+  connection so the browser reconnects and re-reads jobs, and a follow-up
+  refresh catches services that report ready late.
+- Integration prompts no longer reference the nonexistent
+  `PROFILE_FULL_ON` / `PROFILE_LEAN_OFF`; the host-webapp `curl -w` format is no
+  longer split by a literal newline.
+
 ## [0.4.0] - 2026-12-14
 
 ### Security
