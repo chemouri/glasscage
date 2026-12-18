@@ -57,5 +57,12 @@ tmp/
 # Temporary local conveniences and logs
 .convient/
 
+# Waza (skill eval harness) local state: `.waza/evals/` holds the eval suites,
+# `.waza/results|sessions/` their run artifacts, and `.waza-cache/` the result
+# cache. None of it is committed - run `waza check <skill>` for the tracked
+# spec/compliance result, or `waza run .waza/evals/<skill>/eval.yaml` locally.
+.waza/
+.waza-cache/
+
 # Personal / out-of-tree cliproxy plugins (see scripts/cliproxy-ctl.sh)
 .devcontainer/cliproxy/plugins.local/
