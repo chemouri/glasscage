@@ -18,6 +18,7 @@ from backend.collectors import (  # noqa: E402
     load_brand_config,
     parse_app_ports,
     parse_tools_env,
+    SandboxCollector,
 )
 from backend.security import (  # noqa: E402
     COOKIE_NAME,
@@ -319,3 +320,35 @@ class DesktopLinkTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class CollectorCacheTests(unittest.TestCase):
+    """A job's invalidate() must win over a probe that was already running."""
+
+    def test_probe_started_before_invalidate_does_not_repopulate_cache(self):
+        import threading
+        collector = SandboxCollector(pathlib.Path(tempfile.mkdtemp()))
+        started, release = threading.Event(), threading.Event()
+
+        def stale_probe():
+            started.set()
+            release.wait(5)
+            return {"vpn": "down"}
+
+        t = threading.Thread(target=collector._cached, args=("snap", 60, stale_probe))
+        t.start()
+        started.wait(5)
+        collector.invalidate()  # the job finished while the probe was in flight
+        release.set()
+        t.join(5)
+
+        fresh = collector._cached("snap", 60, lambda: {"vpn": "up"})
+        self.assertEqual(fresh, {"vpn": "up"})
+
+    def test_cache_still_serves_hits_without_invalidation(self):
+        collector = SandboxCollector(pathlib.Path(tempfile.mkdtemp()))
+        calls = []
+        probe = lambda: calls.append(1) or len(calls)  # noqa: E731
+        self.assertEqual(collector._cached("k", 60, probe), 1)
+        self.assertEqual(collector._cached("k", 60, probe), 1)
+        self.assertEqual(len(calls), 1)
