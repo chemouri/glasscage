@@ -3,6 +3,34 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
+## [Unreleased]
+
+### Fixed
+
+- **The VPN kill switch no longer blocks egress while the tunnel is up.** The
+  gateway allowlist used to be the `remote` of the alphabetically-first profile
+  in the state dir, so a cached profile for another country guarded an address
+  nobody was using and the `REJECT` ate the live gateway's keepalives - the
+  switch killed the tunnel it was meant to protect. It now permits the gateway
+  openvpn is actually dialling plus the gateways of the connected location
+  (`vpn-ctl.sh __allowlist [location]` prints the result).
+- VPN state no longer follows `$HOME`. `sudo` resets `HOME` to `/root` in this
+  image, so a `sudo vpn-ctl.sh killswitch on` built the chain from a directory
+  with no profiles and no allowlist - rejecting every packet - while the panel
+  read the user's prefs and reported the switch as off. State is pinned to
+  `/home/vscode/.riseup-vpn`.
+- `down`, `switch` and `update` no longer clear the kill switch setting, and the
+  chain is armed before openvpn dials instead of after it connects, so an armed
+  switch no longer rejects the reconnect that would have lifted the block.
+- `VPNKILL6` extends the switch to IPv6 where the container has a v6 uplink,
+  which it previously leaked past.
+- Tunnel DNS is re-asserted when `resolv.conf` stops pointing into the tunnel,
+  and restored only once no tun device is left, so lookups no longer hang with
+  the VPN perfectly healthy.
+- The control panel reports the kill switch from the kernel
+  (`iptables -C OUTPUT -j VPNKILL`) instead of from the preference, and exposes
+  the preference separately.
+
 ## [0.6.0] - 2026-12-19
 
 ### Added

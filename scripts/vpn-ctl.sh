@@ -36,7 +36,16 @@
 # every prompt and reply is still visible in `devc inspect`.
 set -uo pipefail
 
-STATE_DIR="${VPN_STATE_DIR:-$HOME/.riseup-vpn}"
+# NOT $HOME. sudo resets HOME to /root in this image, and both the docs and
+# agents reach for `sudo /workspace/scripts/vpn-ctl.sh ...`, so the script could
+# silently switch to a root-owned state dir with no .ovpn files and its own
+# prefs. That is not cosmetic: the kill switch built its gateway allowlist from
+# "$STATE_DIR"/*.ovpn, found nothing, and rejected every packet including the
+# tunnel's own keepalives - while the panel read the *user's* prefs and showed
+# the switch as off. Pin the state to the container's dev user instead.
+DEV_HOME="${VPN_DEV_HOME:-/home/vscode}"
+[ -d "$DEV_HOME" ] || DEV_HOME="$HOME"
+STATE_DIR="${VPN_STATE_DIR:-$DEV_HOME/.riseup-vpn}"
 SCRATCH_DIR="${VPN_SCRATCH_DIR:-/scratchpad/vpn}"
 LOG_DIR="$SCRATCH_DIR/logs"
 BACKUP_DIR="$SCRATCH_DIR/backup"
@@ -74,6 +83,7 @@ EIP_MAX_AGE_HOURS="${VPN_EIP_MAX_AGE_HOURS:-168}"
 WATCHDOG_INTERVAL="${VPN_WATCHDOG_INTERVAL:-120}"
 
 KILLSWITCH_CHAIN="VPNKILL"
+KILLSWITCH6_CHAIN="VPNKILL6"
 
 info() { echo "[vpn] $*"; }
 warn() { echo "[vpn] WARN: $*" >&2; }
@@ -143,6 +153,16 @@ set_pref() {
 have_tun() { [ -c /dev/net/tun ]; }
 
 have_openvpn() { command -v openvpn >/dev/null 2>&1; }
+
+# An IPv4-only chain leaks: anything holding a global v6 address reaches the
+# internet around it. Mirrored for v6 below, but only where the stack exists -
+# detected rather than assumed, because a container with no global v6 address
+# and no v6 default route has nothing to block and does not need the noise.
+have_ipv6_egress() {
+  command -v ip6tables >/dev/null 2>&1 || return 1
+  ip -6 route show default 2>/dev/null | grep -q . && return 0
+  ip -6 -o addr show scope global 2>/dev/null | grep -q 'inet6'
+}
 
 # One place that explains the pre-rebuild state, used by ensure and status.
 print_inactive_reason() {
@@ -312,9 +332,15 @@ pick_gateway() {
 tunnel_works() {
   local before="${1:-}" now
   now="$(egress_ip)"
-  [ -n "$now" ] && [ "$now" != "unknown" ] || return 1
-  # Same address as before the tunnel means we are not going through it.
-  [ "$before" = "unknown" ] || [ -z "$before" ] || [ "$now" != "$before" ]
+  if [ -n "$now" ] && [ "$now" != "unknown" ]; then
+    # Same address as before the tunnel means we are not going through it.
+    [ "$before" = "unknown" ] || [ -z "$before" ] || [ "$now" != "$before" ]
+    return
+  fi
+  # No echo service answered. That happens when they are wedged for this exit,
+  # not only when the tunnel is dead, so ask the weaker question rather than
+  # tearing down a gateway that may be carrying traffic fine.
+  curl -fsS --max-time 10 -o /dev/null https://example.com 2>/dev/null
 }
 
 # Drop a failed attempt without disturbing anything a retry needs.
@@ -327,7 +353,10 @@ teardown_attempt() {
   local i
   for i in $(seq 1 10); do [ -z "$(tunnel_ip)" ] && break; sleep 1; done
   sudo rm -f "$PID_FILE" 2>/dev/null || true
-  [ -f "$RESOLV_BACKUP" ] && sudo VPN_STATE_DIR="$STATE_DIR" "$DNS_HOOK" down >/dev/null 2>&1
+  # Only restore DNS once the tunnel is really gone: restoring it while a tun
+  # is still up leaves lookups pointed at a resolver the tunnel cannot reach.
+  [ -f "$RESOLV_BACKUP" ] && [ -z "$(tunnel_ip)" ] \
+    && sudo VPN_STATE_DIR="$STATE_DIR" "$DNS_HOOK" down >/dev/null 2>&1
   return 0
 }
 
@@ -391,10 +420,24 @@ is_up() {
 
 tunnel_ip() { ip -4 -o addr show dev tun0 2>/dev/null | awk '{print $4}' | cut -d/ -f1; }
 
+# Which public address does the internet see us from?
+#
+# Several services, on purpose. Cloudflare-fronted endpoints (api.ipify.org,
+# ifconfig.me) stall for some Riseup exits: the connection opens and then not a
+# byte comes back. With only those two, `up` reported "connected but forwards no
+# traffic" and tore down three perfectly healthy gateways - a wedged echo
+# service is not a broken tunnel.
 egress_ip() {
-  curl -fsS --max-time 12 https://api.ipify.org 2>/dev/null \
-    || curl -fsS --max-time 12 https://ifconfig.me/ip 2>/dev/null \
-    || echo "unknown"
+  local url out
+  for url in https://icanhazip.com https://api.ident.me \
+             https://checkip.amazonaws.com https://api.ipify.org https://ifconfig.me/ip; do
+    out="$(curl -fsS --max-time 6 "$url" 2>/dev/null | tr -d '[:space:]')"
+    case "$out" in
+      ""|*[!0-9a-fA-F:.]*) continue ;;
+    esac
+    echo "$out"; return 0
+  done
+  echo "unknown"
 }
 
 current_location() { cat "$STATE_DIR/.connected-location" 2>/dev/null || echo "?"; }
@@ -407,6 +450,11 @@ do_up() {
 
   have_tun || { print_inactive_reason; return 0; }
   have_openvpn || { print_inactive_reason; return 0; }
+
+  # A chain left armed from an earlier session would block the provider calls
+  # below (gateway list, CA, cert). Disarm for the refresh; it is re-applied
+  # before the first dial, so nothing plaintext escapes once we are dialling.
+  killswitch_active && killswitch_clear
 
   refresh_material
   [ -f "$EIP_FILE" ] && [ -f "$CA_FILE" ] && [ -f "$CERT_FILE" ] \
@@ -428,6 +476,12 @@ do_up() {
 
   local before; before="$(egress_ip)"
   echo "$before" > "$STATE_DIR/.egress-before"
+
+  # Arm the chain BEFORE the first dial. With the switch on and the tunnel
+  # down, the handshake is itself "non-tunnel outbound traffic" - so arming
+  # only after a successful connect deadlocks every reconnect: the attempt is
+  # REJECTed by our own rule before it can succeed, forever.
+  [ "$KILLSWITCH" = "1" ] && killswitch_apply "$loc"
 
   # A location has several gateways and any one of them can be dead in a way
   # that still looks connected, so walk them until one actually carries
@@ -470,14 +524,22 @@ do_up() {
   echo "$loc" > "$STATE_DIR/.connected-location"
   # Which gateway carried it, so the banner can name the real one.
   echo "${gw:-}" > "$STATE_DIR/.connected-gateway"
-  [ "$KILLSWITCH" = "1" ] && killswitch_on >/dev/null 2>&1
+  # Re-point the allowlist at the gateway that actually carried it (failover
+  # may have moved on) and leave it armed for the rest of the session.
+  [ "$KILLSWITCH" = "1" ] && killswitch_apply "$loc" >/dev/null 2>&1
+  dns_assert
   start_watchdog
   print_banner
 }
 
+# $1 = keep: a switch/reconnect rather than a disconnect. Enforcement then
+# stays armed across the move (do_up re-points it) so no plaintext packet
+# escapes in the gap, but the KILLSWITCH preference is never rewritten here -
+# clearing it is what made `devc vpn switch Paris` silently cancel protection.
 do_down() {
+  local keep="${1:-}"
   stop_watchdog
-  killswitch_off >/dev/null 2>&1
+  [ "$keep" = "keep" ] || killswitch_clear
   if is_up; then
     sudo kill "$(cat "$PID_FILE" 2>/dev/null)" 2>/dev/null
     local i; for i in $(seq 1 10); do is_up || break; sleep 1; done
@@ -486,16 +548,58 @@ do_down() {
   sudo rm -f "$PID_FILE" 2>/dev/null || true
   rm -f "$STATE_DIR/.connected-location" "$STATE_DIR/.connected-gateway" 2>/dev/null || true
   # openvpn runs --down on a clean exit, but not if it was killed hard. Make
-  # sure DNS is never left pointing into a tunnel that no longer exists.
-  [ -f "$RESOLV_BACKUP" ] && sudo VPN_STATE_DIR="$STATE_DIR" "$DNS_HOOK" down >/dev/null 2>&1
+  # sure DNS is never left pointing into a tunnel that no longer exists - and
+  # never restored while one still does, which is how the LAN resolver got
+  # restored under a live tunnel and every lookup began to hang.
+  [ -f "$RESOLV_BACKUP" ] && [ -z "$(tunnel_ip)" ] \
+    && sudo VPN_STATE_DIR="$STATE_DIR" "$DNS_HOOK" down >/dev/null 2>&1
   return 0
 }
 
 # ------------------------------------------------------------------ killswitch
+#
+# Two things are deliberately kept apart here:
+#
+#   KILLSWITCH_CHAIN     enforcement - the chain that is blocking egress in the
+#                        kernel right now, read back by killswitch_active()
+#   KILLSWITCH pref      intent - the user's promise, which outlives a teardown
+#
+# Conflating them is how the switch once came back "off": do_down called
+# killswitch_off, which rewrote the preference, so `switch`, `update` and every
+# watchdog reconnect silently cancelled protection - and readers that trusted
+# the preference reported "off" while the kernel was rejecting packets.
 
-killswitch_on() {
-  have_tun || { info "nothing to protect - the VPN is inactive in this container"; return 0; }
-  local gw; gw="$(awk '/^remote /{print $2; exit}' "$STATE_DIR"/*.ovpn 2>/dev/null | head -1)"
+# Every address this tunnel may legitimately dial, and nothing else.
+#
+# The allowlist used to be the first `remote` of the alphabetically-first
+# profile in the state dir. `switch` leaves the old profile behind, so with
+# Amsterdam.ovpn and Paris.ovpn both cached that permitted Amsterdam while the
+# session ran on Paris: the rule guarded an address nobody was using, the
+# REJECT ate the live gateway's keepalives, and the tunnel died seconds after
+# the switch was armed. Permitting every cached profile is the other wrong
+# answer - it opens plaintext egress to countries you are not using, which is
+# the exact hole this chain exists to close.
+gateway_allowlist() {
+  local loc="${1:-}" cfg
+  [ -n "$loc" ] || loc="$(current_location)"
+  if [ "$loc" = "?" ]; then load_prefs; loc="$LOCATION"; fi
+  # 1. The profile openvpn is actually running with, read from its own argv -
+  #    the one source that cannot go stale while a session is up.
+  cfg="$(ps -eo args= 2>/dev/null | sed -n 's|^openvpn --config \(.*\.ovpn\).*|\1|p' | head -1)"
+  if [ -n "$cfg" ] && [ -f "$cfg" ]; then awk '/^remote /{print $2}' "$cfg"; fi
+  # 2. The profile for the location we believe we are on.
+  awk '/^remote /{print $2}' "$STATE_DIR/${loc// /_}.ovpn" 2>/dev/null
+  # 3. Every gateway of that location: a reconnect rotates by day and fails
+  #    over to a sibling, and that dial happens while the chain is armed.
+  jq -r --arg l "$loc" '.gateways[] | select(.location == $l) | .ip_address' "$EIP_FILE" 2>/dev/null
+  return 0
+}
+
+killswitch_apply() {
+  local loc="${1:-}" gw
+  # Nothing to protect before the rebuild that adds /dev/net/tun: there is no
+  # tunnel to permit, so arming would just block the sandbox outright.
+  have_tun || return 0
   sudo iptables -N "$KILLSWITCH_CHAIN" 2>/dev/null || true
   sudo iptables -F "$KILLSWITCH_CHAIN"
   sudo iptables -A "$KILLSWITCH_CHAIN" -o lo -j RETURN
@@ -503,23 +607,98 @@ killswitch_on() {
   # The docker bridge stays open, or the published ports and every `devc
   # forward` relay would die along with the tunnel.
   sudo iptables -A "$KILLSWITCH_CHAIN" -d 172.16.0.0/12 -j RETURN
-  [ -n "$gw" ] && sudo iptables -A "$KILLSWITCH_CHAIN" -d "$gw" -j RETURN
+  for gw in $(gateway_allowlist "$loc" | sort -u); do
+    sudo iptables -A "$KILLSWITCH_CHAIN" -d "$gw" -j RETURN
+  done
   sudo iptables -A "$KILLSWITCH_CHAIN" -j REJECT --reject-with icmp-net-unreachable
   sudo iptables -C OUTPUT -j "$KILLSWITCH_CHAIN" 2>/dev/null \
     || sudo iptables -A OUTPUT -j "$KILLSWITCH_CHAIN"
+  killswitch_apply6 "$loc"
+}
+
+killswitch_apply6() {
+  have_ipv6_egress || { killswitch_clear6; return 0; }
+  sudo ip6tables -N "$KILLSWITCH6_CHAIN" 2>/dev/null || true
+  sudo ip6tables -F "$KILLSWITCH6_CHAIN"
+  sudo ip6tables -A "$KILLSWITCH6_CHAIN" -o lo -j RETURN
+  sudo ip6tables -A "$KILLSWITCH6_CHAIN" -o tun+ -j RETURN
+  # A v6 uplink normally carries an fd00::/8 bridge subnet rather than docker's
+  # 172.16/12, so keep the unique-local and link-local ranges reachable - the
+  # same bridge exemption as above, in the other stack. Multicast stays open
+  # too: neighbour discovery and router solicitation use ff02::/16, and
+  # blocking them costs the interface its v6 connectivity rather than a leak.
+  sudo ip6tables -A "$KILLSWITCH6_CHAIN" -d fc00::/7 -j RETURN
+  sudo ip6tables -A "$KILLSWITCH6_CHAIN" -d fe80::/10 -j RETURN
+  sudo ip6tables -A "$KILLSWITCH6_CHAIN" -d ff00::/8 -j RETURN
+  sudo ip6tables -A "$KILLSWITCH6_CHAIN" -j REJECT --reject-with icmp6-adm-prohibited
+  sudo ip6tables -C OUTPUT -j "$KILLSWITCH6_CHAIN" 2>/dev/null \
+    || sudo ip6tables -A OUTPUT -j "$KILLSWITCH6_CHAIN"
+}
+
+killswitch_clear() {
+  sudo iptables -D OUTPUT -j "$KILLSWITCH_CHAIN" 2>/dev/null || true
+  sudo iptables -F "$KILLSWITCH_CHAIN" 2>/dev/null || true
+  sudo iptables -X "$KILLSWITCH_CHAIN" 2>/dev/null || true
+  killswitch_clear6
+  return 0
+}
+
+killswitch_clear6() {
+  sudo ip6tables -D OUTPUT -j "$KILLSWITCH6_CHAIN" 2>/dev/null || true
+  sudo ip6tables -F "$KILLSWITCH6_CHAIN" 2>/dev/null || true
+  sudo ip6tables -X "$KILLSWITCH6_CHAIN" 2>/dev/null || true
+  return 0
+}
+
+killswitch_on() {
   set_pref KILLSWITCH 1
+  if ! have_tun; then
+    info "nothing to protect - the VPN is inactive in this container"
+    return 0
+  fi
+  killswitch_apply "${1:-}"
   info "kill switch ON - egress is blocked whenever the tunnel is down"
 }
 
 killswitch_off() {
-  sudo iptables -D OUTPUT -j "$KILLSWITCH_CHAIN" 2>/dev/null || true
-  sudo iptables -F "$KILLSWITCH_CHAIN" 2>/dev/null || true
-  sudo iptables -X "$KILLSWITCH_CHAIN" 2>/dev/null || true
+  killswitch_clear
   set_pref KILLSWITCH 0
-  return 0
+  info "kill switch OFF - egress follows the normal route again"
 }
 
 killswitch_active() { sudo iptables -C OUTPUT -j "$KILLSWITCH_CHAIN" 2>/dev/null; }
+
+# ----------------------------------------------------------------------- dns
+
+# Is /etc/resolv.conf pointing somewhere the tunnel can actually reach?
+dns_points_into_tunnel() {
+  local ns
+  for ns in $(awk '/^nameserver/{print $2}' /etc/resolv.conf 2>/dev/null); do
+    case "$(ip route get "$ns" 2>/dev/null | head -1)" in
+      *" dev tun"*) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# Re-assert tunnel DNS when the tunnel is up but resolv.conf is not.
+#
+# The up hook swaps resolv.conf, but a teardown that ran while a tunnel was
+# still up restored the container's own resolvers - the LAN router - and
+# nothing put the tunnel's back on the next connect. Lookups then hang with the
+# tunnel perfectly healthy, which is what "the VPN is up but I have no egress"
+# looks like from the inside; with the switch armed they are rejected as well.
+dns_assert() {
+  local peer dns
+  [ -n "$(tunnel_ip)" ] || return 0
+  dns_points_into_tunnel && return 0
+  # The gateway's own tun address answers DNS; the fallbacks cover a gateway
+  # that pushes none (see vpn-dns.sh).
+  peer="$(ip route get 1.1.1.1 2>/dev/null | sed -n 's/.* via \([0-9.]*\) .*/\1/p' | head -1)"
+  dns="${peer:+$peer }9.9.9.9 149.112.112.112"
+  sudo VPN_STATE_DIR="$STATE_DIR" VPN_FALLBACK_DNS="$dns" "$DNS_HOOK" up >/dev/null 2>&1
+  info "DNS re-pointed into the tunnel: $dns"
+}
 
 # ------------------------------------------------------------------- watchdog
 
@@ -551,13 +730,22 @@ cmd_watchdog() {
   echo $$ > "$WATCHDOG_PID_FILE"
   trap 'rm -f "$WATCHDOG_PID_FILE"' EXIT
   while sleep "$WATCHDOG_INTERVAL"; do
+    load_prefs
     do_backup >/dev/null 2>&1 || true
     cert_needs_renewal && fetch_cert >/dev/null 2>&1
+    # The preference is the promise, the chain is the enforcement. If they have
+    # drifted apart - a rebuild, a `killswitch off` from another shell, a
+    # container restart - put the chain back.
+    if [ "$KILLSWITCH" = "1" ] && ! killswitch_active; then
+      killswitch_apply "$(current_location)" >/dev/null 2>&1 || true
+    fi
     # Reconnect only if we believe we should be connected: a deliberate
     # `devc vpn down` clears .connected-location, and must stay down.
     if [ -f "$STATE_DIR/.connected-location" ] && ! is_up; then
       echo "[$(date -Is)] tunnel down - reconnecting" >> "$LOG_FILE"
       do_up "$(current_location)" >/dev/null 2>&1 || true
+    elif is_up; then
+      dns_assert >/dev/null 2>&1 || true
     fi
   done
 }
@@ -655,6 +843,12 @@ cmd_status() {
   fi
   info "provider : $PROVIDER_NAME  <$PROVIDER_API>"
   info "default  : $LOCATION      autostart: $([ "$AUTOSTART" = 1 ] && echo ON || echo OFF)   kill switch: $(killswitch_active && echo ACTIVE || echo off)"
+  # Enforcement and intent are printed apart on purpose: a teardown disarms the
+  # chain but keeps the promise, so the next connect re-arms it. Reporting only
+  # one of them is how a blocking chain once read as "off".
+  if [ "$KILLSWITCH" = "1" ]; then
+    info "kill switch pref: ON - re-armed on the next connect   gateway allowlist: $(gateway_allowlist | sort -u | tr '\n' ' ')"
+  fi
   info "cert     : valid until $(cert_expiry_human) (auto-renews under ${CERT_RENEW_DAYS}d)"
   info "gateways : $(location_count) locations cached in $EIP_FILE"
   info "logs     : $LOG_FILE"
@@ -685,7 +879,12 @@ cmd_switch() {
   set_pref LOCATION "$loc"
   info "default location is now $loc"
   have_tun && have_openvpn || { print_inactive_reason; return 0; }
-  do_down
+  # Re-point the armed chain at the target's gateways before the old tunnel
+  # goes down: do_up then dials the new gateway through a chain that already
+  # permits it, and no plaintext packet slips out in the gap between them.
+  load_prefs
+  [ "$KILLSWITCH" = "1" ] && killswitch_apply "$loc"
+  do_down keep
   do_up "$loc"
 }
 
@@ -741,7 +940,7 @@ cmd_update() {
   info "refreshing gateway list, CA and client certificate from $PROVIDER_API ..."
   refresh_material 1
   info "cert valid until $(cert_expiry_human); $(location_count) locations cached"
-  is_up && { info "reconnecting so the new material is used"; local l; l="$(current_location)"; do_down; do_up "$l"; }
+  is_up && { info "reconnecting so the new material is used"; local l; l="$(current_location)"; do_down keep; do_up "$l"; }
   return 0
 }
 
@@ -764,6 +963,9 @@ Usage: vpn-ctl.sh <command>
   logs [sub]      list | tail [n] | last | dir | clean
   autostart on|off
   killswitch on|off|status
+                  Block non-tunnel egress. The setting is remembered through
+                  'down' and 'switch' and re-armed on the next connect; only
+                  an explicit 'killswitch off' turns it off for good.
   ip              Print the current egress IP.
   backup|restore  Snapshot prefs + certs to $BACKUP_DIR, or push them back.
 
@@ -792,12 +994,17 @@ case "${1:-status}" in
   killswitch)
     case "${2:-status}" in
       on)  killswitch_on ;;
-      off) killswitch_off; info "kill switch OFF" ;;
-      *)   info "kill switch is $(killswitch_active && echo ACTIVE || echo off)" ;;
+      off) killswitch_off ;;
+      *)   load_prefs
+           info "kill switch is $(killswitch_active && echo ACTIVE || echo off)   pref: $([ "$KILLSWITCH" = 1 ] && echo on || echo off)"
+           killswitch_active && info "allowed: lo tun+ 172.16.0.0/12 $(gateway_allowlist | sort -u | tr '\n' ' ')" ;;
     esac ;;
   backup)  info "backed up $(do_backup) changed file(s) to $BACKUP_DIR" ;;
   restore) info "restored $(do_restore 1) file(s) from $BACKUP_DIR" ;;
   __watchdog) cmd_watchdog ;;
+  # Internal: what the chain would permit, for debugging and for the guard test
+  # that keeps the retired alphabetical-glob allowlist from coming back.
+  __allowlist) shift 2>/dev/null || true; gateway_allowlist "${1:-}" | sort -u ;;
   -h|--help|help) usage ;;
   *) err "unknown command: $1"; usage; exit 1 ;;
 esac
