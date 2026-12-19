@@ -175,3 +175,107 @@ class SecurityRuntimeTests(unittest.TestCase):
             self.assertFalse(payload['scan_ready'])
             self.assertTrue(payload['host_docker_socket'])
             self.assertFalse(payload['network_isolated'])
+
+
+class OpenHackPluginTests(unittest.TestCase):
+    def test_openhack_pin_matches_release_layout(self):
+        plugin = module.plugins()['openhack']
+        self.assertEqual(plugin['version'], '2.1.1')
+        for arch, suffix in (('x86_64', 'x64'), ('aarch64', 'arm64')):
+            art = plugin['architectures'][arch]
+            self.assertEqual(art['artifact'], f'openhack-2.1.1-linux-{suffix}.tar.gz')
+            self.assertEqual(art['member'], f'openhack-2.1.1-linux-{suffix}/openhack')
+            self.assertRegex(art['sha256'], r'^[0-9a-f]{64}$')
+        self.assertIn('2.1.1', plugin['release_base'])
+        self.assertTrue(plugin['passthrough_scan'])
+        self.assertEqual(plugin['env']['OPENHACK_TELEMETRY'], 'off')
+        self.assertEqual(plugin['env']['OPENHACK_NO_UPDATE_CHECK'], '1')
+
+    def test_free_port_is_probed_not_hardcoded(self):
+        ports = {module._free_port() for _ in range(5)}
+        self.assertTrue(all(p >= 1024 for p in ports))
+        self.assertNotIn(6969, ports)
+
+    def test_ui_port_is_persisted_and_reused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = module.Runtime(pathlib.Path(tmp), module.plugins()['openhack'])
+            with patch.object(module, '_container_state', return_value=None):
+                first = runtime.ui_port()
+                self.assertEqual(runtime.ui_port(), first)
+            self.assertEqual(int((runtime.root / 'ui.port').read_text()), first)
+            self.assertEqual(runtime.ui_url(), f'http://127.0.0.1:{first}/')
+
+    def test_ui_port_reprobed_when_saved_port_is_taken(self):
+        import socket
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = module.Runtime(pathlib.Path(tmp), module.plugins()['openhack'])
+            with socket.socket() as busy:
+                busy.bind(('127.0.0.1', 0))
+                busy.listen(1)
+                taken = busy.getsockname()[1]
+                (runtime.root / 'ui.port').write_text(f'{taken}\n')
+                with patch.object(module, '_container_state', return_value=None):
+                    self.assertNotEqual(runtime.ui_port(), taken)
+
+    def test_published_port_is_loopback_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = module.Runtime(pathlib.Path(tmp), module.plugins()['openhack'])
+            calls = []
+            with patch.object(module, '_container_state', return_value=None):
+                with patch.object(module, '_run', side_effect=lambda a, **k: calls.append(a) or ''):
+                    runtime._ensure_ui_sidecar(41234)
+            run = next(c for c in calls if c[:3] == ['docker', 'run', '-d'])
+            self.assertIn('127.0.0.1:41234:41234', run)
+            self.assertFalse(any(a.startswith('0.0.0.0') for a in run))
+
+    def test_docker_shim_routes_unnetworked_runs_and_leaves_named_networks(self):
+        shim = module.DOCKER_SHIM
+        self.assertIn('--network "$NET" --dns "$ROUTER"', shim)
+        self.assertIn('if has_net "$@"; then exec "$REAL" run "$@"; fi', shim)
+        self.assertIn('if has_net "$@"; then exec "$REAL" create "$@"; fi', shim)
+        self.assertIn(module.HELPER_IMAGE, shim)
+        self.assertIn(module.ROUTER_IP, shim)
+        self.assertIn('/usr/local/bin/docker.real', shim)
+        self.assertIn('/usr/bin/docker', shim)
+
+    def test_openhack_is_vendored_with_preflight_hosts(self):
+        plugin = module.plugins()['openhack']
+        self.assertEqual(plugin['update']['policy'], 'vendored')
+        for host in ('github.com', 'ghcr.io', 'registry-1.docker.io', 'api.openai.com'):
+            self.assertIn(host, plugin['router_allow'])
+
+    def test_engine_patches_match_pin_and_anchors_are_unique(self):
+        plugin = module.plugins()['openhack']
+        spec = json.loads((module.ROOT / plugin['engine']['patches']).read_text())
+        self.assertEqual(spec['engine_version'], plugin['version'])
+        self.assertEqual({e['file'] for e in spec['edits']}, {'docker/runner.Dockerfile', 'docker/agent.Dockerfile'})
+        self.assertTrue(all(e['where'] in ('before', 'after') and e['anchor'].endswith('\n') for e in spec['edits']))
+
+    def test_image_tag_is_content_hash_of_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = module.Runtime(pathlib.Path(tmp), module.plugins()['openhack'])
+            root = pathlib.Path(tmp) / 'eng'
+            (root / 'docker').mkdir(parents=True)
+            (root / 'docker/agent.Dockerfile').write_text('FROM x\n')
+            first = runtime.image_tag(root, ('docker/agent.Dockerfile',))
+            self.assertRegex(first, r'^[0-9a-f]{12}$')
+            (root / 'docker/agent.Dockerfile').write_text('FROM y\n')
+            self.assertNotEqual(first, runtime.image_tag(root, ('docker/agent.Dockerfile',)))
+
+    def test_allow_many_adds_once_and_rejects_bad_hosts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rm = module.RouterManager(pathlib.Path(tmp))
+            with patch.object(module, '_container_state', return_value=None):
+                self.assertEqual(rm.allow_many(['a.example', 'b.example']), ['a.example', 'b.example'])
+                self.assertEqual(rm.allow_many(['a.example']), [])
+                with self.assertRaises(ValueError):
+                    rm.allow_many(['x; rm -rf /'])
+
+    def test_update_refuses_without_confirm_and_keeps_pin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plugin = dict(module.plugins()['openhack'])
+            runtime = module.Runtime(pathlib.Path(tmp), plugin)
+            before = runtime.plugin_file().read_text()
+            with patch.object(runtime, 'latest_release', return_value={'tag': 'v9.9.9', 'version': '9.9.9'}):
+                runtime.update(confirm=False)
+            self.assertEqual(runtime.plugin_file().read_text(), before)

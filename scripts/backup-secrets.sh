@@ -22,7 +22,7 @@ if [ -z "$CONTAINER" ]; then
 fi
 echo "[*] Using container: $CONTAINER"
 
-mkdir -p "$SECRETS_DIR"/{claude,multica,antigravity,cliproxy,omniroute,aistudio2api,geminiweb,kimi,grok,kiro,vibe,cursor,trae-ide,openwork,qoder-cli,qoder-ide,t3-code,strix,decepticon,vpn,devin}
+mkdir -p "$SECRETS_DIR"/{claude,multica,antigravity,cliproxy,omniroute,aistudio2api,geminiweb,kimi,grok,kiro,vibe,cursor,trae-ide,openwork,qoder-cli,qoder-ide,t3-code,strix,decepticon,openhack,vpn,devin}
 
 STAGE_DIRS=()
 cleanup_stages() {

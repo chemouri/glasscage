@@ -502,6 +502,35 @@ services:
     blocked_domains: []
       # Anything else (telemetry, unknown SaaS) is blocked while enforcing
 
+
+  - name: "openhack"
+    enabled: true
+    description: "OpenHack AI scanner/pentest harness (openhack) fail-closed egress policy (LLM providers + release check + Docker registries; telemetry and hosted account hosts blocked). The operator container's own policy is the router allowlist - see docs/references/openhack.md"
+    match:
+      processes:
+        - "openhack"
+    allowed_domains:
+      # Model providers OpenHack can use (OpenAI, Anthropic; Morph/custom endpoints are added per setup)
+      - "api.openai.com"
+      - "api.anthropic.com"
+      # Release pin check + update download (gcage openhack update)
+      - "github.com"
+      - "api.github.com"
+      - "objects.githubusercontent.com"
+      - "release-assets.githubusercontent.com"
+      # Pentest engine / sandbox / proxy images
+      - "ghcr.io"
+      - "registry-1.docker.io"
+      - "auth.docker.io"
+      - "production.cloudflare.docker.com"
+      - "index.docker.io"
+    blocked_domains:
+      # Anonymous install/update event and optional hosted sign-in (OPENHACK_ACCOUNT=1)
+      - "install.openhack.com"
+      - "openhack.com"
+      - "*.openhack.com"
+      - "inbox.openhack.com"
+
   - name: "devin"
     enabled: true
     description: "Devin CLI fail-closed egress policy (model API allowed, telemetry & analytics blocked)"

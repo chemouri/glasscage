@@ -23,7 +23,9 @@ import pathlib
 import platform
 import re
 import secrets
+import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
@@ -47,6 +49,13 @@ allowed_domains:
 blocked_domains: []
 services: []
 """
+HELPER_IMAGE = 'gcage-sec-helper:1'
+# The `docker` wrapper installed in dashboard-tool operator containers (and, via
+# the engine patch, in OpenHack's runner image): scripts/security-tools/openhack/
+# gcage-docker-shim. Containers started without an explicit --network land on
+# gcage-sec-net behind the router.
+SHIM_FILE = ROOT / 'scripts/security-tools/openhack/gcage-docker-shim'
+DOCKER_SHIM = SHIM_FILE.read_text()
 DEFAULT_ROUTER_CONFIG = """proxy_bind: 0.0.0.0
 ui_bind: 0.0.0.0
 ui_port: 8090
@@ -92,6 +101,47 @@ def _container_state(name: str) -> dict | None:
         return items[0] if items else None
     except json.JSONDecodeError:
         return None
+
+
+def _step(msg: str) -> None:
+    print(f'[security-tool] {msg}', flush=True)
+
+
+def _free_port(exclude: tuple[int, ...] = ()) -> int:
+    """Ask the kernel for a free loopback port. Never a hardcoded default: the
+    result is persisted per tool (see Runtime.ui_port) and printed by status."""
+    for _ in range(50):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(('127.0.0.1', 0))
+            port = s.getsockname()[1]
+        if port >= 1024 and port not in exclude:
+            return port
+    raise RuntimeError('Could not find a free loopback port')
+
+
+def _port_is_free(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind(('127.0.0.1', port))
+        except OSError:
+            return False
+    return True
+
+
+def _http_json(url: str, timeout: int = 3) -> dict | None:
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            return json.loads(resp.read().decode())
+    except Exception:
+        return None
+
+
+def _sha256_of(path: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    with path.open('rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def _ensure_sec_network() -> None:
@@ -239,6 +289,28 @@ class RouterManager:
             'recent_flows': flows_count,
         }
 
+    def allow_many(self, domains: list[str]) -> list[str]:
+        """Add several domains to the router allowlist with ONE router restart.
+        Returns the domains that were newly added."""
+        self._ensure_configs()
+        pol = self.root / 'egress.yaml'
+        txt = pol.read_text()
+        added = []
+        for domain in domains:
+            domain = domain.strip()
+            if not re.fullmatch(r'[A-Za-z0-9.*_:-]+', domain):
+                raise ValueError(f'Invalid domain: {domain}')
+            if f'  - {domain}\n' in txt or domain in added:
+                continue
+            added.append(domain)
+        if added:
+            block = ''.join(f'  - {d}\n' for d in added)
+            pol.write_text(txt.replace('allowed_domains:\n', 'allowed_domains:\n' + block, 1))
+            if _container_state(ROUTER_NAME):
+                _run(['docker', 'restart', ROUTER_NAME], capture=True)
+                self.wait_ready()
+        return added
+
     def command(self, action: str, extra: list[str]) -> None:
         if action == 'status':
             print(json.dumps(self.status(), indent=2))
@@ -246,10 +318,10 @@ class RouterManager:
             self.ensure()
             print(json.dumps(self.status(), indent=2))
         elif action == 'stop':
-            _run(['docker', 'stop', '--time', '15', ROUTER_NAME], check=False)
+            _run(['docker', 'stop', '--timeout', '15', ROUTER_NAME], check=False)
             print(f'[security-router] Stopped {ROUTER_NAME} (fail-closed: {SEC_NETWORK} has no internet route).')
         elif action == 'restart':
-            _run(['docker', 'restart', ROUTER_NAME])
+            _run(['docker', 'restart', ROUTER_NAME], capture=True)
             self.wait_ready()
             print(json.dumps(self.status(), indent=2))
         elif action == 'url':
@@ -287,7 +359,7 @@ class RouterManager:
                 txt = txt.replace('allowed_domains:\n', f'allowed_domains:\n  - {domain}\n', 1)
                 pol.write_text(txt)
                 if _container_state(ROUTER_NAME):
-                    _run(['docker', 'restart', ROUTER_NAME])
+                    _run(['docker', 'restart', ROUTER_NAME], capture=True)
                     self.wait_ready()
             print(f'[security-router] Allowed domain: {domain}')
         elif action == 'dispose':
@@ -412,19 +484,30 @@ class Runtime:
         _run(['docker', 'network', 'connect', SEC_NETWORK, self.name])
         _run(['docker', 'exec', self.name, 'bash', '-c',
               'DEBIAN_FRONTEND=noninteractive apt-get update -qq && '
-              'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends docker.io docker-compose-v2 ca-certificates curl socat iproute2 >/dev/null'])
+              'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends docker.io docker-compose-v2 docker-buildx ca-certificates curl socat iproute2 >/dev/null'])
         sock_gid = _run(['stat', '-c', '%g', '/var/run/docker.sock'], capture=True)
         _run(['docker', 'exec', self.name, 'groupadd', '-f', '-g', sock_gid, 'hostdocker'])
+        # Dashboard tools keep their state on the host filesystem: run as the host
+        # uid (-o: the image's own 'ubuntu' user may already hold it) so the host
+        # user and the devcontainer's secrets backup can still read and write it.
+        uid_flags = f'-o -u {os.getuid()} ' if self.plugin.get('ui') else ''
         _run(['docker', 'exec', self.name, 'bash', '-c',
-              f'id securitytool >/dev/null 2>&1 || useradd -m -d {guest_home} -s /bin/bash -G hostdocker securitytool'])
+              f'id securitytool >/dev/null 2>&1 || useradd -m -d {guest_home} -s /bin/bash {uid_flags}-G hostdocker securitytool'])
         _run(['docker', 'exec', self.name, 'chown', '-R', 'securitytool:securitytool', guest_home])
         self._isolate_to_router_network()
 
         if self.plugin['id'] == 'decepticon':
             self._ensure_decepticon_env()
 
+        if self.plugin.get('router_allow'):
+            self.preflight()
+        if self.plugin.get('ui'):
+            self._configure_dashboard_tool()
+            self.start_ui()
         self.command('version')
         print(f'[security-tool] Provisioned {self.name}. Router UI: http://127.0.0.1:{ROUTER_UI_PORT}/', flush=True)
+        if self.plugin.get('ui'):
+            print(f'[security-tool] {self.plugin["label"]} dashboard: {self.ui_url()}', flush=True)
 
     def _isolate_to_router_network(self) -> None:
         """Disconnect default bridge and force default route + DNS through gcage-sec-router."""
@@ -632,6 +715,518 @@ class Runtime:
         t.start()
         return t
 
+    # ---- dashboard tools (OpenHack): UI port, relay, sidecar, lifecycle ----
+
+    @property
+    def ui_name(self) -> str:
+        return self.name + '-ui'
+
+    @property
+    def state_dir(self) -> pathlib.Path:
+        return self.root / '.openhack'
+
+    def _exec(self, args: list[str], *, user: str = 'securitytool', capture: bool = False,
+              check: bool = True, timeout: int = 120) -> str:
+        guest_home = str(self.root)
+        env = ['-e', f'HOME={guest_home}', '-e', f'OPENHACK_HOME={self.state_dir}']
+        for k, v in (self.plugin.get('env') or {}).items():
+            env += ['-e', f'{k}={v}']
+        return _run(['docker', 'exec', '-u', user, '-w', guest_home, *env, self.name, *args],
+                    capture=capture, check=check, timeout=timeout)
+
+    def ui_port(self) -> int:
+        """The host loopback port of the dashboard, probed once and persisted.
+
+        OpenHack rejects any request whose Host header is not its own
+        127.0.0.1:<port>, so the same number is used inside the operator
+        container, on the sidecar and on the host. A persisted port is kept
+        while our sidecar publishes it or it is still free; otherwise a new
+        free one is probed."""
+        port_file = self.root / 'ui.port'
+        saved = 0
+        try:
+            saved = int(port_file.read_text().strip())
+        except (OSError, ValueError):
+            pass
+        info = _container_state(self.ui_name)
+        if info and saved:
+            binding = (info.get('HostConfig', {}).get('PortBindings') or {}).get(f'{saved}/tcp')
+            if binding:
+                return saved
+        if saved and _port_is_free(saved):
+            return saved
+        port = _free_port()
+        port_file.write_text(f'{port}\n')
+        return port
+
+    def ui_url(self) -> str:
+        return f'http://127.0.0.1:{self.ui_port()}/'
+
+    def ui_healthy(self) -> bool:
+        ui = self.plugin.get('ui') or {}
+        data = _http_json(f'http://127.0.0.1:{self.ui_port()}{ui.get("health_path", "/")}', timeout=3)
+        return bool(data and data.get('app') == ui.get('health_app', data.get('app')))
+
+    def _configure_dashboard_tool(self) -> None:
+        """Keep the reviewed pin: no self-update, no telemetry, saved port."""
+        port = self.ui_port()
+        self._ensure_pentest_docker()
+        self._exec(['mkdir', '-p', str(self.state_dir), str(self.root / 'projects'), str(self.root / 'logs')])
+        for key, val in (('telemetry', 'off'), ('updateCheck', 'off'), ('port', str(port))):
+            self._exec([self.plugin['guest_binary'], 'config', 'set', key, val], capture=True, check=False)
+
+    def _ensure_pentest_docker(self) -> None:
+        """Make the operator's docker CLI usable for pentests and routed.
+
+        - docker-buildx: OpenHack builds its images with `docker build --progress`,
+          which the distro docker.io CLI rejects without the buildx plugin. The
+          operator has no internet, so a throwaway container downloads the deb.
+        - the `docker` shim and helper image (see DOCKER_SHIM) that keep pentest
+          containers behind gcage-sec-router.
+        """
+        res = subprocess.run(['docker', 'exec', self.name, 'docker', 'buildx', 'version'],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if res.returncode != 0:
+            print('[security-tool] Installing docker-buildx in the operator (deb fetched by a throwaway container; the operator stays isolated)...', flush=True)
+            import tempfile
+            with tempfile.TemporaryDirectory() as tmp:
+                os.chmod(tmp, 0o777)
+                _run(['docker', 'run', '--rm', '-v', f'{tmp}:/out', 'ubuntu:26.04', 'bash', '-c',
+                      'cd /out && apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get download -qq docker-buildx'],
+                     timeout=300)
+                debs = sorted(pathlib.Path(tmp).glob('docker-buildx*.deb'))
+                if not debs:
+                    raise RuntimeError('docker-buildx package download failed')
+                _run(['docker', 'cp', str(debs[0]), f'{self.name}:/tmp/docker-buildx.deb'])
+            _run(['docker', 'exec', '-u', '0', self.name, 'bash', '-c',
+                  'dpkg -i /tmp/docker-buildx.deb >/dev/null && rm -f /tmp/docker-buildx.deb'])
+        if subprocess.run(['docker', 'image', 'inspect', HELPER_IMAGE],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+            print(f'[security-tool] Building {HELPER_IMAGE} (iproute2 for routing pentest containers)...', flush=True)
+            subprocess.run(['docker', 'build', '-q', '-t', HELPER_IMAGE, '-'], check=True, text=True, timeout=300,
+                           input='FROM ubuntu:26.04\nRUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive '
+                                 'apt-get install -y -qq --no-install-recommends iproute2 >/dev/null && '
+                                 'rm -rf /var/lib/apt/lists/*\n', stdout=subprocess.DEVNULL)
+        _run(['docker', 'exec', '-u', '0', '-e', f'SHIM={DOCKER_SHIM}', self.name, 'bash', '-c',
+              'printf "%s" "$SHIM" > /usr/local/bin/docker.new && chmod 0755 /usr/local/bin/docker.new && '
+              'mv /usr/local/bin/docker.new /usr/local/bin/docker'])
+
+    def _operator_sec_ip(self) -> str:
+        info = _container_state(self.name) or {}
+        return ((info.get('NetworkSettings', {}).get('Networks') or {}).get(SEC_NETWORK) or {}).get('IPAddress', '')
+
+    def _tcp_open_in_operator(self, host: str, port: int) -> bool:
+        res = subprocess.run(['docker', 'exec', self.name, 'bash', '-c', f'exec 3<>/dev/tcp/{host}/{port}'],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return res.returncode == 0
+
+    def _ensure_ui_sidecar(self, port: int) -> None:
+        """The operator container sits on an --internal network with no host NAT, so
+        it cannot publish a port. A small dual-homed relay does: it publishes
+        127.0.0.1:<port> (host loopback only) and forwards to the operator by name."""
+        name = self.ui_name
+        info = _container_state(name)
+        if info:
+            if info['Config']['Labels'].get('gcage.security-owner') != self.owner:
+                raise RuntimeError('UI relay ownership mismatch; refusing to manage it')
+            bound = ((info.get('HostConfig', {}).get('PortBindings') or {}).get(f'{port}/tcp') or [{}])[0].get('HostPort')
+            if bound == str(port):
+                if not info['State'].get('Running'):
+                    _run(['docker', 'start', name], capture=True)
+                nets = (info.get('NetworkSettings', {}).get('Networks') or {})
+                if SEC_NETWORK not in nets:
+                    _run(['docker', 'network', 'connect', SEC_NETWORK, name], check=False)
+                return
+            _run(['docker', 'rm', '-f', name], capture=True)
+        script = (
+            'set -e; command -v socat >/dev/null 2>&1 || '
+            '(DEBIAN_FRONTEND=noninteractive apt-get update -qq && '
+            'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends socat >/dev/null); '
+            f'exec socat TCP-LISTEN:{port},fork,reuseaddr TCP:{self.name}:{port}'
+        )
+        _run([
+            'docker', 'run', '-d', '--name', name,
+            '--label', f'gcage.security-owner={self.owner}',
+            '--restart', 'unless-stopped',
+            '-p', f'127.0.0.1:{port}:{port}',
+            'ubuntu:26.04', 'bash', '-c', script,
+        ])
+        _run(['docker', 'network', 'connect', SEC_NETWORK, name])
+
+    def start_ui(self) -> None:
+        """Idempotently bring up dashboard, in-container relay and host relay."""
+        port = self.ui_port()
+        guest = self.plugin['guest_binary']
+        if not self._tcp_open_in_operator('127.0.0.1', port):
+            patched = bool(self.engine_env())
+            _step(f'Starting the dashboard on 127.0.0.1:{port} ({"patched, router-aware engine" if patched else "stock engine: run build-images"})...')
+            self._exec([guest, 'config', 'set', 'port', str(port)], capture=True, check=False)
+            envs = ''.join(f'{e.split("=", 1)[0]}={shlex.quote(e.split("=", 1)[1])} ' for e in self.engine_env())
+            self._exec(['sh', '-c', f'mkdir -p logs && {envs}exec {guest} dashboard start --no-open --port {port} >> logs/dashboard.log 2>&1'],
+                       check=False)
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline and not self._tcp_open_in_operator('127.0.0.1', port):
+            time.sleep(1)
+        if not self._tcp_open_in_operator('127.0.0.1', port):
+            raise RuntimeError(f'{self.plugin["label"]} dashboard did not start (see: gcage openhack logs)')
+        _step('Dashboard is listening; checking the in-container and host relays...')
+        ip = self._operator_sec_ip()
+        if not ip:
+            raise RuntimeError(f'{self.name} has no address on {SEC_NETWORK}')
+        if not self._tcp_open_in_operator(ip, port):
+            _run(['docker', 'exec', '-d', '-u', 'securitytool', self.name, 'socat',
+                  f'TCP-LISTEN:{port},bind={ip},fork,reuseaddr', f'TCP:127.0.0.1:{port}'])
+        self._ensure_ui_sidecar(port)
+        _step(f'Waiting for the dashboard to answer on the host (127.0.0.1:{port})...')
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and not self.ui_healthy():
+            time.sleep(1.5)
+        self._write_state()
+        _step('Dashboard ready.' if self.ui_healthy() else 'WARNING: dashboard did not answer yet; see: gcage openhack logs')
+
+    def stop_ui(self) -> None:
+        if self.plugin.get('ui'):
+            if _container_state(self.name) and (_container_state(self.name) or {}).get('State', {}).get('Running'):
+                _step('Stopping the dashboard (checkpoints running scans)...')
+                self._exec([self.plugin['guest_binary'], 'dashboard', 'stop'], capture=True, check=False, timeout=60)
+            _step(f'Stopping the host relay {self.ui_name}...')
+            _run(['docker', 'stop', '--timeout', '5', self.ui_name], capture=True, check=False)
+
+    def _write_state(self) -> None:
+        """Host-side state file the devcontainer's openhack-ctl.sh reads (it has no Docker)."""
+        data = {'tool': self.plugin['id'], 'version_pin': self.plugin['version'],
+                'ui_port': self.ui_port(), 'ui_url': self.ui_url(), 'updated': int(time.time())}
+        tmp = self.root / 'state.json.tmp'
+        tmp.write_text(json.dumps(data, indent=2) + '\n')
+        tmp.chmod(0o644)
+        tmp.replace(self.root / 'state.json')
+
+    def require_running(self) -> None:
+        info = self.inspect()
+        if not info['State'].get('Running'):
+            raise RuntimeError(f'{self.name} is not running; run: gcage {self.plugin["id"]} start')
+
+    def logs(self) -> None:
+        self.require_running()
+        _run(['docker', 'exec', self.name, 'sh', '-c',
+              f'tail -n 80 {self.root}/logs/dashboard.log; for f in {self.state_dir}/dashboard-*.log; do [ -f "$f" ] && echo "== $f" && tail -n 40 "$f"; done; true'],
+             check=False)
+
+    def backup(self) -> None:
+        """Archive the tool's home (provider keys, scans, findings, notes) to
+        <root>/backup, owned by the host user so devcontainer backups can read it."""
+        self.require_running()
+        bdir = self.root / 'backup'
+        guest_archive = f'{bdir}/{self.plugin["id"]}-home.tgz'
+        self._exec(['sh', '-c', f'umask 077 && mkdir -p {bdir} && tar czf {guest_archive}.tmp -C {self.root} .openhack && mv {guest_archive}.tmp {guest_archive}'])
+        self._exec(['sh', '-c', f'chown {os.getuid()}:{os.getgid()} {bdir} {guest_archive} && chmod 700 {bdir} && chmod 600 {guest_archive}'], user='root')
+        print(f'[security-tool] Backed up {self.state_dir} -> {guest_archive}')
+
+    def restore(self, force: bool = False) -> None:
+        self.require_running()
+        archive = f'{self.root}/backup/{self.plugin["id"]}-home.tgz'
+        self._exec(['sh', '-c', f'test -f {archive}'])
+        if force:
+            self._exec([self.plugin['guest_binary'], 'dashboard', 'stop'], check=False, timeout=60)
+            flags = '--overwrite'
+        else:
+            flags = '--skip-old-files'
+        self._exec(['sh', '-c', f'tar xzf {archive} {flags} -C {self.root}'], user='root')
+        self._exec(['chown', '-R', 'securitytool:securitytool', str(self.state_dir)], user='root')
+        self.start_ui()
+        print(f'[security-tool] Restored {self.state_dir} from {archive}')
+
+    def add_project(self, src: str) -> None:
+        """Copy a source tree where the operator container can see it."""
+        path = pathlib.Path(src).expanduser().resolve()
+        if not path.is_dir():
+            raise ValueError(f'Not a directory: {src}')
+        self.require_running()
+        dest = self.root / 'projects' / path.name
+        _run(['docker', 'cp', str(path), f'{self.name}:{dest}'])
+        _run(['docker', 'exec', '-u', '0', self.name, 'chown', '-R', 'securitytool:securitytool', str(dest)])
+        print(f'[security-tool] Copied {path} -> {dest} (choose this folder in the dashboard)')
+
+    def doctor(self) -> int:
+        """Print dependency, container, gateway and loopback checks; non-zero on any FAIL."""
+        failures = 0
+
+        def row(ok: bool, name: str, detail: str = '') -> None:
+            nonlocal failures
+            failures += 0 if ok else 1
+            print(f'{"ok  " if ok else "FAIL"} {name}' + (f': {detail}' if detail else ''))
+
+        try:
+            info = self.inspect()
+        except RuntimeError as exc:
+            row(False, 'operator container', str(exc))
+            return 1
+        running = bool(info['State'].get('Running'))
+        row(running, 'operator container', f'{self.name} {"running" if running else "stopped"}')
+        net_isolated, has_sock = self._boundary_posture(info)
+        row(net_isolated, 'network isolation', f'{SEC_NETWORK} only, no bridge/host')
+        row(has_sock, 'docker socket (required for pentests)', 'mounted' if has_sock else 'missing')
+        rt = self.router.status()
+        row(rt['healthy'] and rt['firewall_active'], 'egress router', f'{ROUTER_NAME} healthy={rt["healthy"]} firewall={rt["firewall_active"]}')
+        if not running:
+            return failures or 1
+        try:
+            ver = self._exec([self.plugin['guest_binary'], 'version'], capture=True, timeout=30)
+            row(ver.strip().endswith(self.plugin['version']), 'version pin', f'{ver.strip()} (pin {self.plugin["version"]})')
+        except Exception as exc:
+            row(False, 'version pin', str(exc))
+        try:
+            dk = self._exec([self.plugin['guest_binary'], 'docker', 'status'], capture=True, timeout=30)
+            row('can run' in dk, 'docker for pentests (from operator)', dk.strip())
+        except Exception as exc:
+            row(False, 'docker for pentests (from operator)', str(exc))
+        bx = subprocess.run(['docker', 'exec', self.name, 'docker', 'buildx', 'version'],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        row(bx, 'docker buildx (image builds)')
+        shim = subprocess.run(['docker', 'exec', self.name, 'grep', '-q', 'gcage-sec-net', '/usr/local/bin/docker'],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        row(shim, 'pentest containers routed via router (docker shim)')
+        if self.plugin.get('engine'):
+            marker = self.patched_engine / '.gcage-patched'
+            row(marker.exists(), 'patched engine (router-aware images)', str(self.patched_engine) if marker.exists() else 'run: gcage openhack build-images')
+            if marker.exists():
+                for name, tag in json.loads(marker.read_text()).items():
+                    ok = subprocess.run(['docker', 'image', 'inspect', tag], stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL).returncode == 0
+                    row(ok, f'image {name}', tag)
+                pid = self._exec(['sh', '-c', 'pid=$(pgrep -f "openhack dashboard" | head -1); '
+                                  'tr "\\0" "\\n" < /proc/$pid/environ 2>/dev/null | grep -c ^OPENHACK_PENTEST_ENGINE='],
+                                 capture=True, check=False).strip()
+                row(pid == '1', 'dashboard runs with the patched engine')
+        try:
+            cfg = json.loads(self._exec([self.plugin['guest_binary'], 'config', '--json'], capture=True, timeout=30) or '{}')
+            row(cfg.get('port') == self.ui_port(), 'saved port matches published port', str(cfg.get('port')))
+            row(str(cfg.get('telemetry', 'off')).lower() in ('off', 'false', '0'), 'telemetry off')
+            row(str(cfg.get('updateCheck', 'off')).lower() in ('off', 'false', '0'), 'self-update check off (pin is managed by `update`)')
+        except Exception as exc:
+            row(False, 'config', str(exc))
+        port = self.ui_port()
+        row(self._tcp_open_in_operator('127.0.0.1', port), 'dashboard listening in operator', f'127.0.0.1:{port}')
+        sc = _container_state(self.ui_name)
+        row(bool(sc and sc['State'].get('Running')), 'host relay', self.ui_name)
+        row(self.ui_healthy(), 'dashboard reachable from host', self.ui_url())
+        return failures
+
+    # ---- update lifecycle: reviewed pin, checksum-verified, explicit ----
+
+    # ---- vendored engine patches, prebuilt images, router preflight ----
+
+    IMAGE_SPECS = (
+        ('proxy', 'docker/proxy.Dockerfile', 'docker', ('docker/proxy.Dockerfile', 'docker/egress_proxy.py')),
+        ('agent', 'docker/agent.Dockerfile', 'docker', ('docker/agent.Dockerfile',)),
+        ('runner', 'docker/runner.Dockerfile', '.', ('docker/runner.Dockerfile', 'pyproject.toml', 'prices.json', 'src')),
+    )
+
+    @property
+    def patched_engine(self) -> pathlib.Path:
+        return self.root / ((self.plugin.get('engine') or {}).get('dir', 'engine-gcage'))
+
+    @staticmethod
+    def _engine_files(root: pathlib.Path, rel: str) -> list[str]:
+        full = root / rel
+        if not full.is_dir():
+            return [rel]
+        out: list[str] = []
+        for name in sorted(n.name for n in full.iterdir() if n.name != '__pycache__' and not n.name.endswith('.pyc')):
+            out += Runtime._engine_files(root, f'{rel}/{name}')
+        return out
+
+    def image_tag(self, root: pathlib.Path, inputs: tuple[str, ...]) -> str:
+        """Port of OpenHack's imageTag(): sha256 over each input file's relative
+        path and bytes (NUL-separated), first 12 hex digits. The launcher skips any
+        image whose local tag already exists, so building with this tag is what
+        lets us prebuild."""
+        h = hashlib.sha256()
+        for f in sorted(f for i in inputs for f in self._engine_files(root, i)):
+            h.update(f.encode() + b'\x00')
+            h.update((root / f).read_bytes() + b'\x00')
+        return h.hexdigest()[:12]
+
+    def image_names(self, root: pathlib.Path) -> dict[str, str]:
+        return {name: f'openhack-pentest-{name}:{self.image_tag(root, inputs)}'
+                for name, _df, _ctx, inputs in self.IMAGE_SPECS}
+
+    def _router_ca(self) -> str:
+        ca = _run(['docker', 'exec', ROUTER_NAME, 'cat', '/gateway/config/creds/ca/ca.crt'], capture=True, check=False)
+        if 'BEGIN CERTIFICATE' not in ca:
+            raise RuntimeError(f'Could not read the router CA from {ROUTER_NAME}; start the router first')
+        return ca.strip() + '\n'
+
+    def prepare_engine(self) -> pathlib.Path:
+        """Copy the unpacked engine, apply the vendored patches, drop in the shim and
+        the router CA. Every anchor must match exactly once or nothing is built."""
+        ver = self.plugin['version']
+        src = self.state_dir / 'pentest' / f'engine-{ver}'
+        if not (src / '.complete').exists():
+            port = self.ui_port()
+            _http_json(f'http://127.0.0.1:{port}/api/pentests/setup', timeout=60)  # makes OpenHack unpack its engine
+            for _ in range(30):
+                if (src / '.complete').exists():
+                    break
+                time.sleep(1)
+        if not (src / '.complete').exists():
+            raise RuntimeError(f'OpenHack has not unpacked its engine at {src}; open the Pentests page once and retry')
+        spec = json.loads((ROOT / self.plugin['engine']['patches']).read_text())
+        if spec['engine_version'] != ver:
+            raise RuntimeError(f'Patches are for {spec["engine_version"]}, pin is {ver}: re-validate them for the new release')
+        dest = self.patched_engine
+        shutil.rmtree(dest, ignore_errors=True)
+        shutil.copytree(src, dest, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+        sources = {'@shim': DOCKER_SHIM, '@router-ca': self._router_ca()}
+        for rel, token in spec['files'].items():
+            target = dest / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(sources[token])
+            if token == '@shim':
+                target.chmod(0o755)
+        for edit in spec['edits']:
+            f = dest / edit['file']
+            text = f.read_text()
+            if text.count(edit['anchor']) != 1:
+                shutil.rmtree(dest, ignore_errors=True)
+                raise RuntimeError(f'Patch anchor not found exactly once in {edit["file"]}: upstream changed, re-validate the patch')
+            repl = edit['text'] + edit['anchor'] if edit['where'] == 'before' else edit['anchor'] + edit['text']
+            f.write_text(text.replace(edit['anchor'], repl))
+        # OpenHack tags an image by hashing only its Dockerfile text, so a changed shim
+        # or router CA would keep the old tag. Stamp each edited Dockerfile with a hash of
+        # the files it COPYs to force a new tag (and a rebuild) when they change.
+        for rel in sorted({e['file'] for e in spec['edits']}):
+            used = sorted({u for e in spec['edits'] if e['file'] == rel for u in e.get('uses', [])})
+            stamp = hashlib.sha256(''.join(sources[u] for u in used).encode()).hexdigest()[:12]
+            f = dest / rel
+            f.write_text(f.read_text().rstrip('\n') + f'\n# gcage-patch-id: {stamp}\n')
+        return dest
+
+    def build_images(self) -> None:
+        """Prebuild the three pentest images from the patched engine under the tags
+        OpenHack expects, so the first pentest never builds. Builds run on the host
+        daemon at install time (pinned, reviewed Dockerfiles, not engagement traffic)."""
+        self.require_running()
+        self.router.ensure()
+        root = self.prepare_engine()
+        names = self.image_names(root)
+        for name, dockerfile, context, _inputs in self.IMAGE_SPECS:
+            tag = names[name]
+            if subprocess.run(['docker', 'image', 'inspect', tag], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL).returncode == 0:
+                print(f'[security-tool] {tag} already built')
+                continue
+            print(f'[security-tool] Building {tag} (can take several minutes)...', flush=True)
+            _run(['docker', 'build', '-q', '-t', tag, '-f', str(root / dockerfile), str(root / context)], timeout=3600)
+        (root / '.gcage-patched').write_text(json.dumps(names, indent=2) + '\n')
+        print('[security-tool] Images ready: ' + ', '.join(names.values()))
+        self.restart_dashboard()
+
+    def restart_dashboard(self, force: bool = False) -> None:
+        """Restart the dashboard so it picks up OPENHACK_PENTEST_ENGINE. Refused while a scan or pentest is running."""
+        data = _http_json(f'http://127.0.0.1:{self.ui_port()}/api/health', timeout=3) or {}
+        if int(data.get('activeScans', 0) or 0) > 0:
+            _step('A scan or pentest is running: leaving the dashboard alone. The patched engine is used after the '
+                  'next restart (gcage openhack restart once it finishes).')
+            return
+        _step('Stopping the dashboard (checkpoints running scans)...')
+        self._exec([self.plugin['guest_binary'], 'dashboard', 'stop'], capture=True, check=False, timeout=60)
+        self.start_ui()
+
+    def engine_env(self) -> list[str]:
+        marker = self.patched_engine / '.gcage-patched'
+        return [f'OPENHACK_PENTEST_ENGINE={self.patched_engine}'] if marker.exists() else []
+
+    ROUTER_PREFLIGHT_NOTE = ('the router blocks everything by default; these hosts are the tool\'s own baseline '
+                             '(model providers, GitHub releases, Docker registries). Per-engagement hosts '
+                             '(your target, your model endpoint) are added with `gcage openhack allow <host>`.')
+
+    def preflight(self) -> list[str]:
+        """Seed the router allowlist with the tool's baseline hosts (one restart, idempotent)."""
+        added = self.router.allow_many(list(self.plugin.get('router_allow') or []))
+        if added:
+            print(f'[security-tool] Router preflight: allowed {len(added)} host(s): {", ".join(added)}')
+        return added
+
+    def plugin_file(self) -> pathlib.Path:
+        return ROOT / 'scripts/security-tools' / f'{self.plugin["id"]}.json'
+
+    def latest_release(self) -> dict:
+        repo = self.plugin.get('release_repo')
+        if not repo:
+            raise ValueError(f'{self.plugin["id"]} has no release_repo; update the plugin pin by hand')
+        data = _http_json(f'https://api.github.com/repos/{repo}/releases/latest', timeout=20)
+        if not data or not data.get('tag_name'):
+            raise RuntimeError('Could not read the latest release from GitHub')
+        return {'tag': data['tag_name'], 'version': data['tag_name'].lstrip('v')}
+
+    def update(self, confirm: bool) -> None:
+        latest = self.latest_release()
+        cur = self.plugin['version']
+        print(f'[security-tool] {self.plugin["id"]}: pinned {cur}, latest {latest["version"]}')
+        policy = (self.plugin.get('update') or {}).get('policy', 'managed')
+        if policy == 'vendored':
+            note = (self.plugin.get('update') or {}).get('note', '')
+            print(f'[security-tool] Update policy: vendored. {note}')
+            if latest['version'] != cur:
+                print('[security-tool] A newer upstream release exists; it is picked up, re-validated '
+                      '(engine patches, images) and shipped in the next Glasscage release.')
+            return
+        if latest['version'] == cur:
+            print('[security-tool] Already on the latest release.')
+            return
+        if not confirm:
+            print('[security-tool] Re-run with --confirm to verify checksums, rewrite the pin and re-provision '
+                  '(state in .openhack is kept). Refused while a scan or pentest is running.')
+            return
+        if _container_state(self.name):
+            self.inspect()
+            if (_container_state(self.name) or {})['State'].get('Running'):
+                st = self._exec([self.plugin['guest_binary'], 'dashboard', 'status', '--json'], capture=True, check=False)
+                try:
+                    if int(json.loads(st or '{}').get('activeScans', 0)) > 0:
+                        raise RuntimeError('A scan or pentest is running; refusing to update')
+                except (ValueError, TypeError):
+                    pass
+        new = json.loads(self.plugin_file().read_text())
+        ver, tag = latest['version'], latest['tag']
+        base = f'https://github.com/{self.plugin["release_repo"]}/releases/download/{tag}'
+        new['version'], new['release_base'] = ver, base
+        names = {'x86_64': 'x64', 'aarch64': 'arm64'}
+        for arch, suffix in names.items():
+            art = f'openhack-{ver}-linux-{suffix}.tar.gz' if self.plugin['id'] == 'openhack' else None
+            if not art:
+                raise ValueError('update is only implemented for openhack-style artifacts')
+            with urllib.request.urlopen(f'{base}/{art}.sha256', timeout=30) as resp:
+                published = resp.read().decode().split()[0].strip().lower()
+            if not re.fullmatch(r'[0-9a-f]{64}', published):
+                raise ValueError(f'Bad published checksum for {art}')
+            new['architectures'][arch] = {'artifact': art, 'member': f'openhack-{ver}-linux-{suffix}/openhack', 'sha256': published}
+        mine = new['architectures'].get(platform.machine())
+        if not mine:
+            raise ValueError(f'Architecture {platform.machine()} not reviewed for {self.plugin["id"]}')
+        archive = self.root / mine['artifact']
+        tmp = archive.with_suffix('.partial')
+        try:
+            with urllib.request.urlopen(f'{base}/{mine["artifact"]}', timeout=60) as resp, tmp.open('wb') as out:
+                shutil.copyfileobj(resp, out)
+            if _sha256_of(tmp) != mine['sha256']:
+                raise ValueError('Downloaded archive does not match its published checksum; pin not changed')
+            tmp.replace(archive)
+        finally:
+            tmp.unlink(missing_ok=True)
+        for old in self.root.glob('openhack-*.tar.gz'):
+            if old.name != archive.name:
+                old.unlink(missing_ok=True)
+        self.plugin_file().write_text(json.dumps(new, indent=2) + '\n')
+        print(f'[security-tool] Pin rewritten to {ver} in {self.plugin_file()} - review and commit it.')
+        self.plugin.update(new)
+        if _container_state(self.name):
+            self.stop_ui()
+            _run(['docker', 'rm', '-f', self.ui_name], capture=True, check=False)
+            _run(['docker', 'rm', '-f', self.name], capture=True, check=False)
+            self.provision()
+
     def command(self, action: str, extra_args: list[str] | None = None) -> None:
         extra_args = extra_args or []
         guest_home = str(self.root)
@@ -647,6 +1242,16 @@ class Runtime:
         net_isolated, has_host_sock = self._boundary_posture(info)
         router_st = self.router.status()
         if action == 'status':
+            ui_status = {}
+            if self.plugin.get('ui'):
+                sidecar = _container_state(self.ui_name)
+                ui_status = {
+                    'ui_port': self.ui_port(),
+                    'ui_url': self.ui_url(),
+                    'ui_relay_running': bool(sidecar and sidecar['State'].get('Running')),
+                    'ui_healthy': self.ui_healthy() if running else False,
+                    'ui_auth': 'none upstream; published on host loopback only',
+                }
             print(json.dumps({
                 'tool': self.plugin['id'],
                 'instance': self.name,
@@ -663,21 +1268,33 @@ class Runtime:
                     running and net_isolated and (not has_host_sock)
                     and router_st['healthy'] and router_st['firewall_active']
                 ),
+                **ui_status,
             }, indent=2))
         elif action == 'start':
             self.router.ensure()
             if not running:
-                _run(['docker', 'start', self.name])
+                _run(['docker', 'start', self.name], capture=True)
             self.wait()
             self._isolate_to_router_network()
+            if self.plugin.get('router_allow'):
+                self.preflight()
+            if self.plugin.get('ui'):
+                self._configure_dashboard_tool()
+                self.start_ui()
+                print(f'[security-tool] {self.plugin["label"]} dashboard: {self.ui_url()}')
         elif action == 'stop':
             if running:
-                _run(['docker', 'stop', '--time', '30', self.name])
+                self.stop_ui()
+                _step(f'Stopping the operator container {self.name} (up to 30s)...')
+                _run(['docker', 'stop', '--timeout', '30', self.name], capture=True)
+                _step('Stopped.')
         elif action == 'dispose':
-            _run(['docker', 'rm', '-f', self.name], check=False)
+            if self.plugin.get('ui'):
+                _run(['docker', 'rm', '-f', self.ui_name], capture=True, check=False)
+            _run(['docker', 'rm', '-f', self.name], capture=True, check=False)
         elif action in ('version', 'help'):
             if not running:
-                _run(['docker', 'start', self.name])
+                _run(['docker', 'start', self.name], capture=True)
                 self.wait()
             env_args = [
                 '-e', f'HOME={guest_home}',
@@ -690,7 +1307,7 @@ class Runtime:
         elif action == 'scan':
             self.router.ensure()
             if not running:
-                _run(['docker', 'start', self.name])
+                _run(['docker', 'start', self.name], capture=True)
                 self.wait()
             self._isolate_to_router_network()
             if self.plugin['id'] == 'decepticon':
@@ -723,13 +1340,19 @@ class Runtime:
             if self.plugin['id'] == 'strix':
                 env.setdefault('STRIX_LLM', 'openai/dva/swe-2-flash-medium')
                 env.setdefault('LLM_PREFLIGHT_TIMEOUT', '60')
+            for k, v in (self.plugin.get('env') or {}).items():
+                env_args.extend(['-e', f'{k}={v}'])
+            if self.plugin.get('ui'):
+                env_args.extend(['-e', f'OPENHACK_HOME={self.state_dir}'])
             for k, v in env.items():
+                if k in ('OPENHACK_HOME', 'OPENHACK_TELEMETRY', 'OPENHACK_NO_UPDATE_CHECK'):
+                    continue
                 if k == 'DECEPTICON_HOME':
                     # The launcher home is managed by this runtime (HOME-based
                     # resolution plus the seeded .decepticon/.env); a stray
                     # exported value would bypass the seeded config entirely.
                     continue
-                if k.startswith(('STRIX_', 'DECEPTICON_', 'LLM_')) or k in ('OPENAI_API_BASE', 'OPENAI_API_KEY'):
+                if k.startswith(('STRIX_', 'DECEPTICON_', 'LLM_', 'OPENHACK_')) or k in ('OPENAI_API_BASE', 'OPENAI_API_KEY'):
                     env_args.extend(['-e', f'{k}={v}'])
 
             stop_ev = threading.Event()
@@ -800,6 +1423,8 @@ def main() -> int:
                     'id': p['id'],
                     'version': p['version'],
                     'runtime': 'docker-router',
+                    'label': p.get('label', p['id']),
+                    'ui_url': rt.ui_url() if (p.get('ui') and running) else None,
                     'status': 'Running' if running else ('Stopped' if info else 'Not created'),
                     'network_isolated': net_isolated,
                     'host_docker_socket': has_host_sock,
@@ -818,10 +1443,43 @@ def main() -> int:
             runtime.command('dispose')
         elif action in ('status', 'start', 'stop', 'version'):
             runtime.command(action)
+        elif action == 'restart' and registry[tool].get('ui'):
+            # Dashboard + relay only: the operator container (and its router
+            # attachment) stays up, so this takes seconds, not a 30s container stop.
+            runtime.require_running()
+            runtime.restart_dashboard(force=True)
+            print(f'[security-tool] {registry[tool]["label"]} dashboard: {runtime.ui_url()}')
+        elif action in ('url', 'ui') and registry[tool].get('ui'):
+            print(runtime.ui_url())
+        elif action == 'logs' and registry[tool].get('ui'):
+            runtime.logs()
+        elif action == 'doctor' and registry[tool].get('ui'):
+            return 1 if runtime.doctor() else 0
+        elif action == 'backup' and registry[tool].get('ui'):
+            runtime.backup()
+        elif action == 'restore' and registry[tool].get('ui'):
+            runtime.restore(force='--force' in raw_args)
+        elif action == 'home' and registry[tool].get('ui'):
+            print(runtime.state_dir)
+        elif action == 'add-project' and registry[tool].get('ui'):
+            if len(raw_args) < 3:
+                raise ValueError('Usage: add-project <directory>')
+            runtime.add_project(raw_args[2])
+        elif action == 'build-images' and registry[tool].get('engine'):
+            runtime.build_images()
+        elif action == 'preflight' and registry[tool].get('router_allow'):
+            runtime.preflight()
+        elif action == 'allow' and registry[tool].get('router_allow'):
+            if len(raw_args) < 3:
+                raise ValueError('Usage: allow <host> [host...]')
+            added = runtime.router.allow_many([a for a in raw_args[2:] if not a.startswith('--')])
+            print('[security-tool] Allowed: ' + (', '.join(added) or 'nothing new'))
+        elif action == 'update' and registry[tool].get('release_repo'):
+            runtime.update(confirm=confirm)
         else:
             # Any other subcommand or flag (scan, --help, view, auth, bare, etc.) passes to tool binary
             tool_args = raw_args[1:] if len(raw_args) > 1 else []
-            if tool_args and tool_args[0] == 'scan':
+            if tool_args and tool_args[0] == 'scan' and not registry[tool].get('passthrough_scan'):
                 tool_args = tool_args[1:]
             runtime.command('scan', tool_args)
     except SystemExit as exc:
