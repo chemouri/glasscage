@@ -26,7 +26,7 @@ def check():
     binaries = {'claude': 'claude', 'multica': 'multica', 'agy': 'agy', 'devin': 'devin',
                 'kimi': 'kimi', 'grok': 'grok', 'kiro': 'kiro-cli', 'vibe': 'vibe',
                 'cursor': 'cursor-agent', 'qoder-cli': 'qodercli', 'deception': 'decepticon',
-                'strix': 'strix'}
+                'strix': 'strix', 'openhack': 'openhack'}
     for tool, binary in binaries.items():
         if tools.get(tool, True) and not shutil.which(binary):
             errors.append(f'{tool}: missing {binary}')

@@ -5,6 +5,7 @@
   "exclude": [
     "strix",
     "decepticon",
+    "openhack",
     "qoder-cli",
     "qoder-ide",
     "t3-code"

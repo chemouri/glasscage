@@ -218,6 +218,12 @@ SECRET_PATHS=(
   # key / OAuth tokens (written by `decepticon onboard`) - that IS the login.
   # The rest of the tree is compose/config/workspace scaffolding.
   "/home/vscode/.decepticon/:decepticon/home/"
+  # OpenHack (AI source scanner + pentest harness). The tool runs in the host-side
+  # operator container; its home (~/.openhack: provider keys, scans, findings)
+  # lives under the host scratchpad, and `gcage openhack backup` archives it to
+  # backup/openhack-home.tgz (owned by the host user) - that archive IS the login
+  # and the findings, so it is what rides along into secrets/.
+  "/scratchpad/security-tools/openhack/backup/:openhack/backup/"
   # RiseupVPN. prefs is the one thing that is genuinely yours - chosen country,
   # autostart, kill switch. The client certificate is anonymous, short-lived
   # (~5 weeks) and re-fetchable from the provider without any credential, so it

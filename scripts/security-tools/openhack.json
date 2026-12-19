@@ -1,0 +1,58 @@
+{
+  "id": "openhack",
+  "label": "OpenHack",
+  "version": "2.1.1",
+  "release_base": "https://github.com/openhackai/OpenHack/releases/download/v2.1.1",
+  "runtime": "docker-cli-container",
+  "architectures": {
+    "x86_64": {
+      "artifact": "openhack-2.1.1-linux-x64.tar.gz",
+      "member": "openhack-2.1.1-linux-x64/openhack",
+      "sha256": "60e9cf0d17320bd4399d76cda72892f8280a3a2a9a79a8c5fb0e4154c54302c9"
+    },
+    "aarch64": {
+      "artifact": "openhack-2.1.1-linux-arm64.tar.gz",
+      "member": "openhack-2.1.1-linux-arm64/openhack",
+      "sha256": "fddd13c6f4db16409281884ecca8b8dbf8ab74af60e32764e8b62f6b6c2057e0"
+    }
+  },
+  "guest_binary": "/opt/gcage-security/openhack",
+  "release_repo": "openhackai/OpenHack",
+  "passthrough_scan": true,
+  "env": {
+    "OPENHACK_TELEMETRY": "off",
+    "OPENHACK_NO_UPDATE_CHECK": "1"
+  },
+  "ui": {
+    "kind": "dashboard",
+    "health_path": "/api/health",
+    "health_app": "openhack"
+  },
+  "cpu": 2,
+  "memory": "2GiB",
+  "disk": "8GiB",
+  "scan_ready": false,
+  "update": {
+    "policy": "vendored",
+    "note": "Binary pin, engine patches and images ship with a Glasscage release; no in-place update."
+  },
+  "engine": {
+    "patches": "scripts/security-tools/openhack/engine-patches.json",
+    "dir": "engine-gcage"
+  },
+  "router_allow": [
+    "api.openai.com",
+    "api.anthropic.com",
+    "github.com",
+    "api.github.com",
+    "raw.githubusercontent.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "ghcr.io",
+    "registry-1.docker.io",
+    "auth.docker.io",
+    "index.docker.io",
+    "production.cloudflare.docker.com",
+    "download.docker.com"
+  ]
+}

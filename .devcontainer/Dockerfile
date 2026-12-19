@@ -712,6 +712,26 @@ RUN if [ "${INSTALL_DECEPTION:-1}" = 1 ]; then \
   else echo "INSTALL_DECEPTION=0: skipping Decepticon"; fi
 USER vscode
 
+# OpenHack (openhackai/OpenHack, AGPL-3.0): AI source scanner + pentest harness
+# with a web dashboard. Like Strix and Decepticon the real binary does NOT live
+# in this image: it is a checksum-pinned release (scripts/security-tools/
+# openhack.json) run in the operator container gcage-sec-openhack, because its
+# pentests need a Docker daemon this container deliberately does not have. This
+# layer only ships a stub on PATH that points at `gcage openhack`.
+ARG INSTALL_OPENHACK=1
+USER root
+RUN if [ "${INSTALL_OPENHACK:-1}" = 1 ]; then \
+    set -euo pipefail; \
+    printf '%s\n' '#!/bin/sh' \
+      'echo "[gcage] OpenHack runs in an operator container on the host (Docker is not mounted here)."' \
+      'echo "        From your HOST terminal: gcage openhack provision --confirm   (first time)"' \
+      'echo "                                 gcage openhack url                   (dashboard)"' \
+      'echo "        Status from in here:     /workspace/scripts/openhack-ctl.sh status"' \
+      'exit 1' > /usr/local/bin/openhack; \
+    chmod 0755 /usr/local/bin/openhack; \
+  else echo "INSTALL_OPENHACK=0: skipping OpenHack"; fi
+USER vscode
+
 # OpenVPN, for the RiseupVPN egress tunnel (scripts/vpn-ctl.sh).
 #
 # Deliberately NOT added to the big apt-get layer at the top of this file.

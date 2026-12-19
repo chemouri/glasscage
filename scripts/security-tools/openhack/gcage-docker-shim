@@ -1,0 +1,109 @@
+#!/bin/bash
+# gcage docker shim: keeps the containers a security tool starts behind
+# gcage-sec-router. Installed as `docker` in the operator container and, via the
+# engine patch, inside OpenHack's pentest runner image.
+#
+# A container started WITHOUT an explicit --network (OpenHack's egress proxy and
+# its engine container) is put on gcage-sec-net with the router as DNS and as
+# default gateway. Containers that name their own network (the per-job
+# --internal agent network) are untouched. Everything else passes through.
+#
+# This is a routing seam, not a security boundary: the docker socket the tool
+# holds is still host-root equivalent.
+if [ -n "${GCAGE_DOCKER_REAL:-}" ]; then
+  REAL="$GCAGE_DOCKER_REAL"
+elif [ -x /usr/local/bin/docker.real ]; then
+  REAL=/usr/local/bin/docker.real
+else
+  REAL=/usr/bin/docker
+fi
+NET="${GCAGE_SEC_NET:-gcage-sec-net}"
+ROUTER="${GCAGE_SEC_ROUTER:-10.234.0.2}"
+HELPER="${GCAGE_SEC_HELPER:-gcage-sec-helper:1}"
+
+has_net() {
+  local a
+  for a in "$@"; do
+    case "$a" in --network|--network=*|--net|--net=*) return 0 ;; esac
+  done
+  return 1
+}
+
+is_detached() {
+  local a
+  for a in "$@"; do
+    case "$a" in -d|--detach|-dit|-itd|-di|-id) return 0 ;; esac
+  done
+  return 1
+}
+
+# Point a running container's default route at the router from a short-lived
+# NET_ADMIN container sharing its network namespace (the tool's own containers
+# drop all capabilities, so it cannot do this from inside).
+route() {
+  "$REAL" run --rm --network "container:$1" --cap-add NET_ADMIN --entrypoint ip "$HELPER" \
+    route replace default via "$ROUTER" >/dev/null 2>&1 \
+    || echo "[gcage] warning: could not point $1 at the router" >&2
+}
+
+# Route a container from a background watcher once it is running (foreground
+# runs and `start -a` block until the container exits, so this cannot wait).
+route_when_running() {
+  (
+    for _ in $(seq 1 50); do
+      if [ "$("$REAL" inspect --format '{{.State.Running}}' "$1" 2>/dev/null)" = true ]; then
+        route "$1"; exit 0
+      fi
+      sleep 0.2
+    done
+  ) >/dev/null 2>&1 &
+}
+
+name_of() {
+  local prev="" a
+  for a in "$@"; do
+    case "$a" in --name=*) echo "${a#--name=}"; return ;; esac
+    [ "$prev" = --name ] && { echo "$a"; return; }
+    prev="$a"
+  done
+}
+
+routed_label() {
+  [ "$("$REAL" inspect --format '{{index .Config.Labels "gcage.routed"}}' "$1" 2>/dev/null)" = 1 ]
+}
+
+case "${1:-}" in
+  run)
+    shift
+    if has_net "$@"; then exec "$REAL" run "$@"; fi
+    if ! is_detached "$@"; then
+      n="$(name_of "$@")"
+      if [ -z "$n" ]; then
+        n="gcage-run-$$-$RANDOM"
+        set -- --name "$n" "$@"
+      fi
+      route_when_running "$n"
+      exec "$REAL" run --network "$NET" --dns "$ROUTER" --label gcage.routed=1 "$@"
+    fi
+    cid="$("$REAL" run --network "$NET" --dns "$ROUTER" --label gcage.routed=1 "$@")" || exit $?
+    route "$cid"
+    echo "$cid"
+    ;;
+  create)
+    shift
+    if has_net "$@"; then exec "$REAL" create "$@"; fi
+    exec "$REAL" create --network "$NET" --dns "$ROUTER" --label gcage.routed=1 "$@"
+    ;;
+  start)
+    # `docker start -a` blocks until exit, so set the route from a background
+    # watcher that waits for the container to be running.
+    for c in "${@:2}"; do
+      case "$c" in -*) continue ;; esac
+      routed_label "$c" && route_when_running "$c"
+    done
+    exec "$REAL" "$@"
+    ;;
+  *)
+    exec "$REAL" "$@"
+    ;;
+esac

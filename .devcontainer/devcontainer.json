@@ -70,6 +70,7 @@
       "INSTALL_T3_CODE": "${localEnv:INSTALL_T3_CODE:0}",
       "INSTALL_STRIX": "${localEnv:INSTALL_STRIX:1}",
       "INSTALL_DECEPTION": "${localEnv:INSTALL_DECEPTION:1}",
+      "INSTALL_OPENHACK": "${localEnv:INSTALL_OPENHACK:1}",
       "INSTALL_SENTINEL": "${localEnv:INSTALL_SENTINEL:1}"
     }
   },

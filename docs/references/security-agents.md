@@ -1,4 +1,4 @@
-# Security-testing agents: Strix & Decepticon
+# Security-testing agents: Strix, Decepticon & OpenHack
 
 Two offensive-security agents on the same seam as the other CLIs, **opt-in**
 (shipped off in `.devcontainer/tools.env`): enable them with
@@ -51,6 +51,17 @@ gcage decepticon scan --target http://example.com
 Control: `gcage decepticon` (same subcommand set as strix), `gcage upgrade`
 support. Sentinel entry `decepticon`: decepticon.red, GitHub releases, LLM
 providers, OAuth hosts, Docker registries, LangSmith allowed.
+
+## OpenHack (`openhack`) — openhackai/OpenHack
+
+AI source scanner and pentest harness with a web dashboard, in operator container
+`gcage-sec-openhack`. Full guide: [openhack.md](openhack.md).
+
+```bash
+gcage openhack provision --confirm
+gcage openhack url      # dashboard on a probed free loopback port
+gcage openhack doctor
+```
 
 ## Privacy
 

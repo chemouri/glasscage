@@ -4,6 +4,7 @@
   "extends": "default",
   "include": [
     "strix",
-    "decepticon"
+    "decepticon",
+    "openhack"
   ]
 }
