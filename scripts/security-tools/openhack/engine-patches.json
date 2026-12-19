@@ -1,0 +1,39 @@
+{
+  "engine_version": "2.1.1",
+  "comment": "Vendored patches applied to OpenHack's unpacked pentest engine (OPENHACK_PENTEST_ENGINE) so the containers it starts follow gcage-sec-router. Each anchor must match exactly once or the build stops; they are re-validated for every pinned release. Each edited Dockerfile also gets a '# gcage-patch-id' line hashing the files it COPYs, because OpenHack's image tag only hashes the Dockerfile text.",
+  "files": {
+    "docker/gcage-docker-shim": "@shim",
+    "docker/gcage-router-ca.crt": "@router-ca"
+  },
+  "edits": [
+    {
+      "file": "docker/runner.Dockerfile",
+      "anchor": "COPY pyproject.toml prices.json /opt/ph4/\n",
+      "where": "before",
+      "text": "# --- gcage: containers this engine starts (egress proxy, agent) go through gcage-sec-router ---\nRUN mv /usr/local/bin/docker /usr/local/bin/docker.real\nCOPY docker/gcage-docker-shim /usr/local/bin/docker\nCOPY docker/gcage-router-ca.crt /usr/local/share/ca-certificates/gcage-router-ca.crt\nRUN chmod 0755 /usr/local/bin/docker && update-ca-certificates\nENV GCAGE_DOCKER_REAL=/usr/local/bin/docker.real SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt\n# --- end gcage ---\n\n",
+      "uses": [
+        "@shim",
+        "@router-ca"
+      ]
+    },
+    {
+      "file": "docker/agent.Dockerfile",
+      "anchor": "ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright\n",
+      "where": "before",
+      "text": "# --- gcage: trust the router's TLS-inspection CA (targets are reached through gcage-sec-router) ---\nCOPY gcage-router-ca.crt /usr/local/share/ca-certificates/gcage-router-ca.crt\nRUN update-ca-certificates\nENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt\n# --- end gcage ---\n\n",
+      "uses": [
+        "@router-ca"
+      ]
+    },
+    {
+      "file": "docker/runner.Dockerfile",
+      "anchor": "ENTRYPOINT [\"python3\", \"-m\", \"ph4.pentest\"]\n",
+      "where": "after",
+      "text": "# --- gcage: the route to the router is set right after start; wait for it (max 30s) before the engine's first request ---\nENTRYPOINT [\"sh\", \"-c\", \"i=0; until awk '$2==\\\"00000000\\\"{f=1} END{exit !f}' /proc/net/route || [ $i -ge 300 ]; do i=$((i+1)); sleep 0.1; done; exec python3 -m ph4.pentest \\\"$@\\\"\", \"--\"]\n# --- end gcage ---\n",
+      "uses": [
+        "@shim",
+        "@router-ca"
+      ]
+    }
+  ]
+}

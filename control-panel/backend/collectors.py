@@ -41,6 +41,7 @@ TOOL_DEFS: list[dict[str, Any]] = [
     {"id": "t3-code", "key": "INSTALL_T3_CODE", "label": "T3 Code", "category": "desktop", "desc": "T3 Code coding-agent control plane on :99 (CDP :9338, profile: coder)", "bin": "t3-code", "path": "/opt/t3-code/t3code"},
     {"id": "strix", "key": "INSTALL_STRIX", "label": "Strix", "category": "security", "desc": "AI pentest agent (profile: security)", "bin": "strix"},
     {"id": "decepticon", "key": "INSTALL_DECEPTION", "label": "Decepticon", "category": "security", "desc": "Red-team agent (profile: security)", "bin": "decepticon"},
+    {"id": "openhack", "key": "INSTALL_OPENHACK", "label": "OpenHack", "category": "security", "desc": "AI source scanner + pentest harness, web dashboard (profile: security)", "bin": "openhack"},
     {"id": "sentinel", "key": "INSTALL_SENTINEL", "label": "Glassgate", "category": "security", "desc": "Pure-Rust L7 MITM proxy, policy guard & WebUI (:8090)", "bin": "glassgate", "port": 8090},
 ]
 
@@ -618,6 +619,7 @@ bin_checks = {
     "t3-code": pathlib.Path("/opt/t3-code/t3code").exists(),
     "strix": bool(shutil.which("strix")),
     "decepticon": bool(shutil.which("decepticon")),
+    "openhack": bool(shutil.which("openhack")),
     "sentinel": sentinel_installed,
 }
 

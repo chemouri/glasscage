@@ -755,6 +755,7 @@ Steps:
               </div>
             </div>
             <div class="row-actions">
+              ${st.ui_url && /^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(st.ui_url) ? `<a class="btn btn-sm btn-primary" href="${esc(st.ui_url)}" target="_blank" rel="noopener noreferrer">Open dashboard ${ICONS.external}</a>` : ''}
               ${st.status === 'Not created'
                 ? `<button class="btn btn-sm btn-primary" data-sec-tool="${esc(st.id)}" data-sec-act="provision" data-sec-confirm="true">Provision</button>`
                 : (st.status === 'Running'

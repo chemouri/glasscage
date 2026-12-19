@@ -3,6 +3,49 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
+## [Unreleased]
+
+### Added
+
+- **OpenHack** (openhackai/OpenHack v2.1.1, AGPL-3.0) AI source scanner and
+  pentest harness, integrated as an opt-in security tool (`INSTALL_OPENHACK`,
+  `gcage profile security`). It runs in the operator container
+  `gcage-sec-openhack` behind the Glassgate router, with a checksum-pinned
+  release, `gcage openhack provision|start|stop|status|url|doctor|logs|
+  add-project|scan|backup|restore|update|dispose`, a skill and
+  `docs/references/openhack.md`.
+- The web dashboard is published on host loopback only, on a free port probed at
+  first start (saved, printed by `status`/`url`, never hardcoded), through a
+  `gcage-sec-openhack-ui` relay, and linked from the control panel security card.
+- Update lifecycle: `gcage openhack update [--confirm]` and `gcage upgrade` check
+  the latest release, verify the published SHA-256, rewrite the pin and
+  re-provision, refusing while a scan or pentest is running. In-app self-update
+  and telemetry are off.
+
+- OpenHack **router preflight** (`router_allow` in `openhack.json`) seeds the router
+  allowlist on `provision`/`start` with one restart; `gcage openhack allow <host>`
+  adds per-engagement hosts.
+- `gcage openhack build-images`: vendored engine patches (`engine-patches.json`)
+  put the `docker` routing shim and the router CA into OpenHack's runner and agent
+  images and prebuild them under the tags OpenHack expects, so the engine and the
+  egress proxy it starts go through `gcage-sec-router` and no build happens at
+  first pentest.
+- Plugin JSON gains `update.policy` (`vendored` | `managed`). OpenHack is vendored:
+  `gcage openhack update` and `gcage upgrade` only report; the pin ships with a
+  Glasscage release.
+
+### Fixed
+
+- OpenHack pentests failed with `unknown flag: --progress`: the operator now ships
+  `docker-buildx`.
+
+### Security
+
+- OpenHack's engine container and egress proxy are placed on `gcage-sec-net`
+  behind `gcage-sec-router` by a `docker` wrapper (operator and patched runner
+  image), like the other tools. Image builds still run on the host daemon and are
+  not routed; see `docs/references/openhack.md`.
+
 ## [0.5.0] - 2026-12-19
 
 ### Added

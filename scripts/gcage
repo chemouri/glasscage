@@ -201,6 +201,16 @@ Tooling in this sandbox:
                         ensure|login|status|logs|backup|restore|update|
                         version|home  (login = decepticon onboard, works in
                         /scratchpad/decepticon; opt-in: profile security)
+    openhack <action>   OpenHack AI source scanner + pentest harness with a web
+                        dashboard, in the operator container gcage-sec-openhack
+                        (run from the HOST). provision --confirm|start|stop|
+                        restart|status|url|logs|doctor|backup|restore [--force]|
+                        add-project <dir>|scan [dir]|build-images|preflight|allow <host>...|
+                        update (vendored: reports only)|version|home|
+                        dispose --confirm. The dashboard port is probed
+                        free at first start and printed by status/url; it is
+                        published on host loopback only and has no login
+                        upstream. Opt-in: profile security.
     profile [preset]    Rewrite the tools.env INSTALL switches per preset:
                         show | lean | default | full | security | coder.
                         'lean' keeps only Claude Code + the CLIProxyAPI
@@ -208,7 +218,7 @@ Tooling in this sandbox:
                         is the default set plus the coding agents (qoder-cli,
                         qoder-ide, t3-code); 'security' is the default set
                         plus the security-testing agents (strix,
-                        decepticon) and the sentinel. Applies from the next
+                        decepticon, openhack) and the sentinel. Applies from the next
                         rebuild.
     inspect [opts]      Traffic inspector - TLS keys preloaded, starts capture
                         if it isn't running. --web (Sentinel Web UI URL),
@@ -281,7 +291,7 @@ Examples (use primary 'gcage'; compatibility aliases 'glasscage', 'devc'):
     gcage display record start  # Record the virtual desktop (:99) to MP4 (stop with 'gcage display record stop')
     gcage desktop list          # Desktop apps on the virtual display (trae-ide, openwork, ...)
     gcage desktop trae-ide status
-    gcage profile security      # Default set + strix + decepticon (then rebuild)
+    gcage profile security      # Default set + strix + decepticon + openhack (then rebuild)
     gcage profile lean          # Minimal sandbox preset (rebuild to apply)
     gcage cliproxy plugin list  # Gateway plugins: installed, enabled/disabled
     gcage cliproxy plugin add nguyenha935/kiro-cpa-plugin  # install from GitHub releases
@@ -808,6 +818,19 @@ cmd_upgrade() {
       || { log_warn "Decepticon upgrade failed"; failed+=("decepticon"); }
   fi
 
+  # OpenHack's update policy is "vendored": its pin, engine patches and images ship
+  # with a Glasscage release, so there is nothing to upgrade in place. Report
+  # pinned vs latest and point at build-images for after a release bump.
+  if ! tool_enabled openhack "$tools_file"; then
+    skipped+=(openhack)
+  elif ! docker inspect gcage-sec-openhack >/dev/null 2>&1; then
+    log_info "OpenHack not provisioned; nothing to upgrade (gcage openhack provision --confirm)"
+  else
+    log_info "OpenHack is vendored (ships with Glasscage releases); checking upstream only..."
+    python3 "$SCRIPT_DIR/security-runtime.py" openhack update \
+      || log_warn "OpenHack upstream check failed"
+  fi
+
   if ! tool_enabled cliproxy "$tools_file"; then
     skipped+=(cliproxy)
   else
@@ -1145,6 +1168,12 @@ cmd_strix() {
 
 cmd_decepticon() {
   python3 "$SCRIPT_DIR/security-runtime.py" decepticon "$@"
+}
+
+# OpenHack: operator container + web dashboard, managed from the host (the
+# devcontainer has no Docker). `status|url|ui` work from the host.
+cmd_openhack() {
+  python3 "$SCRIPT_DIR/security-runtime.py" openhack "$@"
 }
 
 # Profiles are read from the shared .devcontainer/profiles/*.json registry.
@@ -1602,7 +1631,7 @@ cmd_cp() {
 #   gcage vpn switch <TAB>   -> "vpn switch" -> the provider's locations
 # Filtering the partial word is the shell's job, not ours.
 DEVC_COMMANDS="panel ui up status rebuild down shell exec destroy upgrade pin-claude tools sentinel egress \
-cliproxy omniroute aistudio2api aistudio geminiweb display kimi grok kiro vibe cursor qoder-cli qoder-ide trae-ide openwork t3-code desktop security-tool strix decepticon profile devin vpn inspect wireshark autostart prune host-port \
+cliproxy omniroute aistudio2api aistudio geminiweb display kimi grok kiro vibe cursor qoder-cli qoder-ide trae-ide openwork t3-code desktop security-tool strix decepticon openhack profile devin vpn inspect wireshark autostart prune host-port \
 forward sync-skills link backup-secrets restore-secrets mount sync cp \
 self-install update banner help"
 
@@ -1663,6 +1692,7 @@ cmd_complete() {
     ;;
   strix)     printf '%s\n' ensure login status logs backup restore update version home ;;
   decepticon) printf '%s\n' ensure login status logs backup restore update version home ;;
+  openhack)  printf '%s\n' provision start stop restart status url ui logs doctor backup restore update version home add-project scan build-images preflight allow dispose ;;
   profile)   printf '%s\n' show list view apply; for f in "$SCRIPT_DIR"/../.devcontainer/profiles/*.json; do basename "$f" .json; done ;;
   vpn)
     case "$sub" in
@@ -2082,6 +2112,9 @@ main() {
     ;;
   decepticon)
     cmd_decepticon "$@"
+    ;;
+  openhack)
+    cmd_openhack "$@"
     ;;
   profile)
     cmd_profile "$@"
