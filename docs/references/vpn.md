@@ -136,11 +136,32 @@ changes the exit IP; every prompt and reply is still visible in `gcage inspect`.
 ### Kill switch (off by default)
 
 `gcage vpn killswitch on` adds a `VPNKILL` OUTPUT chain permitting loopback,
-`tun+`, the docker bridge and the gateway IP, rejecting the rest — separate from
-`SENTINEL`, never touching it. The bridge stays open deliberately, or the
-published ports and every `gcage forward` relay would die with the tunnel. It is
-off by default because a dropped VPN would otherwise silently kill all container
-networking, both gateways included.
+`tun+`, the docker bridge and the gateways of the location you are connected to,
+rejecting the rest — separate from `SENTINEL`, never touching it. The bridge
+stays open deliberately, or the published ports and every `gcage forward` relay
+would die with the tunnel. `VPNKILL6` mirrors it on IPv6, but only when the
+container has a global v6 address or a v6 default route; with neither there is
+nothing to block and no chain is created.
+
+The allowlist is the gateway openvpn is *actually* dialling (read from its own
+argv) plus the other gateways of that location, because a reconnect rotates and
+fails over. It is deliberately not "every profile in the state dir": that would
+permit plaintext egress to countries you are not using.
+
+Setting and enforcement are kept apart, which matters in two places:
+
+- `down` and `switch` drop the rules but keep the setting, so the next connect
+  re-arms it. Only `killswitch off` turns it off for good. A `switch` re-points
+  the chain at the new country's gateways *before* the old tunnel goes down.
+- the chain is armed *before* openvpn dials, not after it connects. Otherwise an
+  armed switch rejects the handshake that would have lifted the block — a
+  deadlock where every reconnect fails.
+
+It is off by default for one reason: a dropped VPN then means no container
+networking at all, both gateways included. Your state lives in
+`/home/vscode/.riseup-vpn`, never under the invoking `$HOME` — a `sudo` run
+resets `HOME` to `/root`, and an allowlist built from a directory with no
+profiles in it blocks the tunnel along with everything else.
 
 ### Requirements
 

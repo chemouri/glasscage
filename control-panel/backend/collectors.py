@@ -576,8 +576,13 @@ sentinel_installed = bool(shutil.which("glassgate")) or pathlib.Path("/usr/local
 # 5. VPN
 vpn_pid = pid_alive("/shared/logs/vpn.pid", "openvpn")
 tun0_up = pathlib.Path("/sys/class/net/tun0").exists()
+# The dev user's state first: this probe runs as root under docker exec, and a
+# root-owned ".riseup-vpn" is debris from a sudo'd vpn-ctl.sh run - reading it
+# reports preferences the sandbox is not actually using.
 vpn_prefs = {}
-for pf in [pathlib.Path.home() / ".riseup-vpn" / "prefs", pathlib.Path("/scratchpad/vpn/backup/prefs")]:
+for pf in [pathlib.Path("/home/vscode/.riseup-vpn/prefs"),
+           pathlib.Path.home() / ".riseup-vpn" / "prefs",
+           pathlib.Path("/scratchpad/vpn/backup/prefs")]:
     if pf.is_file():
         for ln in pf.read_text(errors="replace").splitlines():
             if "=" in ln and not ln.strip().startswith("#"):
@@ -585,7 +590,9 @@ for pf in [pathlib.Path.home() / ".riseup-vpn" / "prefs", pathlib.Path("/scratch
                 vpn_prefs[k.strip()] = v.strip()
         break
 vpn_locations = []
-for ef in [pathlib.Path.home() / ".riseup-vpn" / "eip-service.json", pathlib.Path("/scratchpad/vpn/backup/eip-service.json")]:
+for ef in [pathlib.Path("/home/vscode/.riseup-vpn/eip-service.json"),
+           pathlib.Path.home() / ".riseup-vpn" / "eip-service.json",
+           pathlib.Path("/scratchpad/vpn/backup/eip-service.json")]:
     if ef.is_file():
         try:
             edata = json.loads(ef.read_text(errors="replace"))
@@ -597,6 +604,19 @@ for ef in [pathlib.Path.home() / ".riseup-vpn" / "eip-service.json", pathlib.Pat
         except Exception:
             pass
         break
+
+# What the kernel is doing, not only what the user asked for. The two drift
+# apart on purpose - a teardown disarms the chain but keeps the promise so the
+# next connect re-arms it - and reporting the preference as state once showed
+# the switch "off" while every outbound packet was being rejected.
+vpn_killswitch = False
+try:
+    vpn_killswitch = subprocess.run(
+        ["iptables", "-C", "OUTPUT", "-j", "VPNKILL"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3,
+    ).returncode == 0
+except Exception:
+    pass
 
 # 6. Installed binaries check for all tools
 bin_checks = {
@@ -700,7 +720,8 @@ print(json.dumps({
         "tun0": tun0_up,
         "location": vpn_prefs.get("LOCATION", "Amsterdam"),
         "autostart": vpn_prefs.get("AUTOSTART", "1") == "1",
-        "killswitch": vpn_prefs.get("KILLSWITCH", "0") == "1",
+        "killswitch": vpn_killswitch,
+        "killswitch_pref": vpn_prefs.get("KILLSWITCH", "0") == "1",
         "locations": vpn_locations or ["Amsterdam", "Miami", "Montreal", "New York City", "Paris", "Seattle"],
     },
     "installed_tools": bin_checks,
@@ -959,6 +980,7 @@ PY
                 "connected": bool(vpn_info.get("connected")),
                 "location": vpn_info.get("location", "Amsterdam"),
                 "killswitch": bool(vpn_info.get("killswitch", False)),
+                "killswitch_pref": bool(vpn_info.get("killswitch_pref", False)),
             },
             "running_services_count": running_services + desktop_running,
             "total_services_count": len(quick_links) + len(snap.get("desktop_apps") or []),
@@ -1065,7 +1087,7 @@ PY
                 "enabled_in_tools": switches.get("sentinel", True),
             },
             "vpn": snap.get("vpn") or {
-                "connected": False, "location": "Amsterdam", "autostart": True, "killswitch": False,
+                "connected": False, "location": "Amsterdam", "autostart": True, "killswitch": False, "killswitch_pref": False,
                 "locations": ["Amsterdam", "Miami", "Montreal", "New York City", "Paris", "Seattle"],
             },
             "security_runtime": self._cached("security_runtime", 4.0, self._probe_security_runtime),
@@ -1171,7 +1193,7 @@ PY
             "container_running": bool(container.get("running")),
             "egress": egress,
             "vpn": snap.get("vpn") or {
-                "connected": False, "location": "Amsterdam", "autostart": True, "killswitch": False,
+                "connected": False, "location": "Amsterdam", "autostart": True, "killswitch": False, "killswitch_pref": False,
                 "locations": ["Amsterdam", "Miami", "Montreal", "New York City", "Paris", "Seattle"],
             },
             "app_ports": app_ports,
