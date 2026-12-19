@@ -3,7 +3,7 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
-## [Unreleased]
+## [0.6.0] - 2026-12-19
 
 ### Added
 
