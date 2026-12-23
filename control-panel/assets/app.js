@@ -826,7 +826,9 @@ Steps:
               <div class="row-text">
                 <div class="row-title">RiseupVPN Tunnel
                   <span class="badge ${vpn.connected ? 'badge-good' : ''}">${vpn.connected ? `Connected · ${esc(vpn.location)}` : 'Disconnected'}</span>
-                  ${vpn.killswitch ? '<span class="badge badge-warn">Killswitch ON</span>' : ''}
+                  ${vpn.killswitch
+                    ? '<span class="badge badge-warn">Killswitch ACTIVE</span>'
+                    : (vpn.killswitch_pref ? '<span class="badge">Killswitch on connect</span>' : '')}
                 </div>
                 <div class="row-desc">Community LEAP OpenVPN tunnel (coexists with Sentinel via UDP exemption)</div>
               </div>
@@ -1073,8 +1075,17 @@ Steps:
           </div>
           <div class="row-list">
             <div class="row-item">
-              <div class="row-text"><div class="row-title">Killswitch</div><div class="row-desc">Block non-tunnel outbound traffic if VPN drops</div></div>
-              <button class="switch ${vpn.killswitch ? 'on' : ''}" data-vpn="${vpn.killswitch ? 'killswitch_off' : 'killswitch_on'}"></button>
+              <div class="row-text">
+                <div class="row-title">Killswitch ${vpn.killswitch
+                  ? '<span class="badge badge-warn">Active</span>'
+                  : (vpn.killswitch_pref ? '<span class="badge">Re-arms on connect</span>' : '')}</div>
+                <div class="row-desc">${vpn.killswitch
+                  ? 'Active in kernel — blocking non-tunnel outbound traffic'
+                  : (vpn.killswitch_pref
+                      ? 'Saved ON — disarmed while disconnected, will re-arm on next connect'
+                      : 'Block non-tunnel outbound traffic if VPN drops')}</div>
+              </div>
+              <button class="switch ${(vpn.killswitch || vpn.killswitch_pref) ? 'on' : ''}" data-vpn="${(vpn.killswitch || vpn.killswitch_pref) ? 'killswitch_off' : 'killswitch_on'}"></button>
             </div>
             <div class="row-item">
               <div class="row-text"><div class="row-title">Autostart on Boot</div><div class="row-desc">Connect RiseupVPN automatically on container start</div></div>

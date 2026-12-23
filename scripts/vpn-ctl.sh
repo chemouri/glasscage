@@ -29,11 +29,11 @@
 #   app (vscode) --REDIRECT--> glassgate (root, decrypts) --default route--> tun0
 #   openvpn (root, UDP/1194) ----------------------------------------------------> direct
 #
-# The SENTINEL nat chain matches `-p tcp` and RETURNs on --uid-owner 0. Our
-# tunnel is UDP *and* runs as root, so it is exempt twice over, while
-# glassgate's own upstream connections follow the default route into the
-# tunnel. Net effect: the VPN changes the exit IP without blinding sentinel -
-# every prompt and reply is still visible in `devc inspect`.
+# The GLASSGATE nat chain matches `-p tcp` and RETURNs on `mark match 0x1337`
+# (Glassgate's own outbound `SO_MARK`). Our tunnel is UDP, so it never enters
+# the TCP redirect chain, while Glassgate's own upstream connections follow the
+# default route into the tunnel. Net effect: the VPN changes the exit IP without
+# blinding Glassgate - every prompt and reply is still visible in `devc inspect`.
 set -uo pipefail
 
 # NOT $HOME. sudo resets HOME to /root in this image, and both the docs and
@@ -81,6 +81,11 @@ VPN_PROTO="${VPN_PROTO:-udp}"
 CERT_RENEW_DAYS="${VPN_CERT_RENEW_DAYS:-7}"
 EIP_MAX_AGE_HOURS="${VPN_EIP_MAX_AGE_HOURS:-168}"
 WATCHDOG_INTERVAL="${VPN_WATCHDOG_INTERVAL:-120}"
+# Restart Glassgate after a route transition (eth0 <-> tun0) when running so its
+# pooled upstream HTTP/1.1 & HTTP/2 sockets bound to the old interface IP do not
+# silently blackhole previously visited hosts. Set to 0 to opt out.
+VPN_REFRESH_SENTINEL="${VPN_REFRESH_SENTINEL:-1}"
+SENTINEL_CTL="${VPN_SENTINEL_CTL:-/usr/local/bin/sentinel}"
 
 KILLSWITCH_CHAIN="VPNKILL"
 KILLSWITCH6_CHAIN="VPNKILL6"
@@ -263,6 +268,14 @@ eip_is_stale() {
   [ "$age" -ge "$EIP_MAX_AGE_HOURS" ]
 }
 
+# True when any provider artifact (gateway list, CA, client cert) is missing or
+# due for renewal and actually needs network access to refresh.
+material_needs_refresh() {
+  [ ! -f "$EIP_FILE" ] || eip_is_stale \
+    || [ ! -f "$CA_FILE" ] || ca_needs_renewal \
+    || cert_needs_renewal
+}
+
 # Refresh whatever is missing or stale. Quiet when there's nothing to do, so it
 # is safe on every container start.
 refresh_material() {
@@ -341,6 +354,16 @@ tunnel_works() {
   # not only when the tunnel is dead, so ask the weaker question rather than
   # tearing down a gateway that may be carrying traffic fine.
   curl -fsS --max-time 10 -o /dev/null https://example.com 2>/dev/null
+}
+
+# Flush Glassgate's upstream connection pool after a route change (eth0 <-> tun0).
+# Pooled keep-alive / HTTP/2 sockets remain bound to the previous interface's IP
+# and silently stall until TCP timeout when the default route switches.
+refresh_sentinel_pool() {
+  [ "$VPN_REFRESH_SENTINEL" = "1" ] || return 0
+  [ -x "$SENTINEL_CTL" ] || return 0
+  pgrep -x glassgate >/dev/null 2>&1 || return 0
+  sudo "$SENTINEL_CTL" restart >/dev/null 2>&1 || true
 }
 
 # Drop a failed attempt without disturbing anything a retry needs.
@@ -451,19 +474,39 @@ do_up() {
   have_tun || { print_inactive_reason; return 0; }
   have_openvpn || { print_inactive_reason; return 0; }
 
-  # A chain left armed from an earlier session would block the provider calls
-  # below (gateway list, CA, cert). Disarm for the refresh; it is re-applied
-  # before the first dial, so nothing plaintext escapes once we are dialling.
-  killswitch_active && killswitch_clear
+  # Check live tunnel state BEFORE touching iptables or refreshing material:
+  # calling `up` while already connected must never disarm an active kill switch.
+  if is_up; then
+    local target="$want"
+    local resolved; resolved="$(resolve_location "$want" 2>/dev/null)" && target="$resolved"
+    info "already connected to $(current_location) - use 'switch $target' to move"
+    return 0
+  fi
 
-  refresh_material
-  [ -f "$EIP_FILE" ] && [ -f "$CA_FILE" ] && [ -f "$CERT_FILE" ] \
-    || { err "missing provider material - try 'devc vpn update'"; return 1; }
+  # Only disarm an already-armed chain when provider material is actually
+  # missing/stale and needs network access. During normal `switch` and watchdog
+  # reconnects material is fresh, so the kill switch stays continuously armed
+  # with zero plaintext leak gap.
+  local disarmed_for_refresh=0
+  if material_needs_refresh; then
+    if killswitch_active; then
+      killswitch_clear
+      disarmed_for_refresh=1
+    fi
+    refresh_material
+  fi
+  if [ ! -f "$EIP_FILE" ] || [ ! -f "$CA_FILE" ] || [ ! -f "$CERT_FILE" ]; then
+    [ "$disarmed_for_refresh" = "1" ] && [ "$KILLSWITCH" = "1" ] && killswitch_apply "$want"
+    err "missing provider material - try 'devc vpn update'"
+    return 1
+  fi
 
-  local loc; loc="$(resolve_location "$want")" \
-    || { err "unknown location '$want' - see 'devc vpn list'"; return 1; }
-
-  is_up && { info "already connected to $(current_location) - use 'switch $loc' to move"; return 0; }
+  local loc
+  if ! loc="$(resolve_location "$want")"; then
+    [ "$disarmed_for_refresh" = "1" ] && [ "$KILLSWITCH" = "1" ] && killswitch_apply "$LOCATION"
+    err "unknown location '$want' - see 'devc vpn list'"
+    return 1
+  fi
 
   # is_up() said no. If openvpn is nevertheless running against our config the
   # pidfile is stale, or something started outside this script - either way,
@@ -474,8 +517,15 @@ do_up() {
     sleep 1
   fi
 
-  local before; before="$(egress_ip)"
-  echo "$before" > "$STATE_DIR/.egress-before"
+  # Never probe plaintext egress_ip() while the kill switch is already armed
+  # (e.g. during `switch` or a watchdog reconnect): reuse the saved direct IP.
+  local before
+  if killswitch_active; then
+    before="$(cat "$STATE_DIR/.egress-before" 2>/dev/null || echo unknown)"
+  else
+    before="$(egress_ip)"
+    echo "$before" > "$STATE_DIR/.egress-before"
+  fi
 
   # Arm the chain BEFORE the first dial. With the switch on and the tunnel
   # down, the handshake is itself "non-tunnel outbound traffic" - so arming
@@ -510,6 +560,7 @@ do_up() {
       continue
     fi
 
+    refresh_sentinel_pool
     if tunnel_works "$before"; then ok=1; break; fi
     warn "${gw:-gateway} connected but forwards no traffic - no egress"
     teardown_attempt
@@ -553,6 +604,7 @@ do_down() {
   # restored under a live tunnel and every lookup began to hang.
   [ -f "$RESOLV_BACKUP" ] && [ -z "$(tunnel_ip)" ] \
     && sudo VPN_STATE_DIR="$STATE_DIR" "$DNS_HOOK" down >/dev/null 2>&1
+  [ "$keep" = "keep" ] || refresh_sentinel_pool
   return 0
 }
 
@@ -584,8 +636,10 @@ gateway_allowlist() {
   [ -n "$loc" ] || loc="$(current_location)"
   if [ "$loc" = "?" ]; then load_prefs; loc="$LOCATION"; fi
   # 1. The profile openvpn is actually running with, read from its own argv -
-  #    the one source that cannot go stale while a session is up.
-  cfg="$(ps -eo args= 2>/dev/null | sed -n 's|^openvpn --config \(.*\.ovpn\).*|\1|p' | head -1)"
+  #    the one source that cannot go stale while a session is up. Match comm
+  #    literally so full paths (/usr/sbin/openvpn) and arbitrary flag order
+  #    work while helper processes (grep/sed/awk) can never match.
+  cfg="$(ps -eo comm=,args= 2>/dev/null | awk '$1 == "openvpn" { for (i=2; i<=NF; i++) if ($i == "--config" && i < NF) { print $(i+1); exit } }')"
   if [ -n "$cfg" ] && [ -f "$cfg" ]; then awk '/^remote /{print $2}' "$cfg"; fi
   # 2. The profile for the location we believe we are on.
   awk '/^remote /{print $2}' "$STATE_DIR/${loc// /_}.ovpn" 2>/dev/null
@@ -607,8 +661,10 @@ killswitch_apply() {
   # The docker bridge stays open, or the published ports and every `devc
   # forward` relay would die along with the tunnel.
   sudo iptables -A "$KILLSWITCH_CHAIN" -d 172.16.0.0/12 -j RETURN
+  # Scope gateway exemptions strictly to OpenVPN's transport/port (UDP 1194)
+  # so non-tunnel TCP/UDP traffic to gateway IPs cannot leak in plaintext.
   for gw in $(gateway_allowlist "$loc" | sort -u); do
-    sudo iptables -A "$KILLSWITCH_CHAIN" -d "$gw" -j RETURN
+    sudo iptables -A "$KILLSWITCH_CHAIN" -d "$gw" -p "$VPN_PROTO" --dport "$VPN_PORT" -j RETURN
   done
   sudo iptables -A "$KILLSWITCH_CHAIN" -j REJECT --reject-with icmp-net-unreachable
   sudo iptables -C OUTPUT -j "$KILLSWITCH_CHAIN" 2>/dev/null \
