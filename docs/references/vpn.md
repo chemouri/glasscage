@@ -106,11 +106,11 @@ app (vscode) --REDIRECT--> glassgate (root, decrypts) --default route--> tun0 --
 openvpn (root, UDP/1194) --------------------------------------------------> direct
 ```
 
-The `EGRESS_SENTINEL` nat chain matches `-p tcp` and `RETURN`s on `--uid-owner 0`. The
-tunnel is UDP *and* runs as root, so it is exempt twice over, while Glassgate's
-own upstream connections follow the default route into the tunnel. **The VPN
-changes the exit IP; every prompt and reply is still visible in `gcage inspect`.**
-`iptables_redirect.sh` needed no change.
+The `GLASSGATE` nat chain matches `-p tcp` and `RETURN`s on `mark match 0x1337`
+(Glassgate's own outbound `SO_MARK`). The tunnel is UDP, so it never enters the
+TCP redirect chain, while Glassgate's own upstream connections follow the
+default route into the tunnel. **The VPN changes the exit IP; every prompt and
+reply is still visible in `gcage inspect`.**
 
 ### Four things that will bite you
 
@@ -136,23 +136,27 @@ changes the exit IP; every prompt and reply is still visible in `gcage inspect`.
 ### Kill switch (off by default)
 
 `gcage vpn killswitch on` adds a `VPNKILL` OUTPUT chain permitting loopback,
-`tun+`, the docker bridge and the gateways of the location you are connected to,
-rejecting the rest — separate from `SENTINEL`, never touching it. The bridge
-stays open deliberately, or the published ports and every `gcage forward` relay
-would die with the tunnel. `VPNKILL6` mirrors it on IPv6, but only when the
-container has a global v6 address or a v6 default route; with neither there is
-nothing to block and no chain is created.
+`tun+`, the docker bridge and UDP/1194 to the gateways of the location you are
+connected to, rejecting the rest — separate from Glassgate, never touching it.
+The bridge stays open deliberately, or the published ports and every
+`gcage forward` relay would die with the tunnel. `VPNKILL6` mirrors it on IPv6,
+but only when the container has a global v6 address or a v6 default route; with
+neither there is nothing to block and no chain is created.
 
 The allowlist is the gateway openvpn is *actually* dialling (read from its own
 argv) plus the other gateways of that location, because a reconnect rotates and
 fails over. It is deliberately not "every profile in the state dir": that would
-permit plaintext egress to countries you are not using.
+permit plaintext egress to countries you are not using. Each gateway rule is
+scoped to OpenVPN's transport and port (`UDP/1194`), so non-tunnel traffic to
+gateway IPs stays blocked.
 
 Setting and enforcement are kept apart, which matters in two places:
 
-- `down` and `switch` drop the rules but keep the setting, so the next connect
-  re-arms it. Only `killswitch off` turns it off for good. A `switch` re-points
-  the chain at the new country's gateways *before* the old tunnel goes down.
+- `down` drops the rules so direct egress works when you intentionally
+  disconnect, while keeping the setting so the next connect re-arms it. Only
+  `killswitch off` turns it off for good. `switch` re-points the chain at the
+  new country's gateways *before* the old tunnel goes down and keeps the chain
+  armed continuously across the move (no plaintext refresh/IP probe gap).
 - the chain is armed *before* openvpn dials, not after it connects. Otherwise an
   armed switch rejects the handshake that would have lifted the block — a
   deadlock where every reconnect fails.

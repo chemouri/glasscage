@@ -88,6 +88,7 @@ class VpnKillswitchGuardTests(unittest.TestCase):
                 "VPN_STATE_DIR": str(state),
                 "VPN_SCRATCH_DIR": str(root / "scratch"),
                 "VPN_PID_FILE": str(root / "vpn.pid"),
+                "VPN_REFRESH_SENTINEL": "0",
             }
         )
         return env
@@ -191,6 +192,84 @@ class VpnKillswitchGuardTests(unittest.TestCase):
             source,
             "STATE_DIR must not be anchored to $HOME - sudo rewrites HOME to /root",
         )
+
+    def test_do_up_checks_is_up_before_touching_killswitch(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        start = source.index("do_up() {")
+        body = source[start : source.index("\n}\n", start)]
+        is_up_pos = body.index("if is_up;")
+        clear_pos = body.index("killswitch_clear")
+        self.assertLess(
+            is_up_pos,
+            clear_pos,
+            "do_up must return early if already connected before ever calling killswitch_clear",
+        )
+
+    def test_do_up_keeps_killswitch_armed_when_material_is_fresh(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        start = source.index("do_up() {")
+        body = source[start : source.index("\n}\n", start)]
+        self.assertIn("if material_needs_refresh; then", body)
+        self.assertIn("if killswitch_active; then", body)
+        self.assertNotIn(
+            "killswitch_active && killswitch_clear",
+            body,
+            "do_up must not unconditionally clear an active kill switch during switch/reconnect",
+        )
+
+    def test_gateway_allowlist_rules_scoped_to_vpn_proto_and_port(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        start = source.index("killswitch_apply() {")
+        body = source[start : source.index("\n}\n", start)]
+        self.assertIn(
+            '-d "$gw" -p "$VPN_PROTO" --dport "$VPN_PORT" -j RETURN',
+            body,
+            "gateway allowlist rules must be scoped to OpenVPN's protocol and port",
+        )
+
+    def test_allowlist_reads_full_path_openvpn_argv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            state = _state_dir(root)
+            custom = state / "Custom.ovpn"
+            custom.write_text(PROFILE.format(ip="198.51.100.42"))
+            env = self._env(root, state)
+            fake_bin = root / "bin2"
+            fake_bin.mkdir()
+            ps = fake_bin / "ps"
+            ps.write_text(
+                f"#!/bin/sh\necho 'openvpn /usr/sbin/openvpn --daemon --config {custom} --verb 3'\n"
+            )
+            ps.chmod(0o755)
+            env["PATH"] = str(fake_bin) + os.pathsep + env["PATH"]
+            result = subprocess.run(
+                [str(SCRIPT), "__allowlist", "Paris"],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("198.51.100.42", result.stdout.split())
+
+    def test_panel_ui_reflects_killswitch_pref_as_well_as_live_chain(self):
+        app_js = (ROOT / "control-panel" / "assets" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("vpn.killswitch_pref", app_js)
+        self.assertIn("(vpn.killswitch || vpn.killswitch_pref)", app_js)
+
+    def test_route_transitions_refresh_glassgate_upstream_pool(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("refresh_sentinel_pool()", source)
+        up_start = source.index("do_up() {")
+        up_body = source[up_start : source.index("\n}\n", up_start)]
+        self.assertLess(
+            up_body.index("refresh_sentinel_pool"),
+            up_body.index('tunnel_works "$before"'),
+            "Glassgate upstream pool must be refreshed after tun0 comes up and before probing",
+        )
+        down_start = source.index("do_down() {")
+        down_body = source[down_start : source.index("\n}\n", down_start)]
+        self.assertIn('[ "$keep" = "keep" ] || refresh_sentinel_pool', down_body)
 
 
 if __name__ == "__main__":

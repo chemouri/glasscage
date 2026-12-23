@@ -29,7 +29,19 @@ Versioning follows [Semantic Versioning](https://semver.org/); the current relea
   the VPN perfectly healthy.
 - The control panel reports the kill switch from the kernel
   (`iptables -C OUTPUT -j VPNKILL`) instead of from the preference, and exposes
-  the preference separately.
+  the preference separately in both the API and the Web UI (showing Active vs.
+  Re-arms on connect and letting you turn a saved preference off while
+  disconnected).
+- Hardened VPN kill switch transitions: `vpn up` no longer disarms an active
+  kill switch when already connected or when switching/reconnecting with fresh
+  provider material (avoiding plaintext leak gaps during `switch`/reconnect),
+  `gateway_allowlist` matches `openvpn` by process `comm` regardless of full
+  binary path or flag order, and gateway iptables rules are scoped to
+  OpenVPN's `UDP/1194` transport instead of all ports.
+- **Glassgate no longer stalls HTTPS after VPN route transitions**: `vpn-ctl.sh`
+  refreshes Glassgate after `tun0` comes up or tears down so upstream pooled
+  HTTP/1.1 and HTTP/2 sockets bound to the previous interface IP do not
+  blackhole previously visited hosts (such as `icanhazip.com` or LLM APIs).
 
 ## [0.6.0] - 2026-12-19
 
