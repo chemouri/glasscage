@@ -756,5 +756,354 @@ class ProtocolUnitTests(unittest.TestCase):
         return str(self._kf)
 
 
+class McpAndCdpTests(GatewayFixture):
+    """Tests Streamable HTTP /mcp, boundary isolation, and /cdp/<app> proxy."""
+
+    def test_mcp_requires_bearer_or_controller_cookie(self):
+        status, _, _ = self.h.request("/mcp")
+        self.assertEqual(status, 401)
+        status, _, _ = self.h.request(
+            "/mcp", method="POST",
+            headers={"Content-Type": "application/json"},
+            body=b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
+        )
+        self.assertEqual(status, 401)
+        # View-only cookie must not access /mcp.
+        view_cookie, _, _, _ = self.h.login("view")
+        status, _, _ = self.h.request(
+            "/mcp", method="POST", cookie=view_cookie,
+            headers={"Content-Type": "application/json"},
+            body=b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
+        )
+        self.assertEqual(status, 401)
+
+    def test_llms_txt_and_skill_md_omit_token(self):
+        for p in ("/llms.txt", "/skill.md", "/.well-known/skill.md"):
+            status, _, body = self.h.request(p)
+            self.assertEqual(status, 200, p)
+            self.assertNotIn(TOKEN.encode(), body)
+            self.assertIn(b"/mcp", body)
+
+    def test_mcp_initialize_tools_list_and_boundary_isolation(self):
+        hdrs = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}
+        # Foreign Origin must be rejected even with valid Bearer token.
+        status, _, _ = self.h.request(
+            "/mcp", method="POST",
+            headers={**hdrs, "Origin": "https://evil.example"},
+            body=b'{"jsonrpc":"2.0","id":1,"method":"initialize"}',
+        )
+        self.assertEqual(status, 403)
+
+        # Discovery GET /mcp
+        status, _, body = self.h.request("/mcp", headers={"Authorization": f"Bearer {TOKEN}"})
+        self.assertEqual(status, 200)
+        disc = json.loads(body)
+        self.assertEqual(disc["protocol"], "mcp-streamable-http")
+        tool_names = {t["name"] for t in disc["tools"]}
+        self.assertIn("desktop_app_control", tool_names)
+        self.assertIn("display_screenshot", tool_names)
+        self.assertIn("cdp_evaluate", tool_names)
+
+        # JSON-RPC initialize + tools/list + resources/list + boundary-forbidden tools/call
+        status, _, body = self.h.request(
+            "/mcp", method="POST", headers=hdrs,
+            body=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}}).encode(),
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["result"]["serverInfo"]["name"], "glasscage-desktop")
+
+        status, _, body = self.h.request(
+            "/mcp", method="POST", headers=hdrs,
+            body=json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "token_rotate", "arguments": {}}}).encode(),
+        )
+        self.assertEqual(status, 200)
+        res = json.loads(body)["result"]
+        self.assertTrue(res["isError"])
+        self.assertIn("Boundary Isolation Policy", res["content"][0]["text"])
+
+        status, _, body = self.h.request(
+            "/mcp", method="POST", headers=hdrs,
+            body=json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "display_status", "arguments": {}}}).encode(),
+        )
+        self.assertEqual(status, 200)
+        res = json.loads(body)["result"]
+        self.assertFalse(res["isError"])
+        self.assertIn("novnc_clients", res["structuredContent"])
+
+    def test_cdp_http_and_websocket_proxy_with_auth_and_rewrite(self):
+        import base64
+        import hashlib
+        import http.server
+
+        # Fake Electron CDP HTTP + WebSocket server on container loopback
+        class FakeCdpServer:
+            def __init__(self) -> None:
+                self.sock = socket.socket()
+                self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                self.sock.bind(("127.0.0.1", 0))
+                self.sock.listen(8)
+                self.port = self.sock.getsockname()[1]
+                self.stop_flag = False
+                self.thread = threading.Thread(target=self._run, daemon=True)
+                self.thread.start()
+
+            def _run(self) -> None:
+                while not self.stop_flag:
+                    try:
+                        conn, _ = self.sock.accept()
+                    except OSError:
+                        return
+                    threading.Thread(target=self._handle, args=(conn,), daemon=True).start()
+
+            def _handle(self, conn: socket.socket) -> None:
+                try:
+                    raw = b""
+                    while b"\r\n\r\n" not in raw:
+                        c = conn.recv(4096)
+                        if not c:
+                            return
+                        raw += c
+                    req_line = raw.split(b"\r\n", 1)[0].decode()
+                    path = req_line.split(" ")[1]
+                    if path.startswith("/json/version"):
+                        body = json.dumps({
+                            "Browser": "Chrome/148.0.0.0",
+                            "webSocketDebuggerUrl": f"ws://127.0.0.1:{self.port}/devtools/browser/test1",
+                        }).encode()
+                        conn.sendall(
+                            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                            + f"Content-Length: {len(body)}\r\n\r\n".encode()
+                            + body
+                        )
+                    elif path.startswith("/devtools/browser/test1"):
+                        hdr_lines = raw.decode(errors="ignore").split("\r\n")
+                        ws_key = ""
+                        for ln in hdr_lines:
+                            if ln.lower().startswith("sec-websocket-key:"):
+                                ws_key = ln.split(":", 1)[1].strip()
+                        acc = base64.b64encode(hashlib.sha1((ws_key + gate.WS_GUID).encode()).digest()).decode()
+                        conn.sendall(
+                            b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                            + f"Sec-WebSocket-Accept: {acc}\r\n\r\n".encode()
+                        )
+                        # Echo one text frame back with modified result
+                        r = gate.WsReader(conn.makefile("rb"))
+                        op, payload = r.read()
+                        if op == 0x1:
+                            msg = json.loads(payload)
+                            reply = json.dumps({"id": msg["id"], "result": {"ok": True}}).encode()
+                            conn.sendall(gate.ws_frame(0x1, reply))
+                except OSError:
+                    pass
+                finally:
+                    conn.close()
+
+            def close(self) -> None:
+                self.stop_flag = True
+                try:
+                    self.sock.close()
+                except OSError:
+                    pass
+
+        cdp = FakeCdpServer()
+        self.addCleanup(cdp.close)
+        apps_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(apps_tmp.cleanup)
+        conf = pathlib.Path(apps_tmp.name) / "qoder-ide.conf"
+        conf.write_text(f'DESKTOP_CDP_PORT="{cdp.port}"\n', encoding="utf-8")
+        prev_dir = self.h.gate.desktop_cfg.apps_dir
+        self.h.gate.desktop_cfg.apps_dir = pathlib.Path(apps_tmp.name)
+        self.addCleanup(lambda: setattr(self.h.gate.desktop_cfg, "apps_dir", prev_dir))
+
+        # Unauthenticated CDP must be rejected
+        status, _, _ = self.h.request("/cdp/qoder-ide/json/version/")
+        self.assertEqual(status, 401)
+
+        # Authenticated CDP /json/version/ rewrites webSocketDebuggerUrl to host gate path
+        status, _, body = self.h.request(
+            "/cdp/qoder-ide/json/version/",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+        )
+        self.assertEqual(status, 200, body)
+        ver = json.loads(body)
+        self.assertEqual(ver["webSocketDebuggerUrl"], f"ws://127.0.0.1:{self.h.port}/cdp/qoder-ide/devtools/browser/test1")
+
+        # Authenticated CDP WebSocket tunnel works bidirectionally
+        sock = socket.create_connection(("127.0.0.1", self.h.port), timeout=5)
+        self.addCleanup(sock.close)
+        sock.sendall((
+            f"GET /cdp/qoder-ide/devtools/browser/test1 HTTP/1.1\r\n"
+            f"Host: 127.0.0.1:{self.h.port}\r\n"
+            f"Authorization: Bearer {TOKEN}\r\n"
+            f"Upgrade: websocket\r\nConnection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        ).encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            head += sock.recv(1)
+        self.assertIn(b"101", head.split(b"\r\n", 1)[0])
+        ws_send(sock, json.dumps({"id": 7, "method": "Runtime.evaluate"}).encode(), opcode=0x1)
+        op, reply = ws_read(sock)
+        self.assertEqual(op, 0x1)
+        self.assertEqual(json.loads(reply), {"id": 7, "result": {"ok": True}})
+
+
+    def test_inspector_proxy_and_gecko_marionette_tools(self):
+        import base64
+        import hashlib
+
+        # 1. Fake WebKitGTK Inspector HTTP + WS server
+        class FakeInspector:
+            def __init__(self) -> None:
+                self.sock = socket.socket()
+                self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                self.sock.bind(("127.0.0.1", 0))
+                self.sock.listen(8)
+                self.port = self.sock.getsockname()[1]
+                self.stop_flag = False
+                self.thread = threading.Thread(target=self._run, daemon=True)
+                self.thread.start()
+
+            def _run(self) -> None:
+                while not self.stop_flag:
+                    try:
+                        conn, _ = self.sock.accept()
+                    except OSError:
+                        return
+                    threading.Thread(target=self._handle, args=(conn,), daemon=True).start()
+
+            def _handle(self, conn: socket.socket) -> None:
+                try:
+                    raw = b""
+                    while b"\r\n\r\n" not in raw:
+                        c = conn.recv(4096)
+                        if not c:
+                            return
+                        raw += c
+                    req_line = raw.split(b"\r\n", 1)[0].decode()
+                    path = req_line.split(" ")[1]
+                    if path == "/":
+                        body = f'<html><a href="ws://127.0.0.1:{self.port}/socket/1">inspect</a></html>'.encode()
+                        conn.sendall(
+                            b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n"
+                            + f"Content-Length: {len(body)}\r\n\r\n".encode()
+                            + body
+                        )
+                    elif path.startswith("/socket/1"):
+                        ws_key = ""
+                        for ln in raw.decode(errors="ignore").split("\r\n"):
+                            if ln.lower().startswith("sec-websocket-key:"):
+                                ws_key = ln.split(":", 1)[1].strip()
+                        acc = base64.b64encode(hashlib.sha1((ws_key + gate.WS_GUID).encode()).digest()).decode()
+                        conn.sendall(
+                            b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                            + f"Sec-WebSocket-Accept: {acc}\r\n\r\n".encode()
+                        )
+                except OSError:
+                    pass
+                finally:
+                    conn.close()
+
+            def close(self) -> None:
+                self.stop_flag = True
+                try:
+                    self.sock.close()
+                except OSError:
+                    pass
+
+        insp = FakeInspector()
+        self.addCleanup(insp.close)
+        apps_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(apps_tmp.cleanup)
+        (pathlib.Path(apps_tmp.name) / "tauri-app.conf").write_text(
+            f'DESKTOP_WEBKIT_INSPECTOR_PORT="{insp.port}"\n', encoding="utf-8"
+        )
+        prev_dir = self.h.gate.desktop_cfg.apps_dir
+        self.h.gate.desktop_cfg.apps_dir = pathlib.Path(apps_tmp.name)
+        self.addCleanup(lambda: setattr(self.h.gate.desktop_cfg, "apps_dir", prev_dir))
+
+        status, _, _ = self.h.request("/inspector/tauri-app/")
+        self.assertEqual(status, 401)
+        status, _, body = self.h.request(
+            "/inspector/tauri-app/",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+        )
+        self.assertEqual(status, 200)
+        self.assertIn(f"ws://127.0.0.1:{self.h.port}/inspector/tauri-app/socket/1".encode(), body)
+
+        # 2. Fake Marionette TCP server for gecko_* MCP tools
+        class FakeMarionette:
+            def __init__(self) -> None:
+                self.sock = socket.socket()
+                self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                self.sock.bind(("127.0.0.1", 0))
+                self.sock.listen(4)
+                self.port = self.sock.getsockname()[1]
+                self.stop_flag = False
+                self.thread = threading.Thread(target=self._run, daemon=True)
+                self.thread.start()
+
+            def _run(self) -> None:
+                while not self.stop_flag:
+                    try:
+                        conn, _ = self.sock.accept()
+                    except OSError:
+                        return
+                    threading.Thread(target=self._handle, args=(conn,), daemon=True).start()
+
+            def _handle(self, conn: socket.socket) -> None:
+                try:
+                    hello = b'{"applicationType":"gecko","marionetteProtocol":3}'
+                    conn.sendall(f"{len(hello)}:".encode() + hello)
+                    buf = b""
+                    while True:
+                        while b":" not in buf:
+                            c = conn.recv(4096)
+                            if not c:
+                                return
+                            buf += c
+                        n_s, rest = buf.split(b":", 1)
+                        n = int(n_s)
+                        while len(rest) < n:
+                            c = conn.recv(n - len(rest))
+                            if not c:
+                                return
+                            rest += c
+                        buf = rest[n:]
+                        pkt = json.loads(rest[:n].decode())
+                        mid, cmd, _params = pkt[1], pkt[2], pkt[3]
+                        val = {"value": "ok-gecko"} if cmd == "WebDriver:ExecuteScript" else {}
+                        resp = json.dumps([1, mid, None, val]).encode()
+                        conn.sendall(f"{len(resp)}:".encode() + resp)
+                except OSError:
+                    pass
+                finally:
+                    conn.close()
+
+            def close(self) -> None:
+                self.stop_flag = True
+                try:
+                    self.sock.close()
+                except OSError:
+                    pass
+
+        mar = FakeMarionette()
+        self.addCleanup(mar.close)
+        prev_mp = self.h.gate.desktop_cfg.marionette_port
+        self.h.gate.desktop_cfg.marionette_port = mar.port
+        self.addCleanup(lambda: setattr(self.h.gate.desktop_cfg, "marionette_port", prev_mp))
+
+        hdrs = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}
+        status, _, body = self.h.request(
+            "/mcp", method="POST", headers=hdrs,
+            body=json.dumps({"jsonrpc": "2.0", "id": 11, "method": "tools/call",
+                             "params": {"name": "gecko_evaluate", "arguments": {"script": "return 1;"}}}).encode(),
+        )
+        self.assertEqual(status, 200)
+        res = json.loads(body)["result"]
+        self.assertFalse(res["isError"])
+        self.assertEqual(res["structuredContent"]["value"], "ok-gecko")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -775,6 +775,9 @@ RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
   xclip \
   xterm \
   dbus-x11 \
+  at-spi2-core \
+  gir1.2-atspi-2.0 \
+  python3-gi \
   libsecret-1-0 \
   gnome-keyring \
   fonts-dejavu-core \

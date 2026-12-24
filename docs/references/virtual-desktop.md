@@ -84,9 +84,22 @@ Notes for automation:
 
 - `gcage display url --view-only` gives a link that observes without stealing
   input — useful when a human is already working.
-- GUI apps that speak CDP expose their own loopback port (e.g. Trae IDE `:9335`,
-  OpenWork `:9336`, T3 Code `:9338`); `gcage desktop <app> status` prints it.
-  Those ports are separate from the desktop gateway and stay loopback-only.
+- **Streamable HTTP MCP (`/mcp`)**: Run `gcage display mcp` to print a
+  ready-to-paste `.mcp.json` snippet for `POST http://127.0.0.1:7900/mcp`
+  (`Authorization: Bearer <token>`). Follows Glassgate's `/mcp` pattern with
+  boundary isolation (X11 computer-use, MP4/PNG capture, allowlisted app
+  lifecycle, cross-toolkit AT-SPI2 accessibility for GTK/Qt/Firefox/LibreOffice,
+  Gecko/Camoufox Marionette, and Electron CDP tools; token rotation/revocation
+  and arbitrary shell execution stay CLI-only). Plain-text discovery lives at
+  `/llms.txt` and `/skill.md`.
+- **Authenticated Electron CDP & WebKitGTK Inspector (`/cdp/<app>`, `/inspector/<app>`)**:
+  GUI apps keep their raw debugger ports bound to container `127.0.0.1`
+  (`trae-ide` `:9335`, `openwork` `:9336`, `qoder-ide` `:9337`, `t3-code` `:9338`,
+  or `DESKTOP_WEBKIT_INSPECTOR_PORT` for Tauri/WebKitGTK), and `novnc-gate.py`
+  exposes them safely to the host under `http://127.0.0.1:7900/cdp/<app>` (or
+  `/inspector/<app>`) with `Authorization: Bearer <token>`. Run
+  `gcage display mcp --cdp qoder-ide` for a ready-to-use Playwright
+  `connect_over_cdp` snippet.
 - The token is a credential: do not paste it into logs, screenshots or tickets.
   Rotate with `gcage display token --rotate` when in doubt (live sessions keep
   working, new link exchanges are refused), or add `--revoke-sessions` to

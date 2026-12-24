@@ -33,6 +33,9 @@ apt-get install -y --no-install-recommends \
   xdg-utils \
   desktop-file-utils \
   dbus-x11 \
+  at-spi2-core \
+  gir1.2-atspi-2.0 \
+  python3-gi \
   libsecret-1-0 \
   gnome-keyring \
   libgtk-3-0t64 \

@@ -5,6 +5,39 @@ Versioning follows [Semantic Versioning](https://semver.org/); the current relea
 
 ## [Unreleased]
 
+### Added
+
+- **Virtual Desktop Streamable HTTP `/mcp` server and authenticated Electron CDP proxy
+  (`/cdp/<app>/...`)** in `virtual-desktop/bin/novnc-gate.py` and
+  `virtual-desktop/bin/desktop_mcp.py`, following Glassgate's `/mcp` pattern:
+  - `POST /mcp` (JSON-RPC 2.0) and `GET /mcp` (discovery) protected by
+    `Authorization: Bearer <token>` (or controller cookie), plus unauthenticated
+    `/llms.txt` and `/skill.md` discovery docs (no secrets).
+  - Exposes 29 tools across X11 computer-use (`display_screenshot`, `display_click`,
+    `display_move`, `display_drag`, `display_scroll`, `display_type`, `display_key`,
+    `display_windows`, `display_focus`, `display_resize`, `display_clipboard`,
+    `display_record`), allowlisted desktop app lifecycle (`desktop_apps_list`,
+    `desktop_app_control`), cross-toolkit **AT-SPI2 accessibility** (`a11y_tree`,
+    `a11y_action`, `a11y_set_text` for GTK, Qt, Firefox, and LibreOffice),
+    **Gecko / Camoufox Marionette** (`gecko_launch`, `gecko_navigate`,
+    `gecko_evaluate`, `gecko_click_selector`, `gecko_type_selector`,
+    `gecko_screenshot`), and Electron CDP (`cdp_list_targets`, `cdp_evaluate`,
+    `cdp_screenshot`, `cdp_click_selector`, `cdp_type_selector`), with strict
+    boundary isolation rejecting CLI-only operations (`token_rotate`,
+    `revoke_sessions`, shell exec).
+  - Direct authenticated HTTP + WebSocket proxy for both Electron CDP
+    (`http://127.0.0.1:7900/cdp/<app>`) and WebKitGTK/Tauri Inspector
+    (`http://127.0.0.1:7900/inspector/<app>`, `DESKTOP_WEBKIT_INSPECTOR_PORT`),
+    rewriting `ws://127.0.0.1:<port>/...` to the host gateway while keeping
+    per-app debuggers loopback-only inside the container.
+  - Added `at-spi2-core`, `gir1.2-atspi-2.0`, and `python3-gi` to the desktop
+    packages and wired `at-spi-bus-launcher`, `GTK_MODULES=gail:atk-bridge`,
+    `QT_ACCESSIBILITY=1`, and `DEVC_BROWSER_MARIONETTE_PORT` across
+    `display-ctl.sh`, `desktop-ctl.sh`, and `desktop-browser.sh`.
+  - Added `gcage display mcp [--cdp <app>] [--json]` (`display-ctl.sh mcp`) to
+    print a ready-to-paste `.mcp.json` snippet or Playwright `connect_over_cdp`
+    config.
+
 ### Fixed
 
 - **The VPN kill switch no longer blocks egress while the tunnel is up.** The

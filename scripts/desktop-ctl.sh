@@ -88,6 +88,8 @@ load_app() {
   DESKTOP_CONFIG_DIR="${DESKTOP_CONFIG_DIR:-$HOME/.config/$APP}"
   DESKTOP_DATA_DIR="${DESKTOP_DATA_DIR:-}"
   DESKTOP_CDP_PORT="${DESKTOP_CDP_PORT:-}"
+  DESKTOP_WEBKIT_INSPECTOR_PORT="${DESKTOP_WEBKIT_INSPECTOR_PORT:-}"
+  DESKTOP_MARIONETTE_PORT="${DESKTOP_MARIONETTE_PORT:-}"
   DESKTOP_ELECTRON="${DESKTOP_ELECTRON:-1}"
   DESKTOP_ARGS="${DESKTOP_ARGS:-}"
   DESKTOP_AUTOSTART="${DESKTOP_AUTOSTART:-1}"
@@ -365,6 +367,10 @@ do_launch() {
   if [ -S "$dbus_sock" ]; then
     export DBUS_SESSION_BUS_ADDRESS="unix:path=$dbus_sock"
   fi
+  export GTK_MODULES="${GTK_MODULES:-gail:atk-bridge}"
+  export GTK_A11Y="${GTK_A11Y:-atk}"
+  export QT_ACCESSIBILITY="${QT_ACCESSIBILITY:-1}"
+  export ACCESSIBILITY_ENABLED="${ACCESSIBILITY_ENABLED:-1}"
   local args=()
   if [ "$DESKTOP_ELECTRON" = "1" ]; then
     export ELECTRON_DISABLE_SANDBOX=1
@@ -372,6 +378,8 @@ do_launch() {
     [ -S "$dbus_sock" ] && args+=(--password-store=gnome-libsecret)
   fi
   [ -n "$DESKTOP_CDP_PORT" ] && args+=(--remote-debugging-address=127.0.0.1 --remote-debugging-port="$DESKTOP_CDP_PORT")
+  [ -n "$DESKTOP_WEBKIT_INSPECTOR_PORT" ] && export WEBKIT_INSPECTOR_HTTP_SERVER="127.0.0.1:${DESKTOP_WEBKIT_INSPECTOR_PORT}"
+  [ -n "$DESKTOP_MARIONETTE_PORT" ] && args+=(--marionette)
   # shellcheck disable=SC2086
   [ -n "$DESKTOP_ARGS" ] && args+=($DESKTOP_ARGS)
   info "launching $APP on DISPLAY=$DISPLAY_NUM${DESKTOP_CDP_PORT:+ (CDP $CDP_URL)} ..."
