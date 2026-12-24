@@ -18,10 +18,12 @@ the same stack that drives the Trae IDE (`trae-ide`), OpenWork (`openwork`) and 
 - **Interactive terminal (`xterm`)**: Configured in `~/.Xresources` with `selectToClipboard: true`, `Ctrl+Shift+C` / `Ctrl+Shift+V` clipboard bindings, and a 5,000-line scrollbar.
 
 See [`skills/tool-integration/references/use-case-desktop-gui.md`](../../skills/tool-integration/references/use-case-desktop-gui.md) and `scripts/desktop-apps/AGENTS.md` for the full checklist on adding UI tools and Openbox entries.
-- **CDP loopback** per app (`--remote-debugging-address=127.0.0.1
-  --remote-debugging-port=<port>`) for automation, e.g.
+- **CDP loopback & authenticated host proxy** per app (`--remote-debugging-address=127.0.0.1
+  --remote-debugging-port=<port>`) inside the container, e.g.
   `http://127.0.0.1:9335/json/version` (`trae-ide`) and
-  `http://127.0.0.1:9336/json/version` (`openwork`).
+  `http://127.0.0.1:9336/json/version` (`openwork`), plus Bearer-authenticated
+  host access at `http://127.0.0.1:7900/cdp/<app>` (`gcage display mcp --cdp <app>`)
+  and Streamable HTTP MCP at `http://127.0.0.1:7900/mcp` (`gcage display mcp`).
 - **Graphics-safe Electron flags & secret `.env` loading**: Electron apps launch with `ELECTRON_DISABLE_SANDBOX=1` and `--no-sandbox --disable-gpu --disable-dev-shm-usage --enable-unsafe-swiftshader`, and automatically source any `*.env` files placed in `/scratchpad/<app>/backup/env/*.env`.
 - Apps are launched with `setsid ... </dev/null` (and `start_new_session=True, close_fds=True` for URI callbacks) so they survive the
   `docker exec` session that started them.

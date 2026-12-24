@@ -51,7 +51,13 @@ COOKIE_NAME = "vd_gate"
 CSRF_HEADER = "X-VD-CSRF"
 MAX_HEADER_BYTES = 64 * 1024
 MAX_REQUEST_BODY = 4096
-RESERVED_PATHS = ("/open", "/session", "/control", "/healthz", "/websockify")
+RESERVED_PATHS = ("/open", "/session", "/control", "/healthz", "/websockify", "/mcp", "/cdp", "/inspector")
+MAX_MCP_BODY = 256 * 1024
+
+HERE = pathlib.Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+import desktop_mcp  # noqa: E402
 STATIC_MIME = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -669,6 +675,7 @@ class Gate:
         self.limiter = AttemptLimiter()
         self.lease = Lease()
         self.stats = {"clients": 0, "dropped": 0}
+        self.desktop_cfg = desktop_mcp.DesktopConfig()
         self._log_lock = threading.Lock()
         self._unauth_ws_hits: dict[str, tuple[float, int]] = {}
 
@@ -793,6 +800,38 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
             self._send_json(401, {"error": "authentication required"})
         return False
 
+    def _bearer_or_controller_ok(self) -> bool:
+        """Authenticate external MCP / CDP callers via Bearer token (or controller cookie)."""
+        peer = self._peer()
+        auth_hdr = (self.headers.get("Authorization") or "").strip()
+        if auth_hdr.lower().startswith("bearer "):
+            if self.gate.limiter.blocked(peer):
+                self._send_json(429, {"error": "too many authentication failures; try again later"})
+                return False
+            token = auth_hdr[7:].strip()
+            if self.gate.auth.verify_token(token):
+                self.gate.limiter.reset(peer)
+                return True
+            locked = self.gate.limiter.fail(peer)
+            time.sleep(0.25)
+            log(f"rejected bearer auth from {peer}")
+            if locked:
+                log(f"locked out {peer} after repeated bearer failures")
+            self._send_json(
+                401,
+                {"error": "invalid or expired bearer token"},
+                extra=[("WWW-Authenticate", "Bearer")],
+            )
+            return False
+        if self.gate.auth.cookie_role(self.headers.get("Cookie")) == "c":
+            return True
+        self._send_json(
+            401,
+            {"error": "authentication required (Authorization: Bearer <token>)"},
+            extra=[("WWW-Authenticate", "Bearer")],
+        )
+        return False
+
     # -- routing ------------------------------------------------------------ #
     def do_GET(self) -> None:  # noqa: N802 - stdlib naming
         route = urllib.parse.urlsplit(self.path)
@@ -802,6 +841,28 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
             return
         if path == "/healthz":
             self._send_json(200, {"ok": True})
+            return
+        if path in ("/llms.txt", "/skill.md", "/.well-known/skill.md"):
+            desktop_mcp.handle_discovery_doc(self, path, self.gate)
+            return
+        if path == "/mcp":
+            if not self._bearer_or_controller_ok():
+                return
+            desktop_mcp.handle_mcp_discovery(self, self.gate.desktop_cfg, self.gate)
+            return
+        if path.startswith("/cdp/") or path.startswith("/inspector/"):
+            if not self._bearer_or_controller_ok():
+                return
+            prefix = "inspector" if path.startswith("/inspector/") else "cdp"
+            rest = path[len(f"/{prefix}/"):]
+            app, _, subpath = rest.partition("/")
+            if not desktop_mcp.APP_NAME_RE.fullmatch(app):
+                self._send_json(400, {"error": "invalid desktop app id"})
+                return
+            if (self.headers.get("Upgrade") or "").lower() == "websocket":
+                desktop_mcp.handle_cdp_websocket(self, self.gate.desktop_cfg, app, subpath, route.query, prefix=prefix)
+            else:
+                desktop_mcp.handle_cdp_http(self, self.gate.desktop_cfg, app, subpath, route.query, prefix=prefix)
             return
         if path == "/open":
             self._handle_open(urllib.parse.parse_qs(route.query))
@@ -827,11 +888,12 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
 
     def do_POST(self) -> None:  # noqa: N802
         route = urllib.parse.urlsplit(self.path)
+        max_body = MAX_MCP_BODY if route.path == "/mcp" else MAX_REQUEST_BODY
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = 0
-        if length > MAX_REQUEST_BODY:
+        if length > max_body:
             self.close_connection = True
             self._send_json(413, {"error": "body too large"})
             return
@@ -841,6 +903,26 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
             raw_body = b""
         if not self.gate.host_allowed(self.headers.get("Host")):
             self._send_json(403, {"error": "invalid host"})
+            return
+        if route.path == "/mcp":
+            origin = self.headers.get("Origin")
+            if origin and not self.gate.origin_allowed(origin):
+                self._send_json(403, {"error": "cross-origin request refused"})
+                return
+            if not self._bearer_or_controller_ok():
+                return
+            desktop_mcp.handle_mcp_jsonrpc(self, self.gate.desktop_cfg, self.gate, raw_body)
+            return
+        if route.path.startswith("/cdp/") or route.path.startswith("/inspector/"):
+            if not self._bearer_or_controller_ok():
+                return
+            prefix = "inspector" if route.path.startswith("/inspector/") else "cdp"
+            rest = route.path[len(f"/{prefix}/"):]
+            app, _, subpath = rest.partition("/")
+            if not desktop_mcp.APP_NAME_RE.fullmatch(app):
+                self._send_json(400, {"error": "invalid desktop app id"})
+                return
+            desktop_mcp.handle_cdp_http(self, self.gate.desktop_cfg, app, subpath, route.query, prefix=prefix)
             return
         if route.path != "/control":
             self._send_json(404, {"error": "not found"})
@@ -879,6 +961,24 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
         self._send_json(200, self._session_payload(sid))
 
     # -- endpoints ---------------------------------------------------------- #
+    def do_PUT(self) -> None:  # noqa: N802
+        route = urllib.parse.urlsplit(self.path)
+        if not self.gate.host_allowed(self.headers.get("Host")):
+            self._send_json(403, {"error": "invalid host"})
+            return
+        if not route.path.startswith("/cdp/") and not route.path.startswith("/inspector/"):
+            self._send_json(405, {"error": "method not allowed"})
+            return
+        if not self._bearer_or_controller_ok():
+            return
+        prefix = "inspector" if route.path.startswith("/inspector/") else "cdp"
+        rest = route.path[len(f"/{prefix}/"):]
+        app, _, subpath = rest.partition("/")
+        if not desktop_mcp.APP_NAME_RE.fullmatch(app):
+            self._send_json(400, {"error": "invalid desktop app id"})
+            return
+        desktop_mcp.handle_cdp_http(self, self.gate.desktop_cfg, app, subpath, route.query, prefix=prefix)
+
     def _handle_open(self, query: dict[str, list[str]]) -> None:
         peer = self._peer()
         if self.gate.limiter.blocked(peer):

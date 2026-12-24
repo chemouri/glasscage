@@ -942,6 +942,14 @@ do_start_dbus_keyring() {
   fi
   export DBUS_SESSION_BUS_ADDRESS="unix:path=$DBUS_SOCK_FILE"
   export XDG_RUNTIME_DIR="$xdg_rt"
+  export GTK_MODULES="${GTK_MODULES:-gail:atk-bridge}"
+  export GTK_A11Y="${GTK_A11Y:-atk}"
+  export QT_ACCESSIBILITY="${QT_ACCESSIBILITY:-1}"
+  export ACCESSIBILITY_ENABLED="${ACCESSIBILITY_ENABLED:-1}"
+  if [ -x /usr/libexec/at-spi-bus-launcher ] && ! pgrep -u "$(id -u)" -x at-spi-bus-launcher >/dev/null 2>&1; then
+    DISPLAY="$DISPLAY_NUM" DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
+      /usr/libexec/at-spi-bus-launcher --launch-immediately >>"$LOG_FILE" 2>&1 &
+  fi
   if command -v gnome-keyring-daemon >/dev/null 2>&1; then
     if ! pgrep -u "$(id -u)" -x gnome-keyring-d >/dev/null 2>&1 && ! pgrep -u "$(id -u)" -f "gnome-keyring-daemon" >/dev/null 2>&1; then
       printf '\n' | DISPLAY="$DISPLAY_NUM" DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
@@ -1001,6 +1009,13 @@ do_start_novnc() {
       VD_GATE_TOKEN_FILE="$VNC_TOKEN_FILE" \
       VD_GATE_KEY_FILE="$GATE_KEY_FILE" \
       VD_GATE_RESIZE_INTERVAL="${DISPLAY_RESIZE_INTERVAL:-0.35}" \
+      VD_DISPLAY_CTL="$VD_BIN_DIR/display-ctl.sh" \
+      VD_DESKTOP_INPUT="$VD_BIN_DIR/desktop-input.sh" \
+      VD_DESKTOP_CTL="$DESKTOP_CTL_BIN" \
+      VD_DESKTOP_APPS_DIR="$DESKTOP_APPS_DIR" \
+      VD_DESKTOP_BROWSER="$DESKTOP_BROWSER_BIN" \
+      VD_DBUS_SOCK="$DBUS_SOCK_FILE" \
+      VD_CAPTURES_DIR="$CAPTURES_DIR" \
       "$GATE_PYTHON" "$GATE_BIN" --bind "$NOVNC_BIND" --port "$NOVNC_PORT" </dev/null >>"$LOG_FILE" 2>&1 ) &
   echo $! > "$NOVNC_PID_FILE"
   sleep 1
@@ -1014,6 +1029,14 @@ do_start_novnc() {
         VD_GATE_UPSTREAM="$upstream" \
         VD_GATE_TOKEN_FILE="$VNC_TOKEN_FILE" \
         VD_GATE_KEY_FILE="$GATE_KEY_FILE" \
+        VD_GATE_RESIZE_INTERVAL="${DISPLAY_RESIZE_INTERVAL:-0.35}" \
+        VD_DISPLAY_CTL="$VD_BIN_DIR/display-ctl.sh" \
+        VD_DESKTOP_INPUT="$VD_BIN_DIR/desktop-input.sh" \
+        VD_DESKTOP_CTL="$DESKTOP_CTL_BIN" \
+        VD_DESKTOP_APPS_DIR="$DESKTOP_APPS_DIR" \
+        VD_DESKTOP_BROWSER="$DESKTOP_BROWSER_BIN" \
+        VD_DBUS_SOCK="$DBUS_SOCK_FILE" \
+        VD_CAPTURES_DIR="$CAPTURES_DIR" \
         "$GATE_PYTHON" "$GATE_BIN" --bind "$NOVNC_BIND" --port "$NOVNC_PORT" </dev/null >>"$LOG_FILE" 2>&1 ) &
     echo $! > "$NOVNC_PID_FILE"
     sleep 2
@@ -1213,6 +1236,66 @@ cmd_token() {
   [ "$rotate" -eq 1 ] && rotate_gate_token
   [ "$revoke" -eq 1 ] && revoke_gate_sessions
   gate_token
+}
+
+cmd_mcp() {
+  local host="127.0.0.1" cdp_app="" as_json=0
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --host) shift; host="${1:-127.0.0.1}" ;;
+      --cdp)  shift; cdp_app="${1:-}" ;;
+      --json) as_json=1 ;;
+      -h|--help)
+        cat <<'EOF'
+Usage: display-ctl.sh mcp [--host ADDR] [--cdp <app>] [--json]
+
+Print a ready-to-paste `.mcp.json` snippet for the Streamable HTTP MCP server
+on `/mcp` (same pattern as Glassgate's `ggate token mcp`), or with `--cdp <app>`
+print the authenticated host CDP endpoint (`/cdp/<app>`).
+EOF
+        return 0
+        ;;
+      *) err "unknown mcp option: $1"; return 1 ;;
+    esac
+    shift
+  done
+  local token
+  token="$(gate_token)"
+  if [ -z "$token" ]; then
+    err "no capability token available"; return 1
+  fi
+  python3 - "$host" "$NOVNC_PORT" "$token" "$cdp_app" "$as_json" <<'PY'
+import json, sys
+
+host, port, token, cdp_app, as_json = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], int(sys.argv[5])
+mcp_url = f"http://{host}:{port}/mcp"
+cfg = {
+    "mcpServers": {
+        "glasscage-desktop": {
+            "type": "http",
+            "url": mcp_url,
+            "headers": {"Authorization": f"Bearer {token}"},
+        }
+    }
+}
+if cdp_app:
+    cdp_url = f"http://{host}:{port}/cdp/{cdp_app}"
+    if as_json:
+        print(json.dumps({
+            "app": cdp_app,
+            "cdp_url": cdp_url,
+            "headers": {"Authorization": f"Bearer {token}"},
+            "mcp_url": mcp_url,
+            "mcp_config": cfg,
+        }, indent=2))
+    else:
+        print(f"CDP URL : {cdp_url}")
+        print(f"Header  : Authorization: Bearer {token}")
+        print(f"Playwright example:")
+        print(f"  browser = p.chromium.connect_over_cdp({cdp_url!r}, headers={{'Authorization': f'Bearer {token}'}})")
+else:
+    print(json.dumps(cfg, indent=2))
+PY
 }
 
 cmd_logs() {
@@ -1482,6 +1565,7 @@ case "${1:-}" in
   status)     cmd_status ;;
   url)        shift; cmd_url "$@" ;;
   token)      shift; cmd_token "$@" ;;
+  mcp)        shift; cmd_mcp "$@" ;;
   logs)       cmd_logs ;;
   browser)    shift; cmd_browser "$@" ;;
   screenshot) shift; cmd_screenshot "$@" ;;
@@ -1499,6 +1583,7 @@ Lifecycle & streaming:
   url [--view-only] [--host ADDR]   Print tokenized desktop link (/open?token=...)
   token [--rotate] [--revoke-sessions]
                                     Print (or rotate/revoke) the capability token
+  mcp [--cdp <app>] [--json]        Print ready-to-paste .mcp.json (or CDP URL)
   logs                              Follow display stack log
   browser [url]                     Launch default desktop browser on :99
 

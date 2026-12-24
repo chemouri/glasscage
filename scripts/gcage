@@ -134,12 +134,12 @@ Tooling in this sandbox:
                         rotate|update|version|backup|restore|accounts|refresh|logs
                         (host UI: http://127.0.0.1:8007)
     display <args>      Virtual X11 desktop (TigerVNC + dynamic resize + noVNC)
-                        in the container: start|stop|restart|status|url|token|
+                        in the container: start|stop|restart|status|url|token|mcp|
                         logs|browser|screenshot|record|geometry|mouse-pos|move|
                         click|double-click|right-click|drag|scroll|type|key|
                         windows|focus|resize|clipboard|open
-                        (token-protected noVNC on :7900; `display url` prints
-                        an /open?token=... link, `display token` the raw token)
+                        (token-protected noVNC, /mcp Streamable HTTP, and
+                        authenticated /cdp/<app> proxy on :7900)
     egress <args>       Sentinel Egress Whitelist & Anti-Exfiltration Guard:
                         status|enforce|audit|logs|test <domain> [process]
                         (declarative policy: shared/egress.yaml)
@@ -1669,7 +1669,7 @@ cmd_complete() {
       token)     printf '%s\n' --rotate --revoke-sessions ;;
       clipboard) printf '%s\n' get set ;;
       windows)   printf '%s\n' --json ;;
-      "")        printf '%s\n' start stop restart status url token logs browser screenshot record geometry mouse-pos move click double-click right-click drag scroll type key windows focus resize clipboard open ;;
+      "")        printf '%s\n' start stop restart status url token mcp logs browser screenshot record geometry mouse-pos move click double-click right-click drag scroll type key windows focus resize clipboard open ;;
     esac ;;
   egress)    printf '%s\n' status enforce audit log logs test ;;
   kimi)      printf '%s\n' ensure status logs sessions backup restore update version home ;;

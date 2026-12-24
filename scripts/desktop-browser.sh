@@ -129,6 +129,7 @@ user_pref("network.protocol-handler.external-default", true);
 user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("browser.tabs.warnOnClose", false);
 EOF
+      [ -n "${DEVC_BROWSER_MARIONETTE_PORT:-}" ] && printf 'user_pref("marionette.port", %s);\n' "$DEVC_BROWSER_MARIONETTE_PORT"
       [ -n "$proto_prefs" ] && printf '%b' "$proto_prefs"
     } > "$user_js"
   fi
@@ -163,6 +164,7 @@ case "$(basename "$BIN")" in
       rm -f "$PROFILE_DIR/.parentlock" "$PROFILE_DIR/lock" "$PROFILE_DIR/.startup-incomplete" 2>/dev/null || true
     fi
     args+=(--display="$DISPLAY" --profile "$PROFILE_DIR")
+    [ -n "${DEVC_BROWSER_MARIONETTE_PORT:-}" ] && args+=(--marionette)
     if [ $# -gt 0 ] || pgrep -f "$PROFILE_DIR" >/dev/null 2>&1; then
       args+=(--new-window)
     fi
@@ -173,6 +175,7 @@ case "$(basename "$BIN")" in
       rm -f "$PROFILE_DIR/.parentlock" "$PROFILE_DIR/lock" "$PROFILE_DIR/.startup-incomplete" 2>/dev/null || true
     fi
     args+=(--display="$DISPLAY" --profile "$PROFILE_DIR")
+    [ -n "${DEVC_BROWSER_MARIONETTE_PORT:-}" ] && args+=(--marionette)
     if [ $# -gt 0 ] || pgrep -f "$PROFILE_DIR" >/dev/null 2>&1; then
       args+=(--new-window)
     fi
