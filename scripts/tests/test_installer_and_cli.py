@@ -61,7 +61,7 @@ class InstallerAndCliTests(unittest.TestCase):
             combined = res.stdout + "\n" + res.stderr
             self.assertIn("Missing dependencies", combined)
             self.assertIn("Docker", combined)
-            self.assertIn("Python 3.10+", combined)
+            self.assertIn("Python 3.9+", combined)
             self.assertIn("Node.js 20+ & npm", combined)
             self.assertIn("@devcontainers/cli", combined)
             self.assertIn("Next steps (in order):", res.stdout)
@@ -73,12 +73,33 @@ class InstallerAndCliTests(unittest.TestCase):
             self.assertLess(idx_lean, idx_up)
             self.assertLess(idx_up, idx_panel)
 
-    def test_gcage_status_and_profile_from_outside_checkout(self):
+    def test_gcage_workspace_autodiscovery_and_ordering(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = pathlib.Path(tmp)
             outside = tmp_path / "outside"
             outside.mkdir()
-            for args in (["status"], ["profile", "lean"], ["up"]):
+            # No explicit path: auto-discovers checkout root (GC-01)
+            prof = subprocess.run(
+                ["bash", str(ROOT / "scripts" / "gcage"), "profile", "show"],
+                cwd=outside,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(prof.returncode, 0, prof.stderr)
+            self.assertIn("lean:", prof.stdout)
+            tools = subprocess.run(
+                ["bash", str(ROOT / "scripts" / "gcage"), "tools", "status"],
+                cwd=outside,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(tools.returncode, 0, tools.stderr)
+            self.assertIn("claude", tools.stdout)
+            self.assertNotIn("No .devcontainer/tools.env", tools.stderr)
+            # Explicit non-workspace path still fails strictly
+            for args in (["status", "."], ["status", str(outside)], ["up", str(outside)]):
                 res = subprocess.run(
                     ["bash", str(ROOT / "scripts" / "gcage"), *args],
                     cwd=outside,
@@ -89,6 +110,30 @@ class InstallerAndCliTests(unittest.TestCase):
                 self.assertEqual(res.returncode, 1)
                 self.assertIn("No Glasscage workspace", res.stderr)
                 self.assertNotIn("Traceback", res.stderr)
+            # Orphan gcage script with no checkout checks workspace BEFORE devcontainer CLI (GC-02)
+            bare_scripts = tmp_path / "bare" / "scripts"
+            bare_scripts.mkdir(parents=True)
+            for fn in ("gcage", "_tools.sh", "_brand.sh"):
+                shutil.copy2(ROOT / "scripts" / fn, bare_scripts / fn)
+            empty_path = tmp_path / "empty_bin"
+            empty_path.mkdir()
+            for tool in ("bash", "dirname", "basename", "readlink", "id", "getent", "grep", "cat", "sed", "tr", "awk", "pwd", "env"):
+                src = shutil.which(tool)
+                if src:
+                    os.symlink(src, empty_path / tool)
+            env = {"HOME": str(outside), "PATH": str(empty_path), "TERM": "dumb"}
+            for args in (["status"], ["egress", "status"], ["profile", "lean"], ["up"]):
+                res = subprocess.run(
+                    ["bash", str(bare_scripts / "gcage"), *args],
+                    cwd=outside,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(res.returncode, 1, args)
+                self.assertIn("No Glasscage workspace", res.stderr, args)
+                self.assertNotIn("devcontainer CLI not found", res.stderr, args)
 
     def test_gcage_status_with_stub_docker(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -120,14 +165,51 @@ class InstallerAndCliTests(unittest.TestCase):
             self.assertIn("glasscage: running", res.stdout)
 
     def test_install_ps1_checks_wsl_distros_and_ordered_steps(self):
-        ps1 = (ROOT / "install.ps1").read_text(encoding="utf-8")
+        ps1 = (ROOT / "install.ps1").read_text(encoding="ascii")
         self.assertIn("wsl.exe -l -q", ps1)
+        self.assertNotIn("if %ERRORLEVEL%==0 (", ps1)
+        self.assertIn("if errorlevel 1 goto :try_git_bash", ps1)
+        self.assertIn('if ($gitBash) {\n        $shimLines.Add("if exist', ps1)
+        self.assertIn("if not defined GIT_BASH if defined ProgramFiles", ps1)
+        self.assertIn("winget install --id Git.Git -e --source winget", ps1)
+        self.assertIn("MinGit does not include bash.exe", ps1)
+        self.assertIn("auto-detect WSL2 or Git Bash once installed", ps1)
+        self.assertIn("Python 3.9+", ps1)
         self.assertIn("Next steps (in order):", ps1)
         next_steps = ps1.split("Next steps (in order):", 1)[1]
         self.assertIn("docker info", next_steps)
         self.assertIn("$($brand.BRAND_CLI) profile lean", next_steps)
         self.assertIn("$($brand.BRAND_CLI) up", next_steps)
         self.assertLess(next_steps.index("profile lean"), next_steps.index("$($brand.BRAND_CLI) up"))
+
+    def test_gcage_tools_enable_disable_is_portable(self):
+        gcage_src = (ROOT / "scripts" / "gcage").read_text(encoding="utf-8")
+        self.assertNotIn("sed -i", gcage_src)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            ws = tmp_path / "ws"
+            (ws / ".devcontainer").mkdir(parents=True)
+            (ws / ".devcontainer" / "devcontainer.json").write_text("{}\n", encoding="utf-8")
+            tools_env = ws / ".devcontainer" / "tools.env"
+            tools_env.write_text("INSTALL_CLAUDE=1\nINSTALL_T3_CODE=1\n", encoding="utf-8")
+            dis = subprocess.run(
+                ["bash", str(ROOT / "scripts" / "gcage"), "tools", "disable", "t3-code"],
+                cwd=ws,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(dis.returncode, 0, dis.stderr)
+            self.assertIn("INSTALL_T3_CODE=0", tools_env.read_text(encoding="utf-8"))
+            ena = subprocess.run(
+                ["bash", str(ROOT / "scripts" / "gcage"), "tools", "enable", "t3-code"],
+                cwd=ws,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(ena.returncode, 0, ena.stderr)
+            self.assertIn("INSTALL_T3_CODE=1", tools_env.read_text(encoding="utf-8"))
 
     def test_aistudio_and_geminiweb_sync_loop_writes_camoufox_policies_on_creation(self):
         for script_name, state_env in (

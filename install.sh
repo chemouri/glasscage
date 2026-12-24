@@ -122,10 +122,10 @@ elif ! docker info >/dev/null 2>&1; then
 fi
 
 if ! have python3; then
-  MISSING+=("Python 3.10+ (needed for the local Control Panel and setup scripts)  ->  $(pkg_hint python3)")
-elif ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
+  MISSING+=("Python 3.9+ (needed for the local Control Panel and setup scripts)  ->  $(pkg_hint python3)")
+elif ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
   py_ver="$(python3 --version 2>&1 || echo 'unknown')"
-  MISSING+=("Python 3.10+ (found $py_ver; upgrade Python for the local Control Panel)  ->  $(pkg_hint python3)")
+  MISSING+=("Python 3.9+ (found $py_ver; upgrade Python for the local Control Panel)  ->  $(pkg_hint python3)")
 fi
 
 if have node; then

@@ -14,7 +14,7 @@ function Write-Info([string]$Msg) { Write-Host "[install] $Msg" }
 function Write-Warn([string]$Msg) { Write-Warning "[install] $Msg" }
 
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-    throw "Git is required to install Glasscage. Install Git for Windows (https://git-scm.com/ or 'winget install Git.Git') and re-run."
+    throw "Git is required to install Glasscage. Install full Git for Windows ('winget install --id Git.Git -e --source winget' or https://git-scm.com/download/win) and re-run."
 }
 
 # Clone or update repo
@@ -86,11 +86,26 @@ if ($hasWslCmd) {
     }
 }
 
-$gitBash = @(
-    (Join-Path $env:ProgramFiles "Git\bin\bash.exe"),
-    (Join-Path ${env:ProgramFiles(x86)} "Git\bin\bash.exe"),
-    (Join-Path $env:LOCALAPPDATA "Programs\Git\bin\bash.exe")
-) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+$gitBashCandidates = New-Object System.Collections.Generic.List[string]
+if ($env:ProgramFiles) {
+    $gitBashCandidates.Add((Join-Path $env:ProgramFiles "Git\bin\bash.exe"))
+}
+if (${env:ProgramFiles(x86)}) {
+    $gitBashCandidates.Add((Join-Path ${env:ProgramFiles(x86)} "Git\bin\bash.exe"))
+}
+if ($env:LOCALAPPDATA) {
+    $gitBashCandidates.Add((Join-Path $env:LOCALAPPDATA "Programs\Git\bin\bash.exe"))
+}
+$gitCmd = Get-Command git -ErrorAction SilentlyContinue
+if ($gitCmd -and $gitCmd.Source) {
+    $gitBinDir = Split-Path -Parent $gitCmd.Source
+    $gitRoot = Split-Path -Parent $gitBinDir
+    if ($gitRoot) {
+        $gitBashCandidates.Add((Join-Path $gitRoot "bin\bash.exe"))
+        $gitBashCandidates.Add((Join-Path $gitRoot "usr\bin\bash.exe"))
+    }
+}
+$gitBash = $gitBashCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 
 # Create .cmd shims in %LOCALAPPDATA%\glasscage\bin
 $binDir = Join-Path $env:LOCALAPPDATA "glasscage\bin"
@@ -99,28 +114,44 @@ $scriptUnix = ($Dir -replace '\\', '/') + "/scripts/gcage"
 
 foreach ($name in $cliNames) {
     $shimPath = Join-Path $binDir "$name.cmd"
-    $shimLines = @(
+    $shimLines = New-Object System.Collections.Generic.List[string]
+    @(
         "@echo off",
         "setlocal",
-        "set REPO_DIR=$Dir",
+        "set `"REPO_DIR=$Dir`"",
+        "set `"SCRIPT_UNIX=$scriptUnix`"",
         "where wsl.exe >nul 2>nul",
-        "if %ERRORLEVEL%==0 (",
-        "  wsl.exe -l -q >nul 2>nul",
-        "  if %ERRORLEVEL%==0 (",
-        "    for /f `"delims=`" %%P in ('wsl.exe wslpath -a `"%REPO_DIR%`" 2^>nul') do set WSL_REPO=%%P",
-        "    if defined WSL_REPO if `"%WSL_REPO:~0,1%`"==`"/`" (",
-        "      wsl.exe bash -lc `"'%WSL_REPO%/scripts/gcage' `"$`@`"`" -- %*",
-        "      exit /b %ERRORLEVEL%",
-        "    )",
-        "  )",
-        ")",
-        "if exist `"$gitBash`" (",
-        "  `"$gitBash`" `"$scriptUnix`" %*",
-        "  exit /b %ERRORLEVEL%",
-        ")",
-        "echo Glasscage requires a working WSL2 distribution or Git Bash to run scripts/gcage. 1>&2",
-        "exit /b 1"
-    )
+        "if errorlevel 1 goto :try_git_bash",
+        "wsl.exe -l -q >nul 2>nul",
+        "if errorlevel 1 goto :try_git_bash",
+        "set `"WSL_REPO=`"",
+        "for /f `"delims=`" %%P in ('wsl.exe wslpath -a `"%REPO_DIR%`" 2^>nul') do set `"WSL_REPO=%%P`"",
+        "if not defined WSL_REPO goto :try_git_bash",
+        "if not `"%WSL_REPO:~0,1%`"==`"/`" goto :try_git_bash",
+        "wsl.exe -- bash -c `"repo=\`"`$1\`"; shift; exec \`"`$repo/scripts/gcage\`" \`"`$@\`"`" _ `"%WSL_REPO%`" %*",
+        "exit /b %ERRORLEVEL%",
+        ":try_git_bash",
+        "set `"GIT_BASH=`""
+    ) | ForEach-Object { $shimLines.Add($_) }
+    if ($gitBash) {
+        $shimLines.Add("if exist `"$gitBash`" set `"GIT_BASH=$gitBash`"")
+    }
+    @(
+        "if not defined GIT_BASH if defined ProgramFiles if exist `"%ProgramFiles%\Git\bin\bash.exe`" set `"GIT_BASH=%ProgramFiles%\Git\bin\bash.exe`"",
+        "if not defined GIT_BASH if defined ProgramFiles(x86) if exist `"%ProgramFiles(x86)%\Git\bin\bash.exe`" set `"GIT_BASH=%ProgramFiles(x86)%\Git\bin\bash.exe`"",
+        "if not defined GIT_BASH if defined LOCALAPPDATA if exist `"%LOCALAPPDATA%\Programs\Git\bin\bash.exe`" set `"GIT_BASH=%LOCALAPPDATA%\Programs\Git\bin\bash.exe`"",
+        "if defined GIT_BASH goto :run_git_bash",
+        "echo [$($brand.BRAND_CLI)] Neither a working WSL2 distribution nor Git Bash was found. 1>&2",
+        "echo [$($brand.BRAND_CLI)] Install one of the following, then re-run this command: 1>&2",
+        "echo [$($brand.BRAND_CLI)]   - WSL2 (recommended):  wsl --install 1>&2",
+        "echo [$($brand.BRAND_CLI)]   - Git for Windows:     winget install --id Git.Git -e --source winget 1>&2",
+        "echo [$($brand.BRAND_CLI)]                          (https://git-scm.com/download/win) 1>&2",
+        "echo [$($brand.BRAND_CLI)] Note: MinGit does not include bash.exe; install full Git for Windows. 1>&2",
+        "exit /b 1",
+        ":run_git_bash",
+        "`"%GIT_BASH%`" `"%SCRIPT_UNIX%`" %*",
+        "exit /b %ERRORLEVEL%"
+    ) | ForEach-Object { $shimLines.Add($_) }
     Set-Content -Path $shimPath -Value $shimLines -Encoding Ascii
     Write-Info "Linked $name -> $shimPath"
 }
@@ -139,7 +170,7 @@ if (-not ($pathEntries -contains $binDir)) {
 $missing = New-Object System.Collections.Generic.List[string]
 
 if (-not $hasWslDistro -and -not $gitBash) {
-    $missing.Add("WSL2 Linux distribution ('wsl --install') or Git Bash (included with Git for Windows)")
+    $missing.Add("WSL2 Linux distribution (recommended: 'wsl --install') or full Git for Windows with Git Bash ('winget install --id Git.Git -e --source winget' or https://git-scm.com/download/win; note: MinGit does not include bash.exe)")
 } elseif (-not $hasWslDistro) {
     Write-Warn "No WSL2 Linux distribution is installed (falling back to Git Bash; WSL2 is recommended: 'wsl --install')."
 }
@@ -158,9 +189,9 @@ foreach ($pyCmd in @("python", "py")) {
     if (Get-Command $pyCmd -ErrorAction SilentlyContinue) {
         try {
             if ($pyCmd -eq "py") {
-                & py -3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" *> $null
+                & py -3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)" *> $null
             } else {
-                & python -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" *> $null
+                & python -c "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)" *> $null
             }
             if ($LASTEXITCODE -eq 0) {
                 $hasPython = $true
@@ -172,7 +203,7 @@ foreach ($pyCmd in @("python", "py")) {
     }
 }
 if (-not $hasPython) {
-    $missing.Add("Python 3.10+ (needed for the local Control Panel: https://www.python.org/downloads/ or 'winget install Python.Python.3.12')")
+    $missing.Add("Python 3.9+ (needed for the local Control Panel: https://www.python.org/downloads/ or 'winget install Python.Python.3.12')")
 }
 
 if (-not (Get-Command devcontainer -ErrorAction SilentlyContinue)) {
@@ -194,8 +225,12 @@ if (-not (Get-Command devcontainer -ErrorAction SilentlyContinue)) {
 Write-Host ""
 Write-Info "$($brand.BRAND_NAME) is installed at $Dir"
 if ($missing.Count -gt 0) {
-    Write-Warn "Missing dependencies — install these before building the container:"
+    Write-Warn "Missing dependencies -- install these before building the container:"
     foreach ($m in $missing) { Write-Host "  - $m" }
+    if (-not $hasWslDistro -and -not $gitBash) {
+        Write-Host ""
+        Write-Info "CLI shims are already installed in $binDir and will auto-detect WSL2 or Git Bash once installed (no need to re-run install.ps1)."
+    }
     Write-Host ""
 }
 Write-Host "Next steps (in order):"

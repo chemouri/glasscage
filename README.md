@@ -33,9 +33,9 @@ The setup is tool-agnostic. Popular CLI agents and desktop IDEs work out of the 
 
 Install these on your host machine before building the container:
 
-- **Docker**: Docker Engine, Docker Desktop, or OrbStack (running daemon)
+- **Docker**: Docker Engine, Docker Desktop, or OrbStack (running daemon). On cloud VMs without nested virtualization (`kern.hv_support: 0` on macOS, `VirtualizationFirmwareEnabled: False` on Windows), run Glasscage on a native Docker Linux host or point Docker at a remote daemon via `DOCKER_HOST=ssh://user@host` / `docker context`.
 - **Node.js 20+ & DevContainer CLI**: `npm install -g @devcontainers/cli` (the one-line installers install this automatically when `npm` is available)
-- **Python 3.10+**: runs the local Web Control Panel and container setup scripts
+- **Python 3.9+**: runs the local Web Control Panel and container setup scripts
 - **Git**: clones the repository and handles updates
 - **Windows users**: WSL2 (recommended) or Git Bash so the launcher scripts can run
 - **Optional**: Wireshark on Linux (`sudo usermod -aG wireshark $USER`) if you want live packet streams in the Wireshark GUI
@@ -51,7 +51,7 @@ Paste this prompt into Claude Code, Codex, Cursor, or a similar agent. It reads 
 ```text
 Install Glasscage from https://github.com/chemouri/glasscage on this machine:
 1. Read README.md and install.sh first and tell me what they will do before running anything.
-2. Check the prerequisites: a running Docker daemon, Node.js 20+, Python 3.10+, and Git.
+2. Check the prerequisites: a running Docker daemon, Node.js 20+, Python 3.9+, and Git.
 3. Run install.sh (add --no-deps if I already have @devcontainers/cli) and make sure `gcage` is on my PATH.
 4. Optionally run `gcage profile lean` for a smaller first build, then `gcage up`.
 5. Verify with `gcage status` and `gcage egress status`, and confirm the ports bind to 127.0.0.1 only.

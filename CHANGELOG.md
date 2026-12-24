@@ -3,6 +3,44 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
+## [Unreleased]
+
+### Fixed
+
+- **Windows PowerShell 5.1 crash & Git Bash shim handling in `install.ps1` (`GC-05`).**
+  Replaced the UTF-8 em-dash (`U+2014`) that Windows PowerShell 5.1 misparsed
+  as a closing Windows-1252 quote (`ParserError: MissingEndCurlyBrace`), and
+  rewrote the generated `.cmd` shims to use flat `if errorlevel` / `goto`
+  control flow instead of parenthesized `%ERRORLEVEL%` / `%WSL_REPO%` blocks
+  without delayed expansion. Fixed the missing Git Bash case so shims never
+  emit empty `if exist ""` lines, discover Git Bash dynamically at runtime
+  (plus relative to `git.exe` at install time), and print exact remediation
+  (`wsl --install`, `winget install --id Git.Git -e --source winget`, and a
+  note that MinGit lacks `bash.exe`) without needing to re-run `install.ps1`.
+  Added an ASCII-only CI guard for tracked `*.ps1` files.
+- **Global `gcage` workspace auto-discovery & consistent check ordering (`GC-01`, `GC-02`).**
+  `checked_workspace_folder()` now falls back to the installed checkout root
+  (`$SCRIPT_DIR/..`) when invoked with no explicit path argument outside a
+  checkout, while strictly validating explicit paths. All subcommands now
+  resolve and validate the workspace before checking `devcontainer` CLI or
+  Docker.
+- **macOS host portability in `scripts/gcage` and Control Panel tests.**
+  Replaced GNU `sed -i -E` in `gcage tools enable|disable` with a portable
+  temp-file `sed -E` rewrite, added a `shasum -a 256` fallback when
+  `sha256sum` is absent, guarded `timeout` in `cmd_down`, and fixed
+  `control-panel/tests/test_tool_updates.py` for macOS `/tmp` -> `/private/tmp`
+  symlink resolution.
+
+### Changed
+
+- **Aligned minimum Python requirement to 3.9+ (`GC-04`).** Updated `install.sh`,
+  `install.ps1`, `README.md`, and `docs/site/index.html` from Python 3.10+ to
+  3.9+ to match stock macOS Python 3.9.6, and added an AST compatibility guard
+  in `scripts/tests/test_arch_guards.py`.
+- **Documented cloud VM / remote Docker setup (`GC-06`).** Noted nested
+  virtualization constraints and `DOCKER_HOST=ssh://...` / `docker context`
+  alternatives in `README.md`.
+
 ## [0.7.0] - 2026-12-24
 
 ### Added
