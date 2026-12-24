@@ -23,7 +23,7 @@ class ToolUpdateTests(unittest.TestCase):
         result = self.action.update_tool({'tool': 'qoder-ide', 'confirm': True})
         self.assertTrue(result['ok'])
         args = self.jobs.start_job.call_args.args
-        self.assertEqual(args[2], [str(pathlib.Path(self.tmp.name) / 'scripts/gcage'), 'qoder-ide', 'update'])
+        self.assertEqual(args[2], [str(pathlib.Path(self.tmp.name).resolve() / 'scripts/gcage'), 'qoder-ide', 'update'])
         self.assertIn('Reinstall reviewed pin', args[1])
 
     def test_reject_unknown_unconfirmed_missing_disabled_busy(self):

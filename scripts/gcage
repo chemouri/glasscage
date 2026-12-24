@@ -416,7 +416,21 @@ PY
 }
 
 get_workspace_folder() {
-  echo "${1:-$(pwd)}"
+  if [[ -n "${1:-}" ]]; then
+    echo "$1"
+    return 0
+  fi
+  if [[ -f "./.devcontainer/devcontainer.json" ]]; then
+    pwd
+    return 0
+  fi
+  local install_root
+  install_root="$(cd "$SCRIPT_DIR/.." && pwd)"
+  if [[ -f "$install_root/.devcontainer/devcontainer.json" ]]; then
+    echo "$install_root"
+    return 0
+  fi
+  pwd
 }
 
 # Sync host Glassgate public Root CA into this sandbox container ONLY
@@ -440,8 +454,12 @@ sync_host_sentinel_ca() {
   fi
 
   local dest="/usr/local/share/ca-certificates/glassgate-host-ca.crt"
-  local src_sha cur_sha
-  src_sha="$(sha256sum "$ca_src" 2>/dev/null | awk '{print $1}')"
+  local src_sha="" cur_sha=""
+  if command -v sha256sum >/dev/null 2>&1; then
+    src_sha="$(sha256sum "$ca_src" 2>/dev/null | awk '{print $1}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    src_sha="$(shasum -a 256 "$ca_src" 2>/dev/null | awk '{print $1}')"
+  fi
   cur_sha="$(docker exec -u 0 "$cid" sh -c "[ -f '$dest' ] && sha256sum '$dest' | awk '{print \$1}'" 2>/dev/null || true)"
   if [[ -n "$src_sha" && "$src_sha" == "$cur_sha" ]]; then
     return 0
@@ -518,7 +536,16 @@ check_docker_ready() {
 }
 
 checked_workspace_folder() {
-  local folder="${1:-.}"
+  local folder
+  if [[ -n "${1:-}" ]]; then
+    folder="$1"
+  elif [[ -f "./.devcontainer/devcontainer.json" ]]; then
+    folder="."
+  elif [[ -f "$SCRIPT_DIR/../.devcontainer/devcontainer.json" ]]; then
+    folder="$SCRIPT_DIR/.."
+  else
+    folder="."
+  fi
   if [[ ! -f "$folder/.devcontainer/devcontainer.json" ]]; then
     log_error "No Glasscage workspace in '$folder'. Change to your Glasscage checkout or pass its path."
     return 1
@@ -528,7 +555,7 @@ checked_workspace_folder() {
 
 cmd_status() {
   local workspace_folder rows states
-  workspace_folder="$(checked_workspace_folder "${1:-.}")" || return 1
+  workspace_folder="$(checked_workspace_folder "${1:-}")" || return 1
   check_docker_ready || return 1
   if ! rows="$(docker ps -a --filter "label=devcontainer.local_folder=$workspace_folder" --format '{{.Names}}: {{.State}} ({{.Status}})')"; then
     log_error "Could not read the workspace container status from Docker."
@@ -548,7 +575,7 @@ cmd_status() {
 
 cmd_up() {
   local workspace_folder
-  workspace_folder="$(checked_workspace_folder "${1:-.}")" || return 1
+  workspace_folder="$(checked_workspace_folder "${1:-}")" || return 1
 
   check_docker_ready || return 1
   check_devcontainer_cli
@@ -574,7 +601,7 @@ cmd_up() {
 
 cmd_rebuild() {
   local workspace_folder
-  workspace_folder="$(checked_workspace_folder "${1:-.}")" || return 1
+  workspace_folder="$(checked_workspace_folder "${1:-}")" || return 1
 
   check_docker_ready || return 1
   check_devcontainer_cli
@@ -613,7 +640,7 @@ cmd_rebuild() {
 
 cmd_down() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder "${1:-}")"
+  workspace_folder="$(checked_workspace_folder "${1:-}")" || return 1
 
   check_devcontainer_cli
   log_info "Stopping devcontainer..."
@@ -628,9 +655,11 @@ cmd_down() {
     # and skips per-service stop hooks) so recent credential edits/removals
     # within the 60-120s sync window aren't rolled back on next `gcage up`.
     local cid
+    local exec_prefix=()
+    command -v timeout >/dev/null 2>&1 && exec_prefix=(timeout 8)
     while IFS= read -r cid; do
       [ -n "$cid" ] || continue
-      timeout 8 docker exec "$cid" bash -c '
+      "${exec_prefix[@]}" docker exec "$cid" bash -c '
         [ -f "$HOME/.cli-proxy-api/config.yaml" ] && /workspace/scripts/cliproxy-ctl.sh backup >/dev/null 2>&1 || true
         [ -f "$HOME/.omniroute/.env" ] && /workspace/scripts/omniroute-ctl.sh backup >/dev/null 2>&1 || true
         [ -f "$HOME/.aistudio2api/.env" ] && /workspace/scripts/aistudio2api-ctl.sh backup >/dev/null 2>&1 || true
@@ -649,7 +678,7 @@ cmd_down() {
 
 cmd_shell() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   check_devcontainer_cli
   log_info "Opening shell in devcontainer..."
@@ -659,7 +688,7 @@ cmd_shell() {
 
 cmd_exec() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   check_devcontainer_cli
   devcontainer exec --workspace-folder "$workspace_folder" "$@"
@@ -667,7 +696,7 @@ cmd_exec() {
 
 cmd_upgrade() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   check_devcontainer_cli
 
@@ -871,7 +900,7 @@ cmd_upgrade() {
 
 cmd_pin_claude() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
   local pin_file="$workspace_folder/$CLAUDE_PIN_BASENAME"
   local sub="${1:-status}"
 
@@ -943,7 +972,7 @@ EOF
 # image only changes on the next `gcage rebuild`.
 cmd_tools() {
   local workspace_folder file sub tool key
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
   file="$workspace_folder/$TOOLS_ENV_BASENAME"
   sub="${1:-status}"
   [[ $# -gt 0 ]] && shift
@@ -971,7 +1000,10 @@ cmd_tools() {
       fi
       key="$(tool_env_key "$tool")"
       if grep -qE "^[[:space:]]*${key}[[:space:]]*=" "$file"; then
-        sed -i -E "s/^([[:space:]]*${key}[[:space:]]*=)[^#[:space:]]*/\1${val}/" "$file"
+        local tmp_file
+        tmp_file="$(mktemp "${file}.XXXXXX")"
+        sed -E "s/^([[:space:]]*${key}[[:space:]]*=)[^#[:space:]]*/\1${val}/" "$file" >"$tmp_file"
+        mv "$tmp_file" "$file"
       else
         printf '%s=%s\n' "$key" "$val" >>"$file"
       fi
@@ -992,7 +1024,7 @@ cmd_tools() {
 
 cmd_sentinel() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   check_devcontainer_cli
   local sub="${1:-status}"
@@ -1022,7 +1054,7 @@ cmd_sentinel() {
 
 cmd_cliproxy() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   check_devcontainer_cli
   devcontainer exec --workspace-folder "$workspace_folder" \
@@ -1031,7 +1063,7 @@ cmd_cliproxy() {
 
 cmd_omniroute() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   check_devcontainer_cli
   devcontainer exec --workspace-folder "$workspace_folder" \
@@ -1040,7 +1072,7 @@ cmd_omniroute() {
 
 cmd_aistudio2api() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   check_devcontainer_cli
   devcontainer exec --workspace-folder "$workspace_folder" \
@@ -1049,7 +1081,7 @@ cmd_aistudio2api() {
 
 cmd_geminiweb() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   check_devcontainer_cli
   devcontainer exec --workspace-folder "$workspace_folder" \
@@ -1058,7 +1090,7 @@ cmd_geminiweb() {
 
 cmd_display() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   check_devcontainer_cli
   devcontainer exec --workspace-folder "$workspace_folder" \
@@ -1067,7 +1099,7 @@ cmd_display() {
 
 cmd_egress() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   check_devcontainer_cli
   devcontainer exec --workspace-folder "$workspace_folder" \
@@ -1076,7 +1108,7 @@ cmd_egress() {
 
 cmd_kimi() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   check_devcontainer_cli
   devcontainer exec --workspace-folder "$workspace_folder" \
@@ -1085,7 +1117,7 @@ cmd_kimi() {
 
 cmd_grok() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   check_devcontainer_cli
   devcontainer exec --workspace-folder "$workspace_folder" \
@@ -1094,7 +1126,7 @@ cmd_grok() {
 
 cmd_kiro() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   check_devcontainer_cli
   devcontainer exec --workspace-folder "$workspace_folder" \
@@ -1103,7 +1135,7 @@ cmd_kiro() {
 
 cmd_vibe() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   check_devcontainer_cli
   devcontainer exec --workspace-folder "$workspace_folder" \
@@ -1112,7 +1144,7 @@ cmd_vibe() {
 
 cmd_cursor() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   check_devcontainer_cli
   devcontainer exec --workspace-folder "$workspace_folder" \
@@ -1121,14 +1153,16 @@ cmd_cursor() {
 
 cmd_qoder() {
   local app="$1"; shift
+  local workspace_folder
+  workspace_folder="$(checked_workspace_folder)" || return 1
   check_devcontainer_cli
-  devcontainer exec --workspace-folder "$(get_workspace_folder)" \
+  devcontainer exec --workspace-folder "$workspace_folder" \
     "/workspace/scripts/$app-ctl.sh" "$@"
 }
 
 cmd_trae_ide() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   check_devcontainer_cli
   devcontainer exec --workspace-folder "$workspace_folder" \
@@ -1137,7 +1171,7 @@ cmd_trae_ide() {
 
 cmd_openwork() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   check_devcontainer_cli
   devcontainer exec --workspace-folder "$workspace_folder" \
@@ -1146,7 +1180,7 @@ cmd_openwork() {
 
 cmd_t3_code() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   check_devcontainer_cli
   devcontainer exec --workspace-folder "$workspace_folder" \
@@ -1155,7 +1189,7 @@ cmd_t3_code() {
 
 cmd_desktop() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   check_devcontainer_cli
   devcontainer exec --workspace-folder "$workspace_folder" \
@@ -1181,13 +1215,13 @@ cmd_openhack() {
 
 cmd_profile() {
   local workspace_folder
-  workspace_folder="$(checked_workspace_folder .)" || return 1
+  workspace_folder="$(checked_workspace_folder)" || return 1
   python3 "$SCRIPT_DIR/../control-panel/backend/profiles.py" "$workspace_folder" "$@"
 }
 
 cmd_devin() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   check_devcontainer_cli
   devcontainer exec --workspace-folder "$workspace_folder" devin "$@"
@@ -1224,7 +1258,7 @@ cmd_prune() {
 
 cmd_vpn() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   check_devcontainer_cli
   devcontainer exec --workspace-folder "$workspace_folder" \
@@ -1298,7 +1332,7 @@ cmd_inspect() {
 
 cmd_sync_skills() {
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   check_devcontainer_cli
   log_info "Syncing skills/ into Claude Code + Antigravity..."
@@ -1600,7 +1634,7 @@ cmd_cp() {
   fi
 
   local workspace_folder
-  workspace_folder="$(get_workspace_folder)"
+  workspace_folder="$(checked_workspace_folder)" || return 1
 
   local label="devcontainer.local_folder=$workspace_folder"
   local container_id
@@ -1939,7 +1973,7 @@ cmd_destroy() {
   done
 
   local workspace_folder
-  workspace_folder="$(get_workspace_folder "${1:-}")"
+  workspace_folder="$(checked_workspace_folder "${1:-}")" || return 1
 
   discover_resources "$workspace_folder"
 

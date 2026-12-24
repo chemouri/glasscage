@@ -330,7 +330,7 @@ gcage desktop my-ide status</code></pre>
 
           <div class="pane" role="tabpanel" id="pane-nix" aria-labelledby="tab-nix">
             <div class="cmd"><pre><code id="cmd-nix">curl -fsSL https://raw.githubusercontent.com/chemouri/glasscage/main/install.sh | bash</code></pre><button type="button" class="copy" data-copy="cmd-nix" aria-label="Copy macOS and Linux install command">Copy</button></div>
-            <p class="install-fine">Clones into <code>~/.local/share/glasscage</code>, links <code>gcage</code> and <code>glasscage</code> into <code>~/.local/bin</code>, and checks Docker, Python 3.10+, and <code>@devcontainers/cli</code>.</p>
+            <p class="install-fine">Clones into <code>~/.local/share/glasscage</code>, links <code>gcage</code> and <code>glasscage</code> into <code>~/.local/bin</code>, and checks Docker, Python 3.9+, and <code>@devcontainers/cli</code>.</p>
           </div>
 
           <div class="pane" role="tabpanel" id="pane-win" aria-labelledby="tab-win" hidden>
@@ -342,7 +342,7 @@ gcage desktop my-ide status</code></pre>
             <ul class="prereq-list">
               <li><strong>Docker</strong>: Docker Engine, Docker Desktop, or OrbStack (running daemon)</li>
               <li><strong>Node.js 20+ &amp; DevContainer CLI</strong>: <code>npm install -g @devcontainers/cli</code></li>
-              <li><strong>Python 3.10+ &amp; Git</strong>: runs the local Control Panel and setup scripts</li>
+              <li><strong>Python 3.9+ &amp; Git</strong>: runs the local Control Panel and setup scripts</li>
               <li><strong>Windows</strong>: WSL2 (recommended) or Git Bash</li>
             </ul>
             <div class="cmd"><pre><code id="cmd-src">git clone https://github.com/chemouri/glasscage.git
@@ -356,7 +356,7 @@ gcage up</code></pre><button type="button" class="copy" data-copy="cmd-src" aria
           <div class="pane" role="tabpanel" id="pane-agent" aria-labelledby="tab-agent" hidden>
             <div class="cmd"><pre><code id="cmd-agent">Install Glasscage from https://github.com/chemouri/glasscage on this machine:
 1. Read README.md and install.sh first and tell me what they will do before running anything.
-2. Check the prerequisites: a running Docker daemon, Node.js 20+, Python 3.10+, and Git.
+2. Check the prerequisites: a running Docker daemon, Node.js 20+, Python 3.9+, and Git.
 3. Run install.sh (add --no-deps if I already have @devcontainers/cli) and make sure `gcage` is on my PATH.
 4. Optionally run `gcage profile lean` for a smaller first build, then `gcage up`.
 5. Verify with `gcage status` and `gcage egress status`, and confirm all services stay local-only.

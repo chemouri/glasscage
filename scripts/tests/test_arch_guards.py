@@ -91,6 +91,74 @@ class ArchitectureGuardTests(unittest.TestCase):
         ):
             self.assertNotIn(banned.lower(), html.lower(), f"Banned marketing jargon in site HTML: {banned}")
 
+    def test_powershell_scripts_are_ascii_only(self):
+        import subprocess
+        res = subprocess.run(
+            ["git", "-C", str(ROOT), "ls-files", "*.ps1"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        files = [ROOT / ln for ln in res.stdout.splitlines() if ln.strip()]
+        if not files:
+            files = sorted(ROOT.glob("*.ps1"))
+        self.assertTrue(files, "No .ps1 files found to check")
+        non_ascii = []
+        for f in files:
+            raw = f.read_bytes()
+            for idx, b in enumerate(raw):
+                if b > 0x7F:
+                    line = raw[:idx].count(b"\n") + 1
+                    non_ascii.append(f"{f.relative_to(ROOT)}:{line} byte=0x{b:02x}")
+                    break
+        self.assertEqual(
+            non_ascii,
+            [],
+            "PowerShell scripts must be pure ASCII (or UTF-8 with BOM) for Windows PowerShell 5.1",
+        )
+
+    def test_host_python_is_39_compatible(self):
+        import ast
+        host_files = sorted((ROOT / "control-panel").rglob("*.py")) + sorted((ROOT / "scripts").glob("*.py"))
+        issues = []
+        for p in host_files:
+            if "tests" in p.parts:
+                continue
+            tree = ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
+            has_future = any(
+                isinstance(n, ast.ImportFrom)
+                and n.module == "__future__"
+                and any(a.name == "annotations" for a in n.names)
+                for n in tree.body
+            )
+            match_node = getattr(ast, "Match", ())
+            for n in ast.walk(tree):
+                if match_node and isinstance(n, match_node):
+                    issues.append(f"{p.relative_to(ROOT)}:{n.lineno} match/case (3.10+)")
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ("isinstance", "issubclass"):
+                    if len(n.args) >= 2 and isinstance(n.args[1], ast.BinOp) and isinstance(n.args[1].op, ast.BitOr):
+                        issues.append(f"{p.relative_to(ROOT)}:{n.lineno} {n.func.id} X | Y union (3.10+)")
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "zip":
+                    if any(k.arg == "strict" for k in n.keywords):
+                        issues.append(f"{p.relative_to(ROOT)}:{n.lineno} zip(strict=) (3.10+)")
+                if isinstance(n, ast.ImportFrom) and n.module == "tomllib":
+                    issues.append(f"{p.relative_to(ROOT)}:{n.lineno} import tomllib (3.11+)")
+                if isinstance(n, ast.ImportFrom) and n.module == "enum" and any(a.name == "StrEnum" for a in n.names):
+                    issues.append(f"{p.relative_to(ROOT)}:{n.lineno} enum.StrEnum (3.11+)")
+                if isinstance(n, ast.Attribute) and n.attr == "UTC":
+                    issues.append(f"{p.relative_to(ROOT)}:{n.lineno} datetime.UTC (3.11+)")
+            if not has_future:
+                for n in ast.walk(tree):
+                    for attr in ("annotation", "returns"):
+                        ann = getattr(n, attr, None)
+                        if ann is not None:
+                            for sub in ast.walk(ann):
+                                if isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.BitOr):
+                                    issues.append(
+                                        f"{p.relative_to(ROOT)}:{sub.lineno} X | Y annotation without __future__.annotations"
+                                    )
+        self.assertEqual(issues, [], "Host Python files must stay compatible with Python 3.9+")
+
 
 if __name__ == "__main__":
     unittest.main()
