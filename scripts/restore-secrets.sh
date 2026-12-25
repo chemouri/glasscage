@@ -238,6 +238,22 @@ drop_stale_wal() {
     \) -exec sh -c 'for db in "$@"; do rm -f "$db-wal" "$db-shm"; done' sh {} + 2>/dev/null || true
 }
 
+stage_filtered_dir() {
+  local src_dir="$1" dst_dir="$2" ex sfx
+  cp -a "$src_dir/." "$dst_dir/"
+  for ex in ${SECRET_EXCLUDED_DIRS[@]+"${SECRET_EXCLUDED_DIRS[@]}"}; do
+    if [[ "$ex" == */* ]]; then
+      find "$dst_dir" -type d -path "*/$ex" -exec rm -rf {} + 2>/dev/null || true
+    else
+      find "$dst_dir" -type d -name "$ex" -exec rm -rf {} + 2>/dev/null || true
+    fi
+  done
+  for sfx in ${SECRET_EXCLUDED_SUFFIXES[@]+"${SECRET_EXCLUDED_SUFFIXES[@]}"}; do
+    find "$dst_dir" -type f -name "*$sfx" -delete 2>/dev/null || true
+  done
+  find "$dst_dir" -depth -mindepth 1 -type d -empty -delete 2>/dev/null || true
+}
+
 pushed=0
 skipped=0
 for pair in "${SECRET_PATHS[@]}"; do
@@ -265,7 +281,10 @@ for pair in "${SECRET_PATHS[@]}"; do
       ctl="$(owner_ctl_for "$container_path")"
       [ -n "$ctl" ] && stop_owner "$ctl"
       docker exec "$CONTAINER" mkdir -p "${container_path%/}"
-      docker cp "$dir_src/." "$CONTAINER:${container_path%/}"
+      stage_dir="$(mktemp -d)"
+      stage_filtered_dir "$dir_src" "$stage_dir"
+      docker cp "$stage_dir/." "$CONTAINER:${container_path%/}"
+      rm -rf "$stage_dir"
       drop_stale_wal "${container_path%/}"
       # Single-file entries below land as 600 (700 if the file is executable -
       # never strip the x bit from a binary). Same for a tree via go-rwX: the

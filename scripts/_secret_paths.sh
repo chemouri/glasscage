@@ -238,3 +238,10 @@ SECRET_PATHS=(
   "/home/vscode/.config/devin/config.json:devin/config.json"
   "/home/vscode/.local/share/devin/mcp/:devin/mcp/"
 )
+
+# Relative path exclusions applied to recursive directory entries in
+# SECRET_PATHS (backup-secrets.sh, restore-secrets.sh, post_install.py) so
+# rebuilds stop copying/restoring disposable logs, DB backups, stale PID files,
+# and command-host snapshots.
+SECRET_EXCLUDED_DIRS=("logs" "call_logs" "db_backups" "toolhost/native-runcommand-snapshots")
+SECRET_EXCLUDED_SUFFIXES=(".pid")

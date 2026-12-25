@@ -61,6 +61,7 @@ class RolloutTests(unittest.TestCase):
             self.assertLess(stop, up)
             self.assertLess(commands.index(['health']), remove)
             self.assertNotIn('--remove-existing-container', sum(commands, []))
+            self.assertIn(['docker', 'stop', '--timeout', '30', 'old'], commands)
             self.assertEqual(rollout.snapshots, [('state','volume-0.tar')])
 
     def test_startup_failure_restores_state_and_old_container(self):

@@ -39,6 +39,7 @@ RUN echo "wireshark-common wireshark-common/install-setuid boolean true" | debco
   # Network monitoring / sentinel (traffic capture + sharkd PCAP inspection)
   tcpdump \
   tshark \
+  libnss3-tools \
   python3-yaml \
   python3-psutil \
   && apt-get clean && rm -rf /var/lib/apt/lists/*
