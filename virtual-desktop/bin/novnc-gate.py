@@ -683,9 +683,17 @@ class Gate:
         self.limiter = AttemptLimiter()
         self.lease = Lease()
         self.stats = {"clients": 0, "dropped": 0}
+        self._stats_lock = threading.Lock()
         self.desktop_cfg = desktop_mcp.DesktopConfig()
         self._log_lock = threading.Lock()
         self._log_hits: dict[tuple[str, str], tuple[float, int]] = {}
+
+    def bump_stat(self, key: str, delta: int) -> int:
+        """Thread-safe counter update clamped at zero."""
+        with self._stats_lock:
+            val = max(0, self.stats.get(key, 0) + delta)
+            self.stats[key] = val
+            return val
 
     def should_log_throttled(self, bucket: str, peer: str, *, limit: int = 3, window: float = 60.0) -> tuple[bool, int]:
         """Throttle repeated noisy log lines per (bucket, peer)."""
@@ -1200,7 +1208,7 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
             resize_min_interval=self.gate.cfg.resize_interval,
             on_deferred_resize=send_upstream,
         )
-        self.gate.stats["clients"] += 1
+        self.gate.bump_stat("clients", 1)
         log(f"ws connect {self._peer()} role={'controller' if controller else 'viewer'}")
 
         self.close_connection = True
@@ -1269,11 +1277,11 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
         finally:
             stop.set()
             flt.close()
-            self.gate.stats["clients"] = max(0, self.gate.stats["clients"] - 1)
+            self.gate.bump_stat("clients", -1)
             self.gate.lease.release(sid)
             dropped = sum(flt.dropped.values())
             if dropped:
-                self.gate.stats["dropped"] += dropped
+                self.gate.bump_stat("dropped", dropped)
                 log(f"role={'controller' if controller else 'viewer'} blocked {flt.dropped}")
             try:
                 with lock:
