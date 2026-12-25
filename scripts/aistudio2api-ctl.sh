@@ -73,6 +73,19 @@ gen_password() {
 
 ensure_dirs() {
   mkdir -p "$STATE_DIR" "$AUTH_DIR" "$RUNTIME_DIR" "$LOG_DIR" "$SCRATCH_DIR" "$BACKUP_DIR" "$GW_LOG_DIR"
+  rotate_log_if_large "$LOG_FILE" "${AISTUDIO2API_LOG_MAX_BYTES:-20971520}"
+}
+
+rotate_log_if_large() {
+  local file="$1" max_bytes="${2:-20971520}" sz
+  [ -f "$file" ] || return 0
+  sz="$(stat -c %s "$file" 2>/dev/null || echo 0)"
+  if [ "${sz:-0}" -gt "$max_bytes" ]; then
+    cp -f "$file" "${file}.1" 2>/dev/null || true
+    chmod 600 "${file}.1" 2>/dev/null || true
+    : > "$file" 2>/dev/null || true
+    chmod 600 "$file" 2>/dev/null || true
+  fi
 }
 
 latest_tag() {
@@ -379,6 +392,7 @@ cmd_sync_loop() {
     wait_pid=""
     ensure_camoufox_policies
     fix_runtime_exec_bits
+    rotate_log_if_large "$LOG_FILE" "${AISTUDIO2API_LOG_MAX_BYTES:-20971520}"
     do_backup >/dev/null 2>&1 || true
     [ "$HEAL" = "1" ] || continue
     if is_running; then

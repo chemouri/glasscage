@@ -1203,6 +1203,31 @@ class McpAndCdpTests(GatewayFixture):
         self.assertEqual(status, 200)
         self.assertEqual(seen.get("body"), b'{"hello":"world"}')
 
+    def test_log_redacts_query_credentials_and_throttles_noise(self):
+        redacted = gate.redact_log_message(
+            f'"GET /open?token={TOKEN}&role=view HTTP/1.1" 302 -'
+        )
+        self.assertNotIn(TOKEN, redacted)
+        self.assertIn("token=REDACTED", redacted)
+
+        sid = self.h.gate.auth.new_sid("c")
+        redacted_sid = gate.redact_log_message(
+            f'"GET /session?vd_sid={sid} HTTP/1.1" 200 -'
+        )
+        self.assertNotIn(sid, redacted_sid)
+        self.assertIn("vd_sid=REDACTED", redacted_sid)
+
+        # Throttling caps repeated noisy log events per peer/bucket.
+        results = [self.h.gate.should_log_throttled("session", "127.0.0.1")[0] for _ in range(6)]
+        self.assertEqual(results, [True, True, True, False, False, False])
+
+        # Scripts rotate oversized logs and protect display.log permissions.
+        dctl = (ROOT / "virtual-desktop" / "bin" / "display-ctl.sh").read_text()
+        self.assertIn("rotate_log_if_large", dctl)
+        self.assertIn("chmod 600", dctl)
+        actl = (ROOT / "scripts" / "aistudio2api-ctl.sh").read_text()
+        self.assertIn("rotate_log_if_large", actl)
+
 
 if __name__ == "__main__":
     unittest.main()
