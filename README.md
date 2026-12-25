@@ -64,11 +64,15 @@ Install Glasscage from https://github.com/chemouri/glasscage on this machine:
 curl -fsSL https://raw.githubusercontent.com/chemouri/glasscage/main/install.sh | bash
 ```
 
+Installs the latest stable release tag (`vX.Y.Z`) by default. Pass `--ref main` (or `GLASSCAGE_REF=main`) for unreleased `main`.
+
 ### Option 3: Windows (PowerShell)
 
 ```powershell
 irm https://raw.githubusercontent.com/chemouri/glasscage/main/install.ps1 | iex
 ```
+
+Installs the latest stable release tag (`vX.Y.Z`) by default. Pass `-Ref main` (or `$env:GLASSCAGE_REF = "main"`) for unreleased `main`.
 
 ### Option 4: From source
 

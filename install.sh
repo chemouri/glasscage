@@ -5,7 +5,7 @@ set -euo pipefail
 
 DEFAULT_REPO="https://github.com/chemouri/glasscage.git"
 DEFAULT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/glasscage"
-DEFAULT_REF="main"
+DEFAULT_REF="latest"
 
 REPO_URL="${GLASSCAGE_REPO:-$DEFAULT_REPO}"
 TARGET_DIR="${GLASSCAGE_DIR:-$DEFAULT_DIR}"
@@ -22,7 +22,7 @@ Usage:
 
 Options:
   --dir <path>    Install directory (default: ~/.local/share/glasscage)
-  --ref <ref>     Git branch or tag to install (default: main)
+  --ref <ref>     Git tag or branch to install (default: latest release; pass 'main' for edge)
   --repo <url>    Git repository URL
   --no-deps       Skip automatic @devcontainers/cli installation
   -h, --help      Show this help message
@@ -83,19 +83,51 @@ if ! have git; then
   exit 1
 fi
 
+resolve_ref() {
+  local requested="$1"
+  if [[ -z "$requested" || "$requested" == "latest" ]]; then
+    local latest_tag=""
+    latest_tag="$(
+      git ls-remote --tags --refs --sort=-v:refname "$REPO_URL" 'v[0-9]*.[0-9]*.[0-9]*' 2>/dev/null \
+        | awk '{print $2}' \
+        | sed 's|^refs/tags/||' \
+        | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+        | head -n 1 || true
+    )"
+    if [[ -n "$latest_tag" ]]; then
+      printf '%s\n' "$latest_tag"
+    else
+      warn "No stable release tag found in $REPO_URL; falling back to 'main'."
+      printf 'main\n'
+    fi
+  else
+    printf '%s\n' "$requested"
+  fi
+}
+
+RESOLVED_REF="$(resolve_ref "$REF")"
+IS_TAG=0
+if [[ -n "$(git ls-remote --tags --refs "$REPO_URL" "refs/tags/$RESOLVED_REF" 2>/dev/null || true)" ]]; then
+  IS_TAG=1
+fi
+
 if [[ -d "$TARGET_DIR/.git" ]]; then
-  info "Updating existing checkout in $TARGET_DIR (ref: $REF)..."
-  git -C "$TARGET_DIR" fetch --depth 1 origin "$REF"
-  git -C "$TARGET_DIR" checkout -q "$REF" 2>/dev/null || git -C "$TARGET_DIR" checkout -q -B "$REF" FETCH_HEAD
-  git -C "$TARGET_DIR" pull --ff-only origin "$REF" || true
+  info "Updating existing checkout in $TARGET_DIR (ref: $RESOLVED_REF)..."
+  if [[ "$IS_TAG" == "1" ]]; then
+    git -C "$TARGET_DIR" fetch --depth 1 origin "refs/tags/$RESOLVED_REF:refs/tags/$RESOLVED_REF"
+    git -C "$TARGET_DIR" -c advice.detachedHead=false checkout -q --detach "refs/tags/$RESOLVED_REF"
+  else
+    git -C "$TARGET_DIR" fetch --depth 1 origin "$RESOLVED_REF"
+    git -C "$TARGET_DIR" checkout -q -B "$RESOLVED_REF" FETCH_HEAD
+  fi
 else
   if [[ -e "$TARGET_DIR" && -n "$(ls -A "$TARGET_DIR" 2>/dev/null || true)" ]]; then
     error "$TARGET_DIR exists and is not a git repository. Pass --dir <path> to choose another location."
     exit 1
   fi
   mkdir -p "$(dirname "$TARGET_DIR")"
-  info "Cloning Glasscage into $TARGET_DIR..."
-  git clone --depth 1 --branch "$REF" "$REPO_URL" "$TARGET_DIR"
+  info "Cloning Glasscage ($RESOLVED_REF) into $TARGET_DIR..."
+  git clone -c advice.detachedHead=false --depth 1 --branch "$RESOLVED_REF" "$REPO_URL" "$TARGET_DIR"
 fi
 
 # Load single-source-of-truth CLI names from .devcontainer/brand.env
