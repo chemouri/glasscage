@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param(
     [string]$Dir = (Join-Path $env:LOCALAPPDATA "glasscage\repo"),
-    [string]$Ref = "main",
+    [string]$Ref = $(if ($env:GLASSCAGE_REF) { $env:GLASSCAGE_REF } else { "latest" }),
     [string]$Repo = "https://github.com/chemouri/glasscage.git",
     [switch]$NoDeps
 )
@@ -17,12 +17,37 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
     throw "Git is required to install Glasscage. Install full Git for Windows ('winget install --id Git.Git -e --source winget' or https://git-scm.com/download/win) and re-run."
 }
 
+function Resolve-TargetRef([string]$RequestedRef, [string]$RepoUrl) {
+    if ([string]::IsNullOrWhiteSpace($RequestedRef) -or $RequestedRef -eq "latest") {
+        $rawTags = @(git ls-remote --tags --refs --sort=-v:refname $RepoUrl "v[0-9]*.[0-9]*.[0-9]*" 2>$null)
+        foreach ($line in $rawTags) {
+            if ($line -match 'refs/tags/(\S+)$') {
+                $tag = $Matches[1]
+                if ($tag -match '^v\d+\.\d+\.\d+$') {
+                    return $tag
+                }
+            }
+        }
+        Write-Warn "No stable release tag found in $RepoUrl; falling back to 'main'."
+        return "main"
+    }
+    return $RequestedRef
+}
+
+$resolvedRef = Resolve-TargetRef $Ref $Repo
+$tagCheck = @(git ls-remote --tags --refs $Repo "refs/tags/$resolvedRef" 2>$null)
+$isTag = ($LASTEXITCODE -eq 0 -and $tagCheck.Count -gt 0)
+
 # Clone or update repo
 if (Test-Path (Join-Path $Dir ".git")) {
-    Write-Info "Updating existing checkout in $Dir (ref: $Ref)..."
-    git -C $Dir fetch --depth 1 origin $Ref
-    git -C $Dir checkout -q $Ref 2>$null
-    git -C $Dir pull --ff-only origin $Ref
+    Write-Info "Updating existing checkout in $Dir (ref: $resolvedRef)..."
+    if ($isTag) {
+        git -C $Dir fetch --depth 1 origin "refs/tags/$resolvedRef:refs/tags/$resolvedRef"
+        git -C $Dir -c advice.detachedHead=false checkout -q --detach "refs/tags/$resolvedRef"
+    } else {
+        git -C $Dir fetch --depth 1 origin $resolvedRef
+        git -C $Dir checkout -q -B $resolvedRef FETCH_HEAD
+    }
 } else {
     if ((Test-Path $Dir) -and ((Get-ChildItem -Force $Dir | Measure-Object).Count -gt 0)) {
         throw "$Dir already exists and is not a git repository. Pass -Dir <path> to pick another folder."
@@ -31,8 +56,8 @@ if (Test-Path (Join-Path $Dir ".git")) {
     if ($parent -and -not (Test-Path $parent)) {
         New-Item -ItemType Directory -Force -Path $parent | Out-Null
     }
-    Write-Info "Cloning Glasscage into $Dir..."
-    git clone --depth 1 --branch $Ref $Repo $Dir
+    Write-Info "Cloning Glasscage ($resolvedRef) into $Dir..."
+    git clone -c advice.detachedHead=false --depth 1 --branch $resolvedRef $Repo $Dir
 }
 
 # Read single-source-of-truth CLI names from .devcontainer/brand.env (+ optional brand.local.env)

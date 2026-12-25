@@ -330,12 +330,12 @@ gcage desktop my-ide status</code></pre>
 
           <div class="pane" role="tabpanel" id="pane-nix" aria-labelledby="tab-nix">
             <div class="cmd"><pre><code id="cmd-nix">curl -fsSL https://raw.githubusercontent.com/chemouri/glasscage/main/install.sh | bash</code></pre><button type="button" class="copy" data-copy="cmd-nix" aria-label="Copy macOS and Linux install command">Copy</button></div>
-            <p class="install-fine">Clones into <code>~/.local/share/glasscage</code>, links <code>gcage</code> and <code>glasscage</code> into <code>~/.local/bin</code>, and checks Docker, Python 3.9+, and <code>@devcontainers/cli</code>.</p>
+            <p class="install-fine">Installs the latest stable release tag by default (pass <code>--ref main</code> for edge). Clones into <code>~/.local/share/glasscage</code>, links <code>gcage</code> and <code>glasscage</code> into <code>~/.local/bin</code>, and checks Docker, Python 3.9+, and <code>@devcontainers/cli</code>.</p>
           </div>
 
           <div class="pane" role="tabpanel" id="pane-win" aria-labelledby="tab-win" hidden>
             <div class="cmd"><pre><code id="cmd-win">irm https://raw.githubusercontent.com/chemouri/glasscage/main/install.ps1 | iex</code></pre><button type="button" class="copy" data-copy="cmd-win" aria-label="Copy Windows install command">Copy</button></div>
-            <p class="install-fine">PowerShell 5.1 or 7+. Creates <code>gcage</code> and <code>glasscage</code> shims in <code>%LOCALAPPDATA%\glasscage\bin</code> using WSL2 (recommended) or Git Bash.</p>
+            <p class="install-fine">PowerShell 5.1 or 7+. Installs the latest stable release tag by default (pass <code>-Ref main</code> for edge). Creates <code>gcage</code> and <code>glasscage</code> shims in <code>%LOCALAPPDATA%\glasscage\bin</code> using WSL2 (recommended) or Git Bash.</p>
           </div>
 
           <div class="pane" role="tabpanel" id="pane-src" aria-labelledby="tab-src" hidden>

@@ -304,6 +304,160 @@ class InstallerAndCliTests(unittest.TestCase):
                     proc.terminate()
                     proc.wait(timeout=5)
 
+    def test_install_sh_and_gcage_update_resolve_latest_stable_release_tag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            home = tmp_path / "home"
+            home.mkdir()
+            src_repo = tmp_path / "origin-repo"
+            src_repo.mkdir()
+
+            def git_src(*args: str) -> str:
+                res = subprocess.run(
+                    ["git", "-C", str(src_repo), *args],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                return res.stdout.strip()
+
+            git_src("init", "-b", "main")
+            git_src("config", "user.name", "test")
+            git_src("config", "user.email", "test@example.com")
+
+            # Seed minimal files needed by install.sh and gcage self-install/update
+            for rel in (
+                "install.sh",
+                "scripts/gcage",
+                "scripts/_brand.sh",
+                "scripts/_tools.sh",
+                "scripts/gcage-completion.bash",
+                "scripts/gcage-completion.zsh",
+                ".devcontainer/brand.env",
+            ):
+                dst = src_repo / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / rel, dst)
+
+            marker = src_repo / "RELEASE_MARKER.txt"
+            marker.write_text("v0.7.3\n", encoding="utf-8")
+            git_src("add", "-A")
+            git_src("commit", "-m", "v0.7.3")
+            git_src("tag", "v0.7.3")
+
+            marker.write_text("v0.7.4\n", encoding="utf-8")
+            git_src("commit", "-am", "v0.7.4")
+            git_src("tag", "v0.7.4")
+            sha_074 = git_src("rev-parse", "HEAD")
+
+            marker.write_text("v0.8.0-rc1\n", encoding="utf-8")
+            git_src("commit", "-am", "v0.8.0-rc1")
+            git_src("tag", "v0.8.0-rc1")
+
+            marker.write_text("unreleased-main\n", encoding="utf-8")
+            git_src("commit", "-am", "unreleased main commit")
+            sha_main = git_src("rev-parse", "HEAD")
+
+            env = dict(os.environ)
+            env["HOME"] = str(home)
+            env["TERM"] = "dumb"
+            env["GCAGE_BASH_COMPLETION_SYSTEM"] = str(tmp_path / "no-system-bash-completion")
+            env.pop("GLASSCAGE_REF", None)
+            env.pop("GLASSCAGE_DIR", None)
+            env.pop("GLASSCAGE_REPO", None)
+
+            # 1. Default install.sh resolves latest stable tag v0.7.4 (not v0.8.0-rc1, not main)
+            install_dir = tmp_path / "installed"
+            res1 = subprocess.run(
+                ["bash", str(ROOT / "install.sh"), "--repo", str(src_repo), "--dir", str(install_dir), "--no-deps"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("v0.7.4", res1.stdout)
+            self.assertEqual((install_dir / "RELEASE_MARKER.txt").read_text(encoding="utf-8").strip(), "v0.7.4")
+            installed_sha = subprocess.check_output(["git", "-C", str(install_dir), "rev-parse", "HEAD"], text=True).strip()
+            self.assertEqual(installed_sha, sha_074)
+
+            # 2. Add v0.7.5 to origin and verify gcage update on detached v0.7.4 upgrades cleanly
+            marker.write_text("v0.7.5\n", encoding="utf-8")
+            git_src("commit", "-am", "v0.7.5")
+            git_src("tag", "v0.7.5")
+            sha_075 = git_src("rev-parse", "HEAD")
+
+            # Also keep a second detached v0.7.4 clone to test install.sh re-run upgrade separately
+            install_dir_rerun = tmp_path / "installed-rerun"
+            subprocess.run(
+                ["bash", str(ROOT / "install.sh"), "--repo", str(src_repo), "--dir", str(install_dir_rerun), "--ref", "v0.7.4", "--no-deps"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+
+            # 2a. Re-running install.sh upgrades existing detached checkout cleanly to v0.7.5
+            res2 = subprocess.run(
+                ["bash", str(ROOT / "install.sh"), "--repo", str(src_repo), "--dir", str(install_dir_rerun), "--no-deps"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+            self.assertEqual((install_dir_rerun / "RELEASE_MARKER.txt").read_text(encoding="utf-8").strip(), "v0.7.5")
+            rerun_sha = subprocess.check_output(["git", "-C", str(install_dir_rerun), "rev-parse", "HEAD"], text=True).strip()
+            self.assertEqual(rerun_sha, sha_075)
+
+            # 3. Running gcage update inside detached v0.7.4 checkout upgrades cleanly to v0.7.5
+            upd1 = subprocess.run(
+                ["bash", str(install_dir / "scripts" / "gcage"), "update"],
+                cwd=install_dir,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("Updated from v0.7.4 to v0.7.5", upd1.stdout)
+            self.assertEqual((install_dir / "RELEASE_MARKER.txt").read_text(encoding="utf-8").strip(), "v0.7.5")
+
+            # Re-running gcage update prints Already up to date
+            upd2 = subprocess.run(
+                ["bash", str(install_dir / "scripts" / "gcage"), "update"],
+                cwd=install_dir,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("Already up to date (v0.7.5)", upd2.stdout)
+
+            # 4. Passing --ref main checks out unreleased main
+            marker.write_text("post-075-unreleased\n", encoding="utf-8")
+            git_src("commit", "-am", "post-075 unreleased")
+            sha_main_latest = git_src("rev-parse", "HEAD")
+            self.assertNotEqual(sha_main_latest, sha_main)
+
+            main_dir = tmp_path / "installed-main"
+            subprocess.run(
+                ["bash", str(ROOT / "install.sh"), "--repo", str(src_repo), "--dir", str(main_dir), "--ref", "main", "--no-deps"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertEqual((main_dir / "RELEASE_MARKER.txt").read_text(encoding="utf-8").strip(), "post-075-unreleased")
+            main_sha = subprocess.check_output(["git", "-C", str(main_dir), "rev-parse", "HEAD"], text=True).strip()
+            self.assertEqual(main_sha, sha_main_latest)
+
+    def test_install_ps1_resolves_latest_stable_release_tag(self):
+        ps1 = (ROOT / "install.ps1").read_text(encoding="ascii")
+        self.assertIn("$env:GLASSCAGE_REF", ps1)
+        self.assertIn('"latest"', ps1)
+        self.assertIn("ls-remote --tags --refs --sort=-v:refname", ps1)
+        self.assertIn(r"^v\d+\.\d+\.\d+$", ps1)
+        self.assertIn("checkout -q --detach", ps1)
+
 
 if __name__ == "__main__":
     unittest.main()

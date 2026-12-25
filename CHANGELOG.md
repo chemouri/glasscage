@@ -3,6 +3,19 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
+## [Unreleased]
+
+### Changed
+
+- **Default `install.sh`, `install.ps1`, and `gcage update` to the latest stable release tag (`vX.Y.Z`).**
+  `install.sh` and `install.ps1` now resolve `latest` (excluding pre-release
+  tags such as `-rc1`/`-beta`, with fallback to `main` if untagged) and handle
+  detached-tag upgrades cleanly without `git pull --ff-only` failures; pass
+  `--ref main` / `-Ref main` (or `GLASSCAGE_REF=main`) for unreleased `main`.
+  `gcage update` now upgrades detached tag checkouts to the latest stable
+  release tag automatically and supports explicit `--release` and `--main`
+  flags while keeping `git pull --ff-only` on active branches.
+
 ## [0.7.4] - 2026-12-25
 
 ### Changed
