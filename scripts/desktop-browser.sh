@@ -23,6 +23,9 @@ if [ "${1:-}" = "--fg" ]; then
   FOREGROUND=1
   shift
 fi
+if [ "${1:-}" = "--" ]; then
+  shift
+fi
 
 info() { echo "[desktop-browser] $*" >>"$LOG_FILE" 2>/dev/null || true; }
 err()  { echo "[desktop-browser] ERROR: $*" >&2; }
@@ -185,10 +188,6 @@ case "$(basename "$BIN")" in
     args+=(--no-sandbox --disable-gpu --disable-dev-shm-usage --user-data-dir="$PROFILE_DIR")
     ;;
 esac
-
-if [ "${1:-}" = "--" ]; then
-  shift
-fi
 
 if [ $# -gt 0 ]; then
   args+=(-- "$@")

@@ -251,3 +251,90 @@ class RepositoryRuleGuardTests(unittest.TestCase):
             if not route or 'broadcast_sse("state_changed"' not in route.group(1):
                 problems.append(f"{fn.name}: its POST route does not broadcast state_changed")
         self.assertEqual(problems, [], "add a job, or invalidate + broadcast, or list it as read-only")
+
+    def test_docs_qa_and_local_artifacts_are_gitignored_and_untracked(self):
+        import subprocess
+        gi = {
+            ln.strip()
+            for ln in (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+        }
+        for entry in (".agents/", "docs/qa/", "secrets/", "links/", "shared/captures/", "shared/logs/"):
+            self.assertIn(entry, gi, f".gitignore must hard-ignore {entry}")
+        if not (ROOT / ".git").exists():
+            self.skipTest("not a git checkout")
+        res = subprocess.run(
+            ["git", "-C", str(ROOT), "ls-files", "docs/qa", ".agents"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res.stdout.strip(), "", "docs/qa/ and .agents/ must never be tracked in git")
+
+    def test_changed_components_bump_metadata_version_on_release(self):
+        import fnmatch
+        import json
+        import subprocess
+
+        if not (ROOT / ".git").exists():
+            self.skipTest("not a git checkout")
+        meta = json.loads((ROOT / "metadata.json").read_text(encoding="utf-8"))
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        if re.search(r"^## \[Unreleased\]", changelog, re.M):
+            self.skipTest("unreleased changes in progress")
+        releases = re.findall(r"^## \[(\d+\.\d+\.\d+)\] - \d{4}-\d{2}-\d{2}$", changelog, re.M)
+        if len(releases) < 2:
+            self.skipTest("need at least two releases in CHANGELOG.md")
+        cur_ver, prev_ver = releases[0], releases[1]
+        if meta["version"] != cur_ver:
+            self.skipTest("working on unreleased changes")
+        prev_tag = f"v{prev_ver}"
+        tag_ok = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "-q", "--verify", f"refs/tags/{prev_tag}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if tag_ok.returncode != 0:
+            self.skipTest(f"previous release tag {prev_tag} not present in this clone")
+        prev_meta_res = subprocess.run(
+            ["git", "-C", str(ROOT), "show", f"{prev_tag}:metadata.json"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if prev_meta_res.returncode != 0:
+            self.skipTest(f"unable to read {prev_tag}:metadata.json")
+        prev_meta = json.loads(prev_meta_res.stdout)
+        changed_res = subprocess.run(
+            ["git", "-C", str(ROOT), "diff", "--name-only", prev_tag],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        changed_files = [ln.strip() for ln in changed_res.stdout.splitlines() if ln.strip()]
+        unbumped = []
+        for name, comp in meta.get("components", {}).items():
+            prev_comp = (prev_meta.get("components") or {}).get(name)
+            if not prev_comp:
+                continue
+            raw_src = re.sub(r"\([^)]*\)", "", comp.get("source", ""))
+            patterns = [p.strip() for p in raw_src.split(",") if p.strip()]
+            touched = []
+            for f in changed_files:
+                for pat in patterns:
+                    if pat.endswith("/") and f.startswith(pat):
+                        touched.append(f)
+                        break
+                    if "*" in pat and fnmatch.fnmatch(f, pat):
+                        touched.append(f)
+                        break
+                    if f == pat:
+                        touched.append(f)
+                        break
+            if touched and comp.get("version") == prev_comp.get("version"):
+                unbumped.append(f"{name} ({comp.get('version')}) touched by {touched[:3]}")
+        self.assertEqual(
+            unbumped,
+            [],
+            f"Changed components since {prev_tag} must bump metadata.json components.<name>.version",
+        )
