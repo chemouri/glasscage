@@ -1111,6 +1111,46 @@ class McpAndCdpTests(GatewayFixture):
         self.assertFalse(res["isError"])
         self.assertEqual(res["structuredContent"]["value"], "ok-gecko")
 
+    def test_post_rejects_negative_invalid_chunked_and_preauth_oversized(self):
+        # Raw HTTP socket sends malformed Content-Length: -1 without hanging.
+        def send_raw(raw: bytes) -> bytes:
+            with socket.create_connection(("127.0.0.1", self.h.port), timeout=2) as sock:
+                sock.sendall(raw)
+                return sock.recv(4096)
+
+        host = f"127.0.0.1:{self.h.port}"
+        resp_neg = send_raw(
+            f"POST /mcp HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {TOKEN}\r\n"
+            f"Content-Length: -1\r\n\r\n".encode()
+        )
+        self.assertIn(b" 413 ", resp_neg.split(b"\r\n", 1)[0])
+
+        resp_bad = send_raw(
+            f"POST /mcp HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {TOKEN}\r\n"
+            f"Content-Length: nope\r\n\r\n".encode()
+        )
+        self.assertIn(b" 400 ", resp_bad.split(b"\r\n", 1)[0])
+
+        resp_te = send_raw(
+            f"POST /mcp HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {TOKEN}\r\n"
+            f"Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n".encode()
+        )
+        self.assertIn(b" 400 ", resp_te.split(b"\r\n", 1)[0])
+
+        # Pre-auth oversized POST with invalid Host must be rejected with 403, not 413.
+        resp_host = send_raw(
+            f"POST /mcp HTTP/1.1\r\nHost: evil.example\r\n"
+            f"Content-Length: 9999999\r\n\r\n".encode()
+        )
+        self.assertIn(b" 403 ", resp_host.split(b"\r\n", 1)[0])
+
+        # Unauthenticated oversized POST must be rejected with 401 before reading body.
+        resp_auth = send_raw(
+            f"POST /mcp HTTP/1.1\r\nHost: {host}\r\n"
+            f"Content-Length: 9999999\r\n\r\n".encode()
+        )
+        self.assertIn(b" 401 ", resp_auth.split(b"\r\n", 1)[0])
+
 
 if __name__ == "__main__":
     unittest.main()
