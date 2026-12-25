@@ -64,7 +64,7 @@ prime_container_mtimes() {
   local mtime path
   while read -r mtime path; do
     [ -n "$path" ] && CONTAINER_MTIME["$path"]="$mtime"
-  done < <(docker exec "$CONTAINER" sh -c '
+  done < <(docker exec -u 0 "$CONTAINER" sh -c '
     for p in "$@"; do
       if [ -d "$p" ]; then
         n=$(find "$p" -type f -printf "%T@\n" 2>/dev/null | sort -rn | head -1)
@@ -180,7 +180,21 @@ SERVICE_OWNERS=(
   "/home/vscode/.local/share/opencode:/workspace/scripts/openwork-ctl.sh"
   "/home/vscode/.config/t3code-v2:/workspace/scripts/t3-code-ctl.sh"
   "/home/vscode/.t3:/workspace/scripts/t3-code-ctl.sh"
+  "/var/lib/sentinel:/workspace/.devcontainer/sentinel/sentinel.sh"
 )
+
+is_root_secret_path() {
+  [[ "$1" == /var/lib/sentinel || "$1" == /var/lib/sentinel/* ]]
+}
+
+docker_exec_for_path() {
+  local p="$1"; shift
+  if is_root_secret_path "$p"; then
+    docker exec -u 0 "$CONTAINER" "$@"
+  else
+    docker exec "$CONTAINER" "$@"
+  fi
+}
 
 STOPPED_SERVICES=()
 
@@ -205,7 +219,11 @@ stop_owner() {
   done
   docker exec "$CONTAINER" test -x "$ctl" 2>/dev/null || return 0
   echo "  [service] stopping $(basename "$ctl" .sh) - it holds these files open"
-  docker exec "$CONTAINER" "$ctl" stop >/dev/null 2>&1 || true
+  if [ "$ctl" = "/workspace/.devcontainer/sentinel/sentinel.sh" ]; then
+    docker exec -u 0 "$CONTAINER" "$ctl" stop >/dev/null 2>&1 || true
+  else
+    docker exec "$CONTAINER" "$ctl" stop >/dev/null 2>&1 || true
+  fi
   STOPPED_SERVICES+=("$ctl")
 }
 
@@ -215,8 +233,13 @@ restart_stopped_services() {
   local s
   for s in ${STOPPED_SERVICES[@]+"${STOPPED_SERVICES[@]}"}; do
     echo "  [service] starting $(basename "$s" .sh)"
-    docker exec "$CONTAINER" "$s" start >/dev/null 2>&1 \
-      || echo "  [service] WARNING: '$s start' failed - start it by hand" >&2
+    if [ "$s" = "/workspace/.devcontainer/sentinel/sentinel.sh" ]; then
+      docker exec -u 0 "$CONTAINER" "$s" start >/dev/null 2>&1 \
+        || echo "  [service] WARNING: '$s start' failed - start it by hand" >&2
+    else
+      docker exec "$CONTAINER" "$s" start >/dev/null 2>&1 \
+        || echo "  [service] WARNING: '$s start' failed - start it by hand" >&2
+    fi
   done
   STOPPED_SERVICES=()
 }
@@ -259,6 +282,11 @@ skipped=0
 for pair in "${SECRET_PATHS[@]}"; do
   container_path="${pair%%:*}"
   rel_path="${pair#*:}"
+  # sentinel-env-sync.py owns /var/lib/sentinel/sentinel.env below so snapshot
+  # values and current host shell env vars are merged atomically.
+  if [ "$container_path" = "/var/lib/sentinel/sentinel.env" ]; then
+    continue
+  fi
   src="$SECRETS_DIR/$rel_path"
   if [[ "$container_path" == */ ]]; then
     # Directory entry: push the whole tree in, overwriting matching files.
@@ -273,24 +301,45 @@ for pair in "${SECRET_PATHS[@]}"; do
         skipped=$((skipped + 1))
         continue
       fi
+      stage_dir="$(mktemp -d)"
+      stage_filtered_dir "$dir_src" "$stage_dir"
+      if [ "${container_path%/}" = "/var/lib/sentinel/creds" ]; then
+        rm -rf "$stage_dir/ui.token" "$stage_dir/ca"
+        if [ -z "$(find "$stage_dir" -type f -print -quit 2>/dev/null)" ]; then
+          rm -rf "$stage_dir"
+          continue
+        fi
+      fi
       if [ "$DRY_RUN" -eq 1 ]; then
+        rm -rf "$stage_dir"
         echo "  would push ${rel_path%/}/ -> $container_path (dir)"
         pushed=$((pushed + 1))
         continue
       fi
       ctl="$(owner_ctl_for "$container_path")"
       [ -n "$ctl" ] && stop_owner "$ctl"
-      docker exec "$CONTAINER" mkdir -p "${container_path%/}"
-      stage_dir="$(mktemp -d)"
-      stage_filtered_dir "$dir_src" "$stage_dir"
+      docker_exec_for_path "$container_path" mkdir -p "${container_path%/}"
       docker cp "$stage_dir/." "$CONTAINER:${container_path%/}"
       rm -rf "$stage_dir"
-      drop_stale_wal "${container_path%/}"
-      # Single-file entries below land as 600 (700 if the file is executable -
-      # never strip the x bit from a binary). Same for a tree via go-rwX: the
-      # mode comes from whatever the file had on the host, and a hand-copied
-      # token arrives world-readable more often than not.
-      docker exec "$CONTAINER" chmod -R go-rwX "${container_path%/}" 2>/dev/null || true
+      if is_root_secret_path "$container_path"; then
+        docker exec -u 0 "$CONTAINER" sh -c '
+          chown -R 0:0 "$1"
+          chmod 700 /var/lib/sentinel
+          if [ "$1" = "/var/lib/sentinel/creds" ]; then
+            chmod 700 "$1"
+            find "$1" -maxdepth 1 -type f -exec chmod 600 {} +
+          else
+            chmod -R go-w "$1"
+          fi
+        ' sh "${container_path%/}" 2>/dev/null || true
+      else
+        drop_stale_wal "${container_path%/}"
+        # Single-file entries below land as 600 (700 if the file is executable -
+        # never strip the x bit from a binary). Same for a tree via go-rwX: the
+        # mode comes from whatever the file had on the host, and a hand-copied
+        # token arrives world-readable more often than not.
+        docker exec "$CONTAINER" chmod -R go-rwX "${container_path%/}" 2>/dev/null || true
+      fi
       echo "  pushed ${rel_path%/}/ -> $container_path (dir)"
       pushed=$((pushed + 1))
     fi
@@ -307,21 +356,55 @@ for pair in "${SECRET_PATHS[@]}"; do
     fi
     ctl="$(owner_ctl_for "$container_path")"
     [ -n "$ctl" ] && stop_owner "$ctl"
-    docker exec "$CONTAINER" mkdir -p "$(dirname "$container_path")"
+    docker_exec_for_path "$container_path" mkdir -p "$(dirname "$container_path")"
     docker cp "$src" "$CONTAINER:$container_path"
-    case "$(basename "$container_path")" in
-      *.sqlite|*.sqlite3|*.vscdb|*.db|Cookies)
-        docker exec "$CONTAINER" rm -f "$container_path-wal" "$container_path-shm" 2>/dev/null || true ;;
-    esac
-    if docker exec "$CONTAINER" test -x "$container_path" 2>/dev/null; then
-      docker exec "$CONTAINER" chmod 700 "$container_path" 2>/dev/null || true
+    if is_root_secret_path "$container_path"; then
+      docker exec -u 0 "$CONTAINER" sh -c '
+        chown 0:0 "$1"
+        chmod 700 /var/lib/sentinel
+        case "$1" in
+          /var/lib/sentinel/config.yaml|/var/lib/sentinel/sentinel.env|/var/lib/sentinel/creds/*)
+            chmod 600 "$1" ;;
+          *)
+            chmod 644 "$1" ;;
+        esac
+      ' sh "$container_path" 2>/dev/null || true
     else
-      docker exec "$CONTAINER" chmod 600 "$container_path" 2>/dev/null || true
+      case "$(basename "$container_path")" in
+        *.sqlite|*.sqlite3|*.vscdb|*.db|Cookies)
+          docker exec "$CONTAINER" rm -f "$container_path-wal" "$container_path-shm" 2>/dev/null || true ;;
+      esac
+      if docker exec "$CONTAINER" test -x "$container_path" 2>/dev/null; then
+        docker exec "$CONTAINER" chmod 700 "$container_path" 2>/dev/null || true
+      else
+        docker exec "$CONTAINER" chmod 600 "$container_path" 2>/dev/null || true
+      fi
     fi
     echo "  pushed $rel_path -> $container_path"
     pushed=$((pushed + 1))
   fi
 done
+
+# Merge/restore Glassgate custom AI & runtime env vars into /var/lib/sentinel/sentinel.env
+if [ -f "$REPO_ROOT/scripts/sentinel-env-sync.py" ]; then
+  env_sync_args=(restore --container "$CONTAINER" --secrets-dir "$SECRETS_DIR" --report-changed)
+  [ "$FORCE" -eq 1 ] && env_sync_args+=(--force)
+  if [ "$DRY_RUN" -eq 1 ]; then
+    env_probe_out="$(python3 "$REPO_ROOT/scripts/sentinel-env-sync.py" "${env_sync_args[@]}" --dry-run)"
+    if printf '%s\n' "$env_probe_out" | grep -q '^SENTINEL_ENV_CHANGED=1$'; then
+      printf '%s\n' "$env_probe_out" | grep -v '^SENTINEL_ENV_CHANGED=1$'
+      pushed=$((pushed + 1))
+    fi
+  else
+    env_probe_out="$(python3 "$REPO_ROOT/scripts/sentinel-env-sync.py" "${env_sync_args[@]}" --dry-run)"
+    if printf '%s\n' "$env_probe_out" | grep -q '^SENTINEL_ENV_CHANGED=1$'; then
+      stop_owner "/workspace/.devcontainer/sentinel/sentinel.sh"
+      env_apply_out="$(python3 "$REPO_ROOT/scripts/sentinel-env-sync.py" "${env_sync_args[@]}")"
+      printf '%s\n' "$env_apply_out" | grep -v '^SENTINEL_ENV_CHANGED=1$' || true
+      pushed=$((pushed + 1))
+    fi
+  fi
+fi
 
 if [ "$pushed" -eq 0 ] && [ "$skipped" -gt 0 ]; then
   echo
