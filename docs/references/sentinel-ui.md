@@ -1,6 +1,6 @@
 # Glassgate Web UI (`sentinel-ui` compatibility seam)
 
-Glassgate (`v0.5.1` vendored) provides the L7 inspection and policy engine
+Glassgate (`v0.5.3` vendored) provides the L7 inspection and policy engine
 behind Glasscage's `sentinel` compatibility seam. Existing `gcage sentinel ...`,
 `INSTALL_SENTINEL`, `/var/lib/sentinel`, named volumes, and
 `/shared/{egress,rewrites}.yaml` remain unchanged. The underlying binary
@@ -8,7 +8,7 @@ commands are `glassgate` / `ggate`. Rebuild an older container to install the
 bundled maintainer-pinned Glassgate binary.
 
 Refresh release assets with `scripts/update-glassgate-bin.sh --from-release
-v0.5.1`. Both architecture archives require release SHA256 checksums. Only the
+v0.5.3`. Both architecture archives require release SHA256 checksums. Only the
 public host CA certificate is bundled; private keys and UI tokens must never
 be vendored.
 

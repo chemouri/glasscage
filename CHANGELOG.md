@@ -5,6 +5,14 @@ Versioning follows [Semantic Versioning](https://semver.org/); the current relea
 
 ## [Unreleased]
 
+### Changed
+
+- Updated vendored Glassgate Linux amd64/arm64 binaries and runtime pins to
+  v0.5.3, with verified release checksums. Includes CLI `ggate rewrites` live
+  daemon reload (`GG-18`), `ggate rewrites list` `[LOCAL HTTP <status>]` /
+  `[SINKHOLE 200]` formatting (`GG-19`), and deferred Web UI AI enable-toggle
+  persistence with unsaved-changes indicators (`GG-15`).
+
 ### Security
 
 - **Removed world-writable host temp directory in `scripts/security-runtime.py` (`_ensure_pentest_docker`).**
