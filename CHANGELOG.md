@@ -3,6 +3,33 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
+## [Unreleased]
+
+### Security
+
+- **Removed world-writable host temp directory in `scripts/security-runtime.py` (`_ensure_pentest_docker`).**
+  Stopped calling `os.chmod(tmp, 0o777)` and bind-mounting the host temp dir into
+  the throwaway `ubuntu:26.04` downloader container. The downloader now writes
+  `docker-buildx` to a container-local `/out` directory, copies it into a
+  private `0o700` host `TemporaryDirectory` via `docker cp`, validates that
+  exactly one regular `docker-buildx*.deb` file (rejecting symlinks and
+  unexpected entries) was produced before `dpkg -i`, and unconditionally removes
+  the uniquely named downloader container in a `finally` block.
+
+### Fixed
+
+- **Guarded `~/.bashrc` completion fallback (`GC-06`).** `scripts/gcage` now
+  writes `[[ -r "<path>" ]] && source "<path>" || true` inside the
+  `# >>> gcage completion >>>` block so moving or removing
+  `~/.local/share/glasscage` produces zero shell startup errors.
+- **Detached-tag and Docker-less portability in `scripts/tests` (`GC-07`).**
+  Updated `test_install_sh_prompts_missing_deps_and_prints_ordered_next_steps`
+  to clone into a scratch repository with an explicit `main` branch instead of
+  assuming the checked-out repo has a local `main` branch, and kept
+  `runtime.ui_url()` inside the mocked `_container_state` block in
+  `test_ui_port_is_persisted_and_reused` so the unit test suite passes on
+  detached tag checkouts and hosts without Docker installed.
+
 ## [0.7.2] - 2026-12-25
 
 ### Changed

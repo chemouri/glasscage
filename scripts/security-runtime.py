@@ -26,9 +26,11 @@ import secrets
 import shlex
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 import time
 import urllib.request
@@ -788,16 +790,31 @@ class Runtime:
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if res.returncode != 0:
             print('[security-tool] Installing docker-buildx in the operator (deb fetched by a throwaway container; the operator stays isolated)...', flush=True)
-            import tempfile
+            downloader = f'gcage-sec-dl-{secrets.token_hex(6)}'
             with tempfile.TemporaryDirectory() as tmp:
-                os.chmod(tmp, 0o777)
-                _run(['docker', 'run', '--rm', '-v', f'{tmp}:/out', 'ubuntu:26.04', 'bash', '-c',
-                      'cd /out && apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get download -qq docker-buildx'],
-                     timeout=300)
-                debs = sorted(pathlib.Path(tmp).glob('docker-buildx*.deb'))
-                if not debs:
-                    raise RuntimeError('docker-buildx package download failed')
-                _run(['docker', 'cp', str(debs[0]), f'{self.name}:/tmp/docker-buildx.deb'])
+                tmp_path = pathlib.Path(tmp)
+                try:
+                    _run(['docker', 'run', '--name', downloader, 'ubuntu:26.04', 'bash', '-c',
+                          'set -e; mkdir -p /out && chmod 0755 /out && '
+                          'chown _apt /out 2>/dev/null || true; '
+                          'cd /out && apt-get update -qq && '
+                          'DEBIAN_FRONTEND=noninteractive apt-get download -qq docker-buildx'],
+                         timeout=300)
+                    _run(['docker', 'cp', f'{downloader}:/out/.', str(tmp_path)], timeout=120)
+                finally:
+                    _run(['docker', 'rm', '-f', downloader], capture=True, check=False, timeout=60)
+                entries = sorted(tmp_path.iterdir())
+                if len(entries) != 1:
+                    raise RuntimeError(
+                        f'docker-buildx package download produced unexpected files ({len(entries)})'
+                    )
+                deb = entries[0]
+                st = os.lstat(deb)
+                if not stat.S_ISREG(st.st_mode) or not (
+                    deb.name.startswith('docker-buildx') and deb.name.endswith('.deb')
+                ):
+                    raise RuntimeError(f'docker-buildx download rejected unexpected artifact: {deb.name}')
+                _run(['docker', 'cp', str(deb), f'{self.name}:/tmp/docker-buildx.deb'])
             _run(['docker', 'exec', '-u', '0', self.name, 'bash', '-c',
                   'dpkg -i /tmp/docker-buildx.deb >/dev/null && rm -f /tmp/docker-buildx.deb'])
         if subprocess.run(['docker', 'image', 'inspect', HELPER_IMAGE],

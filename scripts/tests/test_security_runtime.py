@@ -202,8 +202,8 @@ class OpenHackPluginTests(unittest.TestCase):
             with patch.object(module, '_container_state', return_value=None):
                 first = runtime.ui_port()
                 self.assertEqual(runtime.ui_port(), first)
+                self.assertEqual(runtime.ui_url(), f'http://127.0.0.1:{first}/')
             self.assertEqual(int((runtime.root / 'ui.port').read_text()), first)
-            self.assertEqual(runtime.ui_url(), f'http://127.0.0.1:{first}/')
 
     def test_ui_port_reprobed_when_saved_port_is_taken(self):
         import socket
@@ -279,3 +279,116 @@ class OpenHackPluginTests(unittest.TestCase):
             with patch.object(runtime, 'latest_release', return_value={'tag': 'v9.9.9', 'version': '9.9.9'}):
                 runtime.update(confirm=False)
             self.assertEqual(runtime.plugin_file().read_text(), before)
+
+    def test_ensure_pentest_docker_no_world_writable_dir_and_cleans_up(self):
+        import stat
+        import subprocess
+        source = (ROOT / 'scripts/security-runtime.py').read_text(encoding='utf-8')
+        self.assertNotIn('0o777', source)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = module.Runtime(pathlib.Path(tmp), module.plugins()['openhack'])
+            calls = []
+            observed_modes = []
+
+            def fake_subproc_run(args, **kwargs):
+                class Res:
+                    returncode = 1 if args[:4] == ['docker', 'exec', runtime.name, 'docker'] else 0
+                return Res()
+
+            def fake_run(args, **kwargs):
+                calls.append(list(args))
+                if args[:2] == ['docker', 'cp'] and ':/out/.' in args[2]:
+                    dest = pathlib.Path(args[3])
+                    observed_modes.append(stat.S_IMODE(os.stat(dest).st_mode))
+                    (dest / 'docker-buildx_0.30.1-0ubuntu1_amd64.deb').write_bytes(b'fake-deb')
+                return ''
+
+            with patch.object(module.subprocess, 'run', side_effect=fake_subproc_run):
+                with patch.object(module, '_run', side_effect=fake_run):
+                    runtime._ensure_pentest_docker()
+
+            dl_run = next(c for c in calls if c[:2] == ['docker', 'run'])
+            self.assertNotIn('-v', dl_run)
+            self.assertNotIn('--rm', dl_run)
+            name_idx = dl_run.index('--name')
+            dl_name = dl_run[name_idx + 1]
+            self.assertTrue(dl_name.startswith('gcage-sec-dl-'))
+            self.assertEqual(observed_modes, [0o700])
+            self.assertIn(['docker', 'rm', '-f', dl_name], calls)
+            self.assertTrue(any(
+                c[:2] == ['docker', 'cp'] and c[3] == f'{runtime.name}:/tmp/docker-buildx.deb'
+                for c in calls
+            ))
+            self.assertTrue(any(
+                c[:4] == ['docker', 'exec', '-u', '0'] and 'dpkg -i /tmp/docker-buildx.deb' in c[-1]
+                for c in calls
+            ))
+
+    def test_ensure_pentest_docker_cleans_up_on_download_and_copy_failures(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = module.Runtime(pathlib.Path(tmp), module.plugins()['openhack'])
+
+            def fake_subproc_run(args, **kwargs):
+                class Res:
+                    returncode = 1 if args[:4] == ['docker', 'exec', runtime.name, 'docker'] else 0
+                return Res()
+
+            # Case 1: docker run fails -> downloader container still removed
+            calls = []
+            def fail_on_download(args, **kwargs):
+                calls.append(list(args))
+                if args[:2] == ['docker', 'run']:
+                    raise subprocess.CalledProcessError(1, args)
+                return ''
+
+            with patch.object(module.subprocess, 'run', side_effect=fake_subproc_run):
+                with patch.object(module, '_run', side_effect=fail_on_download):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        runtime._ensure_pentest_docker()
+            dl_name = calls[0][calls[0].index('--name') + 1]
+            self.assertIn(['docker', 'rm', '-f', dl_name], calls)
+
+            # Case 2: docker cp from downloader fails -> downloader container still removed
+            calls.clear()
+            def fail_on_copy(args, **kwargs):
+                calls.append(list(args))
+                if args[:2] == ['docker', 'cp']:
+                    raise subprocess.CalledProcessError(1, args)
+                return ''
+
+            with patch.object(module.subprocess, 'run', side_effect=fake_subproc_run):
+                with patch.object(module, '_run', side_effect=fail_on_copy):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        runtime._ensure_pentest_docker()
+            dl_name = calls[0][calls[0].index('--name') + 1]
+            self.assertIn(['docker', 'rm', '-f', dl_name], calls)
+
+            # Case 3: symlink or extra/unexpected artifact rejected before copy/dpkg
+            for label, populate in (
+                ('symlink', lambda d: os.symlink('/etc/passwd', d / 'docker-buildx_1_amd64.deb')),
+                ('directory', lambda d: (d / 'docker-buildx_1_amd64.deb').mkdir()),
+                ('multiple', lambda d: (
+                    (d / 'docker-buildx_1_amd64.deb').write_bytes(b'a'),
+                    (d / 'extra.deb').write_bytes(b'b'),
+                )),
+                ('wrong_name', lambda d: (d / 'malicious.deb').write_bytes(b'a')),
+                ('empty', lambda d: None),
+            ):
+                with self.subTest(case=label):
+                    calls.clear()
+                    def populate_copy(args, **kwargs):
+                        calls.append(list(args))
+                        if args[:2] == ['docker', 'cp'] and ':/out/.' in args[2]:
+                            populate(pathlib.Path(args[3]))
+                        return ''
+                    with patch.object(module.subprocess, 'run', side_effect=fake_subproc_run):
+                        with patch.object(module, '_run', side_effect=populate_copy):
+                            with self.assertRaises(RuntimeError):
+                                runtime._ensure_pentest_docker()
+                    dl_name = calls[0][calls[0].index('--name') + 1]
+                    self.assertIn(['docker', 'rm', '-f', dl_name], calls)
+                    self.assertFalse(any(
+                        'dpkg -i' in ' '.join(c) for c in calls
+                    ))
