@@ -140,7 +140,7 @@
             <span class="cap-label">CLI + offline Web Control Panel</span>
             <h3>Switch profiles and manage services from terminal or browser</h3>
             <p>Every pre-wired CLI tool and desktop IDE has its own switch in <code>tools.env</code>. Start with the 2-minute <code>lean</code> preset, switch to <code>coder</code> or <code>full</code> when you need desktop IDEs, and check CPU, memory, disks, and firewall rules from an offline web panel.</p>
-            <p class="cap-detail"><code>gcage profile lean | default | coder | full</code> · <code>gcage panel</code></p>
+            <p class="cap-detail"><code>gcage profile lean | default | coder | security | full</code> · <code>gcage panel</code></p>
           </article>
         </div>
       </div>
@@ -198,8 +198,8 @@ services:
             <dd>Both the Control Panel and browser desktop require a CLI-issued login link, blocking unauthorized local tabs.</dd>
           </div>
           <div class="proof-item">
-            <dt>Wireshark-ready</dt>
-            <dd>Run <code>gcage inspect</code> on Linux to stream live decrypted HTTP and DNS traffic directly into Wireshark.</dd>
+            <dt>Decrypted L7 inspection</dt>
+            <dd>Run <code>gcage inspect</code>, <code>--stats</code>, <code>--stdout</code>, or <code>--record</code> via Glassgate's REST/WebSocket/PCAP API with no keylog setup, falling back automatically to live terminal streaming if Wireshark isn't installed.</dd>
           </div>
         </dl>
       </div>

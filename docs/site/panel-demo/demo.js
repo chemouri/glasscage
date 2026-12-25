@@ -118,6 +118,12 @@
     if (p === "lean") {
       Object.keys(state.tools).forEach(function (k) { state.tools[k] = (k === "claude" || k === "gateway" || k === "sentinel"); });
       pushLog("good", "[gcage] Applied 'lean' profile (minimal image, fast rebuild)");
+    } else if (p === "coder") {
+      Object.keys(state.tools).forEach(function (k) { state.tools[k] = true; });
+      pushLog("good", "[gcage] Applied 'coder' profile (CLI agents + desktop IDEs)");
+    } else if (p === "security") {
+      Object.keys(state.tools).forEach(function (k) { state.tools[k] = (k === "claude" || k === "gateway" || k === "sentinel"); });
+      pushLog("good", "[gcage] Applied 'security' profile (egress guard + isolated security tools)");
     } else if (p === "full") {
       Object.keys(state.tools).forEach(function (k) { state.tools[k] = true; });
       pushLog("good", "[gcage] Applied 'full' profile (all CLI and desktop tools enabled)");
@@ -374,6 +380,8 @@
     [
       { id: "lean", name: "Lean", desc: "Fast ~2 min build: core CLI, gateway, and egress inspector." },
       { id: "default", name: "Default", desc: "Daily CLI tools, desktop workspace, and full network visibility." },
+      { id: "coder", name: "Coder", desc: "Coding CLIs plus desktop IDEs on the virtual display." },
+      { id: "security", name: "Security", desc: "Lean base plus isolated security-tool router and pentest agents." },
       { id: "full", name: "Full", desc: "Every optional CLI, desktop IDE, and security module turned on." }
     ].forEach(function (p) {
       var b = el("button", "preset" + (state.profile === p.id ? " is-active" : ""));

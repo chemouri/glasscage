@@ -74,7 +74,7 @@
     "shared_layout": {
       "egress.yaml": "seeded once from .devcontainer/sentinel/egress.yaml, then user-owned",
       "rewrites.yaml": "seeded once from .devcontainer/sentinel/rewrites.yaml, then user-owned",
-      "captures/": "pcaps and TLS keylogs (git-ignored, sensitive)",
+      "captures/": "decrypted L7 PCAP recordings (git-ignored, sensitive)",
       "logs/": "service logs and pidfiles (git-ignored)"
     },
     "git_ignored_sensitive": [
