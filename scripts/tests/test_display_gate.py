@@ -1247,6 +1247,26 @@ class McpAndCdpTests(GatewayFixture):
         dbrowser = (ROOT / "scripts" / "desktop-browser.sh").read_text()
         self.assertIn('args+=(-- "$@")', dbrowser)
 
+    def test_gate_stats_updates_are_locked(self):
+        threads = []
+        for _ in range(8):
+            def worker():
+                for _ in range(500):
+                    self.h.gate.bump_stat("clients", 1)
+                    self.h.gate.bump_stat("clients", -1)
+            t = threading.Thread(target=worker)
+            t.start()
+            threads.append(t)
+        for t in threads:
+            t.join()
+        self.assertEqual(self.h.gate.stats["clients"], 0)
+        src = GATE_PATH.read_text()
+        self.assertNotIn('self.gate.stats["clients"] += 1', src)
+        self.assertNotIn('self.gate.stats["clients"] = max', src)
+        self.assertNotIn('self.gate.stats["dropped"] += dropped', src)
+        sec = (ROOT / "SECURITY.md").read_text()
+        self.assertIn("claude-yolo", sec)
+
 
 if __name__ == "__main__":
     unittest.main()
