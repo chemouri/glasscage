@@ -39,6 +39,7 @@ for skill_dir in "$SKILLS_SRC"/*/; do
   if tool_enabled claude; then
     rm -rf "${CLAUDE_SKILLS_DIR:?}/${name:?}"
     cp -r "$skill_dir" "$CLAUDE_SKILLS_DIR/$name"
+    chmod -R a+rX "$CLAUDE_SKILLS_DIR/$name" 2>/dev/null || true
     echo "[claude] synced $name -> $CLAUDE_SKILLS_DIR/$name"
   fi
 
@@ -55,6 +56,7 @@ for skill_dir in "$SKILLS_SRC"/*/; do
     mkdir -p "$AGY_GLOBAL"
     rm -rf "${AGY_GLOBAL:?}/${name:?}"
     cp -r "$skill_dir" "$AGY_GLOBAL/$name"
+    chmod -R a+rX "$AGY_GLOBAL/$name" 2>/dev/null || true
     echo "[agy] synced $name -> $AGY_GLOBAL/$name"
   fi
 
@@ -64,6 +66,7 @@ for skill_dir in "$SKILLS_SRC"/*/; do
     mkdir -p "$DEVIN_GLOBAL"
     rm -rf "${DEVIN_GLOBAL:?}/${name:?}"
     cp -r "$skill_dir" "$DEVIN_GLOBAL/$name"
+    chmod -R a+rX "$DEVIN_GLOBAL/$name" 2>/dev/null || true
     echo "[devin] synced $name -> $DEVIN_GLOBAL/$name"
   fi
 
@@ -74,6 +77,7 @@ for skill_dir in "$SKILLS_SRC"/*/; do
     mkdir -p "$plugin_stage/skills/$name"
     printf '{"name": "%s"}\n' "$name" > "$plugin_stage/plugin.json"
     cp -r "$skill_dir"/. "$plugin_stage/skills/$name/"
+    chmod -R a+rX "$plugin_stage/skills/$name" 2>/dev/null || true
 
     agy plugin uninstall "$name" >/dev/null 2>&1 || true
     if agy plugin install "$plugin_stage" >/tmp/sync-skills-agy.log 2>&1; then
