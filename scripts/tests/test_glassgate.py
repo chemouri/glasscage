@@ -98,6 +98,35 @@ class GlassgateTests(unittest.TestCase):
         self.assertIn("scope_nat_proxy_port_returns", wrapper)
         self.assertIn("version_gt", wrapper)
 
+    def test_migrate_policy_dns_lockdown_backfills_missing_key_only(self):
+        script = (ROOT / ".devcontainer/sentinel/sentinel.sh").read_text()
+        start = script.index("migrate_policy_dns_lockdown() {")
+        end = script.index("\nensure_shared_files() {", start)
+        func_src = script[start:end]
+
+        def run_migrate(content: str) -> str:
+            with tempfile.TemporaryDirectory() as tmp:
+                pol = pathlib.Path(tmp) / "egress.yaml"
+                pol.write_text(content, encoding="utf-8")
+                cmd = f'POLICY_FILE="$1"\n{func_src}\nmigrate_policy_dns_lockdown'
+                subprocess.run(["bash", "-c", cmd, "_", str(pol)], check=True, capture_output=True, text=True)
+                return pol.read_text(encoding="utf-8")
+
+        # 1. Missing under existing mitigations: -> inserts true.
+        out1 = run_migrate("version: '1.0'\nmitigations:\n  block_direct_ip: true\n")
+        self.assertIn("  block_dns_tunneling: true", out1)
+        self.assertIn("  block_direct_ip: true", out1)
+        # Idempotent second run.
+        self.assertEqual(run_migrate(out1), out1)
+
+        # 2. Missing mitigations: section -> appends section + true.
+        out2 = run_migrate("version: '1.0'\nmode: enforce\n")
+        self.assertIn("mitigations:\n  block_dns_tunneling: true", out2)
+
+        # 3. Explicit false -> respected untouched.
+        explicit_false = "version: '1.0'\nmitigations:\n  block_dns_tunneling: false\n"
+        self.assertEqual(run_migrate(explicit_false), explicit_false)
+
 
 if __name__ == "__main__":
     unittest.main()

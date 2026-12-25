@@ -153,11 +153,59 @@ run_sentinel_root() {
     fi
 }
 
+migrate_policy_dns_lockdown() {
+    [ -f "$POLICY_FILE" ] || return 0
+    # Respect any explicit user choice (true or false).
+    if grep -Eq '^[[:space:]]*block_dns_tunneling:' "$POLICY_FILE"; then
+        return 0
+    fi
+    local -a py=(python3)
+    if [ "$(id -u)" -ne 0 ] && [ ! -w "$POLICY_FILE" ]; then
+        py=(sudo python3)
+    fi
+    "${py[@]}" - "$POLICY_FILE" <<'PY'
+import os, re, sys, tempfile
+
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8") as fh:
+    text = fh.read()
+
+if re.search(r"^[ \t]*block_dns_tunneling:", text, re.M):
+    sys.exit(0)
+
+line = "  block_dns_tunneling: true     # Restricts outbound UDP/TCP:53 to configured nameservers\n"
+m = re.search(r"^mitigations:[ \t]*(?:#.*)?\r?\n", text, re.M)
+if m:
+    updated = text[:m.end()] + line + text[m.end():]
+else:
+    sep = "" if (not text or text.endswith("\n")) else "\n"
+    updated = f"{text}{sep}\nmitigations:\n{line}"
+
+st = os.stat(path)
+d = os.path.dirname(os.path.abspath(path))
+fd, tmp = tempfile.mkstemp(prefix=".egress-", dir=d)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(updated)
+    os.chmod(tmp, st.st_mode & 0o777)
+    try:
+        os.chown(tmp, st.st_uid, st.st_gid)
+    except PermissionError:
+        pass
+    os.replace(tmp, path)
+finally:
+    if os.path.exists(tmp):
+        os.unlink(tmp)
+PY
+    echo "[*] Added default block_dns_tunneling: true to $POLICY_FILE (set false to opt out)."
+}
+
 ensure_shared_files() {
     mkdir -p "$CAPTURE_DIR" "$LOG_DIR"
     if [ ! -f "$POLICY_FILE" ] && [ -f "$SENTINEL_SRC_DIR/egress.yaml" ]; then
         cp "$SENTINEL_SRC_DIR/egress.yaml" "$POLICY_FILE" 2>/dev/null || true
     fi
+    migrate_policy_dns_lockdown || true
     if [ ! -f "$REWRITES_FILE" ] && [ -f "$SENTINEL_SRC_DIR/rewrites.yaml" ]; then
         cp "$SENTINEL_SRC_DIR/rewrites.yaml" "$REWRITES_FILE" 2>/dev/null || true
     fi
