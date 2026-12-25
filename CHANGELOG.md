@@ -3,7 +3,7 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
-## [Unreleased]
+## [0.7.3] - 2026-12-25
 
 ### Changed
 
@@ -15,6 +15,42 @@ Versioning follows [Semantic Versioning](https://semver.org/); the current relea
 
 ### Security
 
+- **Disabled TigerVNC TCP listener when using the RFB Unix socket (`LIVE-01`).**
+  `virtual-desktop/bin/display-ctl.sh` now passes `-rfbport -1 -nolisten tcp`
+  alongside `-rfbunixpath ... -rfbunixmode 384`, closing the unauthenticated
+  `0.0.0.0:5999` / `[::]:5999` RFB port left open by TigerVNC defaults.
+- **Hardened `novnc-gate.py` request parsing and `/cdp/` + `/inspector/` proxies (`CODE-01`, `CODE-02`).**
+  `do_POST` now validates `Host`, `Origin`, and authentication before reading
+  request bodies and rejects `Transfer-Encoding`, non-integer, negative, and
+  oversized `Content-Length` headers (`400`/`413`). `/cdp/` and `/inspector/`
+  routes now enforce `Origin` checks, forward `POST`/`PUT` bodies, and reject
+  non-loopback or non-`ws` debugger WebSocket URLs.
+- **Enforced container DNS lockdown and removed unscoped NAT proxy-port bypasses (`LIVE-03`).**
+  `.devcontainer/sentinel/sentinel.sh` now prefers a newer vendored Glassgate
+  binary over a stale `/usr/local/bin/glassgate`, removes unscoped
+  `--dport <proxy_port> -j RETURN` NAT exemptions (loopback and mark `0x1337`
+  remain exempted), and enforces `GLASSGATE_DNS` when
+  `block_dns_tunneling: true` (refreshed on VPN DNS swaps in `scripts/vpn-dns.sh`).
+- **Restricted OpenHack UI relay and cleaned up failed security-tool provisions (`LIVE-02`, `LIVE-04`).**
+  `scripts/security-runtime.py` now deletes a partially provisioned
+  `gcage-sec-*` container on error before `_isolate_to_router_network()` finishes,
+  and binds the `gcage-sec-openhack-ui` `socat` relay with `range=<bridge_gw>/32`
+  so peer containers on Docker `bridge` cannot reach `:55903`.
+- **Redacted query credentials and added log rotation (`CODE-03`).**
+  `novnc-gate.py` redacts `?token=`, `?vd_sid=`, and `?csrf=` in logs and
+  throttles noisy `200 /session` polls and idle request timeouts.
+  `display-ctl.sh` (`0600`, 10 MiB cap) and `scripts/aistudio2api-ctl.sh`
+  (20 MiB cap) rotate oversized logs.
+- **Validated `gecko_launch` URLs (`CODE-04`) and locked `gate.stats` (`CODE-05`).**
+  `virtual-desktop/bin/desktop_mcp.py` restricts `gecko_launch` to `http`/`https`
+  URLs without control chars or leading `-` and passes `--` to
+  `scripts/desktop-browser.sh`. Synchronized `gate.stats` mutations and
+  documented the opt-in `claude-yolo` alias in `SECURITY.md`.
+- **Hardened repository hygiene and release guards.** Hard-ignored `docs/qa/`
+  and `.agents/` (purged from history), and added CI guards in
+  `scripts/check-repo-hygiene.py` and `scripts/tests/test_arch_guards.py`
+  enforcing local-artifact exclusion and per-component `metadata.json`
+  version bumps on release.
 - **Removed world-writable host temp directory in `scripts/security-runtime.py` (`_ensure_pentest_docker`).**
   Stopped calling `os.chmod(tmp, 0o777)` and bind-mounting the host temp dir into
   the throwaway `ubuntu:26.04` downloader container. The downloader now writes

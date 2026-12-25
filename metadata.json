@@ -1,13 +1,13 @@
 {
   "name": "glasscage",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "license": "Apache-2.0",
   "repository": "https://github.com/chemouri/glasscage",
   "description": "Isolated, transparent local devcontainer workstation for CLI tools, desktop IDEs, browsers, and local gateways.",
   "changelog": "CHANGELOG.md",
   "components": {
     "cli": {
-      "version": "0.6.1",
+      "version": "0.6.2",
       "source": "scripts/gcage, scripts/glasscage, scripts/devc (compatibility alias)",
       "description": "Host lifecycle CLI (`glasscage` / `gcage`) with bash/zsh completions, profile presets, port bridges, and secret snapshots. Lifecycle helpers adapted from trailofbits/claude-code-devcontainer (see NOTICE).",
       "upstream": "https://github.com/trailofbits/claude-code-devcontainer"
@@ -30,7 +30,7 @@
       "description": "CLI interface (`gcage egress`) for toggling enforce/audit mode, inspecting violations, and dry-run testing domains against `/shared/egress.yaml`."
     },
     "display": {
-      "version": "0.7.0",
+      "version": "0.7.1",
       "source": "virtual-desktop/, scripts/display-ctl.sh, scripts/desktop-browser.sh",
       "runs_from": "startup.d/10-display.sh; standalone via virtual-desktop/docker-compose.yml",
       "description": "Portable virtual X11 desktop on DISPLAY=:99 (TigerVNC + dynamic XRandR resize + authenticated noVNC gateway on 127.0.0.1:7900, 0600 Unix-socket RFB, one resize owner, Xvfb fallback) with Openbox, tint2 dock, clipboard bridge, screenshot/MP4 recording, and CLI input helpers (`gcage display`)."
@@ -42,8 +42,8 @@
       "description": "Generic controller (`gcage desktop`) for GUI and Electron apps on virtual display :99 with per-app loopback CDP ports, credential backups, and crash recovery."
     },
     "gateways": {
-      "version": "0.2.1",
-      "source": "scripts/cliproxy-ctl.sh, scripts/omniroute-ctl.sh",
+      "version": "0.2.2",
+      "source": "scripts/cliproxy-ctl.sh, scripts/omniroute-ctl.sh, scripts/aistudio2api-ctl.sh, scripts/geminiweb-ctl.sh",
       "runs_from": "startup.d/20-cliproxy.sh, startup.d/25-omniroute.sh",
       "description": "Optional local OpenAI/Anthropic/Gemini-compatible API gateways bound strictly to 127.0.0.1 with automatic host-port probing (`8317+` for CLIProxyAPI, `20128` for OmniRoute) and WAL-safe credential backups."
     },
