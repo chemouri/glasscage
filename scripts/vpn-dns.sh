@@ -67,10 +67,16 @@ case "${script_type:-${1:-}}" in
       for s in $dns; do echo "nameserver $s"; done
       echo "options edns0 trust-ad timeout:2 attempts:2"
     } > "$RESOLV" 2>/dev/null && log "resolv.conf now points at:$dns"
+    if [ -x /usr/local/bin/sentinel ] && iptables -L GLASSGATE_DNS >/dev/null 2>&1; then
+      /usr/local/bin/sentinel refresh-dns-guard >/dev/null 2>&1 || true
+    fi
     ;;
   down)
     if [ -f "$BACKUP" ]; then
       cp "$BACKUP" "$RESOLV" 2>/dev/null && rm -f "$BACKUP" && log "restored original resolv.conf"
+      if [ -x /usr/local/bin/sentinel ] && iptables -L GLASSGATE_DNS >/dev/null 2>&1; then
+        /usr/local/bin/sentinel refresh-dns-guard >/dev/null 2>&1 || true
+      fi
     else
       log "no saved resolv.conf to restore (already restored?)"
     fi
