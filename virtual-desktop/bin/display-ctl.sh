@@ -10,7 +10,7 @@
 #       * tigervnc (default when Xtigervnc is installed): native X11 + RFB VNC
 #         server in one C++ process with XRandR dynamic browser-window resizing
 #         (-AcceptSetDesktopSize=1), UTF-8 ExtendedClipboard, fast framebuffer
-#         diffing (-CompareFB 2), strict loopback binding (-localhost yes).
+#         diffing (-CompareFB 2), 0600 Unix socket (-rfbport -1 -nolisten tcp).
 #       * xvfb fallback: Xvfb + x11vnc (-noxdamage -listen 127.0.0.1).
 #   - Desktop UX:
 #       * Openbox WM + sleek dark wallpaper (feh + live RandR resize watcher)
@@ -293,7 +293,8 @@ do_start_tigervnc() {
   rm -f "$VNC_SOCK_FILE" 2>/dev/null || true
   if vnc_unix_socket_supported; then
     # rfbunixmode is decimal: 384 == 0600.
-    listen_args=(-rfbunixpath "$VNC_SOCK_FILE" -rfbunixmode 384)
+    # -rfbport -1 disables the TCP RFB listener (otherwise Xtigervnc opens 5900+N).
+    listen_args=(-rfbunixpath "$VNC_SOCK_FILE" -rfbunixmode 384 -rfbport -1 -nolisten tcp)
   else
     listen_args=(-rfbport "$VNC_PORT" -localhost yes)
   fi

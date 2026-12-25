@@ -618,6 +618,13 @@ class LifecycleTests(unittest.TestCase):
         self.assertIn('umask 0077', script)
         self.assertIn('--revoke-sessions', script)
 
+    def test_tigervnc_unix_socket_disables_tcp_listener(self):
+        script = (ROOT / "virtual-desktop" / "bin" / "display-ctl.sh").read_text()
+        self.assertIn(
+            'listen_args=(-rfbunixpath "$VNC_SOCK_FILE" -rfbunixmode 384 -rfbport -1 -nolisten tcp)',
+            script,
+        )
+
     def test_gateway_accepts_bind_and_port_arguments(self):
         import subprocess
         port = free_port()
