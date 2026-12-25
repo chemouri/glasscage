@@ -1187,12 +1187,13 @@ Steps:
             <h2 class="card-title">Traffic Inspection &amp; Wireshark</h2>
             <span class="badge ${sentUp ? 'badge-good' : 'badge-warn'}">${sentUp ? 'Sentinel Active' : 'Sentinel Stopped'}</span>
           </div>
-          <p class="subtle" style="margin:0">Decrypts container HTTPS/HTTP2/gRPC traffic with TLS keys preloaded.</p>
+          <p class="subtle" style="margin:0">Inspects live decrypted container HTTPS/HTTP2/gRPC traffic via Glassgate API &amp; L7 PCAP recorder.</p>
           <div class="step-list">
-            ${cmdRow('Launch live Wireshark GUI (host window)', 'gcage inspect', 1)}
-            ${cmdRow('Live terminal traffic summary / stats', 'gcage inspect --stats', 2)}
-            ${cmdRow('Bounce long-lived clients to re-handshake', 'gcage inspect --reconnect', 3)}
-            ${cmdRow('Stream live Glassgate flows in terminal', 'gcage sentinel stream all', 4)}
+            ${cmdRow('Live decrypted Wireshark GUI (or terminal fallback)', 'gcage inspect', 1)}
+            ${cmdRow('Per-endpoint decrypted traffic summary / stats', 'gcage inspect --stats', 2)}
+            ${cmdRow('Live decrypted L7 flow stream in terminal', 'gcage inspect --stdout', 3)}
+            ${cmdRow('Record decrypted L7 PCAP snapshot (15s)', 'gcage inspect --record 15', 4)}
+            ${cmdRow('Stream live Glassgate flows in terminal', 'gcage sentinel stream all', 5)}
           </div>
         </section>
 
@@ -1206,7 +1207,7 @@ Steps:
             ${cmdRow('OpenWork desktop login / provider setup', 'gcage openwork login', 1)}
             ${cmdRow('Trae IDE personal account sign-in (:99)', 'gcage trae-ide login', 2)}
             ${cmdRow('Headless CLI device-code logins', 'gcage kiro login   # or: gcage cursor login | gcage vibe login', 3)}
-            ${cmdRow('Start Kimi Code Web UI (:58628)', 'gcage exec -- kimi web --host 0.0.0.0 --port 58627', 4)}
+            ${cmdRow('Start Kimi Code Web UI (:58628)', 'gcage exec -- kimi web --host 0.0.0.0 --port 58627 --no-open --allowed-host 127.0.0.1:58628 --allowed-host localhost:58628', 4)}
           </div>
         </section>
 

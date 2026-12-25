@@ -1036,6 +1036,16 @@ cmd_sentinel() {
     return $?
   fi
   local sentinel_cmd="/workspace/.devcontainer/sentinel/sentinel.sh"
+  if [[ "$sub" == "stream" ]]; then
+    local cid
+    cid=$(docker ps -q --filter "label=devcontainer.local_folder=$workspace_folder" 2>/dev/null | head -1)
+    if [[ -z "$cid" ]]; then
+      log_error "No running devcontainer found for $workspace_folder"
+      exit 1
+    fi
+    shift
+    exec python3 "$SCRIPT_DIR/inspect-glassgate.py" --container "$cid" stream "$@"
+  fi
   if [[ "$sub" == "url" || "$sub" == "token" || ( "$sub" == "ui" && ( "$sub2" == "url" || "$sub2" == "token" ) ) ]]; then
     local cid
     cid=$(docker ps -q --filter "label=devcontainer.local_folder=$workspace_folder" 2>/dev/null | head -1)
@@ -1319,7 +1329,11 @@ UNIT
       log_success "Autostart removed"
       ;;
     status)
-      systemctl --user status "devc-${WORKSPACE_NAME}.service" --no-pager 2>&1 | head -12
+      if [[ ! -f "$unit" ]]; then
+        echo "[gcage] Autostart is not installed ($unit). Enable with: gcage autostart install"
+        return 0
+      fi
+      systemctl --user status "devc-${WORKSPACE_NAME}.service" --no-pager 2>&1 | head -12 || true
       ;;
     *)
       log_error "Usage: gcage autostart {install|uninstall|status}"

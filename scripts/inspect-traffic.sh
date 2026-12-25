@@ -1,241 +1,228 @@
 #!/bin/bash
 # Traffic inspector. Run on the HOST.
 #
-# Views the sandbox's decrypted traffic, with the TLS keylog already wired up
-# so nothing has to be configured by hand (the manual Wireshark route needs the
-# preference set AND a reload before already-loaded packets decrypt, which is
-# easy to miss).
-#
-# Bootstraps what it needs: if capture isn't running it starts sentinel, and it
-# reports any client whose TLS session predates glassgate - those can
-# never be decrypted, which is the single most common reason traffic looks
-# opaque.
+# Inspects the sandbox's live decrypted L7 traffic via Glassgate's authenticated
+# HTTP/WebSocket API and built-in decrypted L7 PCAP Session Recorder (no TLS
+# keylog files or raw tcpdump hacks required).
 #
 # Modes:
-#   (default)   live GUI  - streams packets out of the container into Wireshark
-#   --file      saved GUI - opens the ring-buffer pcap sentinel already wrote
-#   --stdout    live text - decrypted request/response lines in the terminal
-#   --verbose   with --stdout, also print headers and decoded JSON bodies
-#   --stats     per-endpoint upload/download totals from the saved capture
-#   --reconnect bounce long-lived clients first so their TLS is interceptable
-#
-# An optional filter name (from config.yaml `filters:`) applies that regex as a
-# display filter; omit it, or pass "all", for everything.
+#   (default)        live decrypted L7 Wireshark GUI (falls back to live terminal stream)
+#   --web            print/open the authenticated Glassgate Web UI URL
+#   --stats          per-endpoint decrypted traffic summary from Glassgate (or --pcap FILE)
+#   --stdout         live decrypted L7 request/response stream in the terminal
+#   --record [secs]  record decrypted L7 PCAP via Glassgate and copy it to shared/captures/
+#   --file           open latest decrypted L7 PCAP in Wireshark GUI (or dissect via tshark)
+#   --reconnect      bounce long-lived clients so their TLS sessions route through Glassgate
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$REPO_ROOT/scripts/_container.sh"
 
 PCAP_DIR="$REPO_ROOT/shared/captures"
-KEYLOG="$PCAP_DIR/sslkeylog.log"
-CONFIG="$REPO_ROOT/shared/config.yaml"
+INSPECT_PY="$REPO_ROOT/scripts/inspect-glassgate.py"
 
 MODE="live"
 VERBOSE=0
+NO_FOLLOW=0
 RECONNECT=0
+RAW_BYTES=0
+TOP_N="30"
+LIMIT_N="25"
+PCAP_FILE=""
+RECORD_SECS=""
 FILTER_NAME="all"
-for arg in "$@"; do
-  case "$arg" in
-    --web)     MODE="web" ;;
-    --file)    MODE="file" ;;
-    --stdout)  MODE="stdout" ;;
-    --stats)   MODE="stats" ;;
-    --verbose)   VERBOSE=1 ;;
-    --reconnect) RECONNECT=1 ;;
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --web)       MODE="web"; shift ;;
+    --file)      MODE="file"; shift ;;
+    --stdout)    MODE="stdout"; shift ;;
+    --stats)     MODE="stats"; shift ;;
+    --record)
+      MODE="record"
+      shift
+      if [ $# -gt 0 ] && [[ "$1" =~ ^[0-9]+$ ]]; then
+        RECORD_SECS="$1"
+        shift
+      fi
+      ;;
+    --verbose)   VERBOSE=1; shift ;;
+    --no-follow) NO_FOLLOW=1; shift ;;
+    --reconnect) RECONNECT=1; shift ;;
+    --bytes)     RAW_BYTES=1; shift ;;
+    --top)
+      TOP_N="${2:-30}"
+      shift 2
+      ;;
+    --limit)
+      LIMIT_N="${2:-25}"
+      shift 2
+      ;;
+    --pcap)
+      PCAP_FILE="${2:-}"
+      shift 2
+      ;;
+    --filter)
+      FILTER_NAME="${2:-all}"
+      shift 2
+      ;;
     -h|--help)
-      echo "Usage: inspect-traffic.sh [--web|--file|--stdout|--stats] [--verbose] [--reconnect] [<filter-name>|all]"
-      echo "  (no mode)  live GUI, TLS keys preloaded"
-      echo "  --web      print/open the authenticated Sentinel Web UI URL"
-      echo "  --file     open the saved capture in the GUI"
-      echo "  --stdout   live decrypted request/response lines in the terminal"
-      echo "  --verbose    ...with full headers and decoded JSON bodies"
-      echo "  --stats    per-endpoint upload/download totals"
-      echo "  --reconnect  bounce long-lived clients so their TLS can be intercepted"
-      echo "  Filter names come from shared/config.yaml (filters:)."
+      cat <<'EOF'
+Usage: inspect-traffic.sh [MODE] [OPTIONS] [<filter>|all]
+
+Modes:
+  (default)        live decrypted L7 Wireshark GUI (or terminal stream fallback)
+  --web            print/open the authenticated Glassgate Web UI URL
+  --stats          per-endpoint decrypted traffic totals (live API, or --pcap FILE)
+  --stdout         live decrypted L7 request/response stream in the terminal
+  --record [secs]  record decrypted L7 PCAP via Glassgate (default: until Ctrl+C)
+  --file           open latest decrypted L7 PCAP in Wireshark GUI (or tshark)
+
+Options:
+  --verbose        with --stdout, include headers and decoded body previews
+  --no-follow      with --stdout, print recent flows and exit immediately
+  --limit N        with --stdout, initial recent flow count (default: 25)
+  --top N          with --stats, max endpoints to display (default: 30)
+  --bytes          with --stats, display raw byte counts
+  --pcap FILE      with --stats, analyze an offline PCAP file via traffic-stats.py
+  --filter PAT     regex/substring filter on domain, host, or process
+  --reconnect      bounce long-lived clients so their TLS can be intercepted
+EOF
       exit 0
       ;;
-    *) FILTER_NAME="$arg" ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      echo "Error: unknown option: $1" >&2
+      exit 1
+      ;;
+    *)
+      FILTER_NAME="$1"
+      shift
+      ;;
   esac
 done
 
-# Resolve a named regex from config.yaml into a tshark/Wireshark display filter.
-DISPLAY_FILTER=""
-if [ "$FILTER_NAME" != "all" ]; then
-  REGEX=$(python3 -c "
-import yaml, sys
-cfg = yaml.safe_load(open('$CONFIG'))
-for f in cfg.get('filters', []):
-    if f['name'] == '$FILTER_NAME':
-        print(f['regex']); break
-" 2>/dev/null)
-  if [ -z "$REGEX" ]; then
-    KNOWN=$(python3 -c "
-import yaml
-cfg = yaml.safe_load(open('$CONFIG'))
-for f in cfg.get('filters', []):
-    print(' -', f['name'])
-" 2>/dev/null)
-    {
-      echo "Unknown filter '$FILTER_NAME'. Known filters:"
-      echo "$KNOWN"
-      echo " - all  (no filter, everything)"
-    } >&2
-    exit 1
-  fi
-  # r"..." raw-string literals: config regexes contain \. and Wireshark 4.x
-  # rejects backslash escapes it doesn't recognise inside a normal "..." string
-  # ("\. is not a valid character escape sequence"). Raw strings pass the regex
-  # through to the matcher untouched.
-  DISPLAY_FILTER="(http.request.full_uri matches r\"$REGEX\") or (http2.header.value matches r\"$REGEX\")"
-fi
-
-# Array, not a bare string: the filter contains spaces and quotes, so an
-# unquoted expansion would word-split it into garbage arguments.
-FILTER_ARGS=()
-[ -n "$DISPLAY_FILTER" ] && FILTER_ARGS=(-Y "$DISPLAY_FILTER")
-
-if [ ! -s "$KEYLOG" ]; then
-  echo "Warning: $KEYLOG is empty or missing - nothing will decrypt." >&2
-  echo "         Start capture first: ./scripts/gcage sentinel start" >&2
-fi
-
-# --- snapshot helper: both --file and --stats read the pcap sentinel is still
-# --- writing, so work from a repaired copy rather than the live file.
-snapshot_pcap() {
-  local src="$1" workdir="$2"
-  cp "$src" "$workdir/snapshot.pcap"
-  if command -v editcap >/dev/null 2>&1 \
-     && editcap "$workdir/snapshot.pcap" "$workdir/clean.pcap" >/dev/null 2>&1 \
-     || [ -s "$workdir/clean.pcap" ]; then
-    echo "$workdir/clean.pcap"
-  else
-    echo "$workdir/snapshot.pcap"
-  fi
-}
-
-find_pcap() {
-  ls -t "$PCAP_DIR"/raw_traffic.pcap* 2>/dev/null | head -1
-}
-
-# --- web mode: Sentinel Web UI -----------------------------------------------
+# --- web mode: Glassgate Web UI ----------------------------------------------
 if [ "$MODE" = "web" ]; then
   exec "$REPO_ROOT/scripts/gcage" sentinel url
 fi
 
-# --- stats mode: per-endpoint byte totals ------------------------------------
-if [ "$MODE" = "stats" ]; then
-  PCAP=$(find_pcap)
-  if [ -z "$PCAP" ]; then
-    echo "Error: no raw_traffic.pcap* found in $PCAP_DIR" >&2
+# --- offline --stats --pcap FILE (no container needed) -----------------------
+if [ "$MODE" = "stats" ] && [ -n "$PCAP_FILE" ]; then
+  if [ ! -f "$PCAP_FILE" ]; then
+    echo "Error: PCAP file not found: $PCAP_FILE" >&2
     exit 1
   fi
-  WORKDIR=$(mktemp -d)
-  trap 'rm -rf "$WORKDIR"' EXIT
-  OPENFILE=$(snapshot_pcap "$PCAP" "$WORKDIR")
-  exec python3 "$REPO_ROOT/scripts/traffic-stats.py" "$OPENFILE" --keylog "$KEYLOG"
+  STATS_ARGS=("$PCAP_FILE" --top "$TOP_N")
+  [ "$RAW_BYTES" -eq 1 ] && STATS_ARGS+=(--bytes)
+  exec python3 "$REPO_ROOT/scripts/traffic-stats.py" "${STATS_ARGS[@]}"
 fi
 
-# --- saved-file mode: no container needed, the pcap is already bind-mounted ---
-if [ "$MODE" = "file" ]; then
-  PCAP=$(ls -t "$PCAP_DIR"/raw_traffic.pcap* 2>/dev/null | head -1)
-  if [ -z "$PCAP" ]; then
-    echo "Error: no raw_traffic.pcap* found in $PCAP_DIR" >&2
-    echo "(has sentinel captured anything yet? './scripts/gcage sentinel status')" >&2
-    exit 1
-  fi
-
-  # sentinel's tcpdump is probably still appending to this file, so opening it
-  # directly means Wireshark hits a half-written packet at the end and pops
-  # "The capture file appears to have been cut short in the middle of a
-  # packet." Snapshot it, then let editcap rewrite whole packets only, which
-  # drops the partial tail.
-  WORKDIR=$(mktemp -d)
-  trap 'rm -rf "$WORKDIR"' EXIT
-  SNAPSHOT="$WORKDIR/snapshot.pcap"
-  cp "$PCAP" "$SNAPSHOT"
-  OPENFILE="$SNAPSHOT"
-  if command -v editcap >/dev/null 2>&1; then
-    if editcap "$SNAPSHOT" "$WORKDIR/clean.pcap" >/dev/null 2>&1 \
-       || [ -s "$WORKDIR/clean.pcap" ]; then
-      OPENFILE="$WORKDIR/clean.pcap"
-    fi
-  fi
-
-  echo "[*] Opening a snapshot of $PCAP with keylog $KEYLOG"
-  echo "    (a copy - sentinel keeps writing to the original)"
-  wireshark -r "$OPENFILE" -o "tls.keylog_file:$KEYLOG" "${FILTER_ARGS[@]}"
-  exit $?
-fi
-
-# --- make sure there is actually something to inspect ------------------------
-# Decryption depends on glassgate being in the path when a TLS session
-# is negotiated, so a stopped capture means opaque traffic rather than an
-# obvious error. Start it rather than making the user discover that themselves.
+# --- make sure Glassgate is running inside the container ---------------------
 ensure_capture_running() {
   local container="$1"
   if docker exec "$container" pgrep -x glassgate >/dev/null 2>&1; then
     return 0
   fi
   if docker exec "$container" bash -c '. /workspace/scripts/_tools.sh 2>/dev/null && ! tool_enabled sentinel' 2>/dev/null; then
-    echo "[*] In-container Glassgate is disabled (INSTALL_SENTINEL=0 in .devcontainer/tools.env); TLS keylog requires enabling Glassgate or host-side Transparent+Containers mode." >&2
+    echo "[*] In-container Glassgate is disabled (INSTALL_SENTINEL=0 in .devcontainer/tools.env)." >&2
     return 1
   fi
-  echo "[*] Capture isn't running - starting glassgate..." >&2
+  echo "[*] Glassgate isn't running - starting sentinel..." >&2
   docker exec "$container" /workspace/.devcontainer/sentinel/sentinel.sh start 2>&1 | sed "s/^/    /" >&2
   local i
   for i in $(seq 1 15); do
     if docker exec "$container" pgrep -x glassgate >/dev/null 2>&1; then
-      echo "[+] Capture is up." >&2
+      echo "[+] Glassgate is up." >&2
       return 0
     fi
     sleep 1
   done
-  echo "Warning: glassgate still isn't running - TLS won't decrypt." >&2
-  echo "         Check: ./scripts/glasscage sentinel status" >&2
+  echo "Warning: glassgate still isn't running. Check: ./scripts/gcage sentinel status" >&2
   return 1
 }
 
-# --- live GUI needs dumpcap; sort that out before doing any work ------------
-# Wireshark shells out to dumpcap for ANY live capture, even reading a pipe.
-# On Debian/Ubuntu dumpcap is root:wireshark mode 0754, so it's unusable
-# outside the wireshark group and the GUI dies with a bare "Permission denied".
-if [ "$MODE" = "live" ] && ! [ -x "$(command -v dumpcap || echo /usr/bin/dumpcap)" ]; then
-  if id -nG 2>/dev/null | tr ' ' '\n' | grep -qx wireshark; then
-    # In the group for this session and still can't exec it - not a group problem.
-    echo "Error: dumpcap exists but isn't executable even though you're in the" >&2
-    echo "       'wireshark' group. Check its permissions:" >&2
-    echo "         ls -l \$(command -v dumpcap)" >&2
-    echo "         sudo dpkg-reconfigure wireshark-common   # Debian/Ubuntu" >&2
-    exit 1
-  elif getent group wireshark 2>/dev/null | grep -qE "(:|,)$USER(,|$)"; then
-    # Member on disk, but this shell was started before usermod ran, so its
-    # process credentials predate the change. Re-exec under the group rather
-    # than making the user log out - the guard var stops an infinite loop if
-    # sg somehow still doesn't grant it.
-    if [ -z "${SENTINEL_SG_RETRY:-}" ] && command -v sg >/dev/null 2>&1; then
-      echo "[*] You're in the 'wireshark' group but this shell predates that" >&2
-      echo "    change - re-running under 'sg wireshark'." >&2
-      export SENTINEL_SG_RETRY=1
-      exec sg wireshark -c "$(printf '%q ' "$0" "$@")"
+find_local_pcap() {
+  ls -t "$PCAP_DIR"/*.pcap* "$PCAP_DIR"/recordings/*.pcap* 2>/dev/null | head -1 || true
+}
+
+CONTAINER="$(find_container "$REPO_ROOT" || true)"
+
+# --- --file mode: open latest decrypted L7 PCAP ------------------------------
+if [ "$MODE" = "file" ]; then
+  WORKDIR="$(mktemp -d)"
+  trap 'rm -rf "$WORKDIR"' EXIT
+  OPENFILE=""
+  SRC_LABEL=""
+
+  if [ -n "$CONTAINER" ] && docker exec "$CONTAINER" pgrep -x glassgate >/dev/null 2>&1; then
+    LATEST_JSON="$(python3 "$INSPECT_PY" --container "$CONTAINER" pcap-latest 2>/dev/null || true)"
+    CONTAINER_PCAP="$(python3 -c '
+import json, sys
+try:
+    d = json.loads(sys.argv[1])
+except Exception:
+    sys.exit(0)
+rec = d.get("recording") or {}
+latest = d.get("latest") or {}
+path = ""
+if isinstance(rec, dict) and rec.get("active") and rec.get("full_path"):
+    path = rec["full_path"]
+elif isinstance(latest, dict):
+    path = latest.get("full_path") or ""
+    if not path and latest.get("name"):
+        base = d.get("recordings_dir") or d.get("captures_dir") or "/shared/captures/recordings"
+        path = base.rstrip("/") + "/" + latest["name"]
+elif isinstance(latest, str):
+    path = latest
+print(path)
+' "$LATEST_JSON" 2>/dev/null || true)"
+    if [ -n "$CONTAINER_PCAP" ]; then
+      if docker exec -u 0 "$CONTAINER" test -s "$CONTAINER_PCAP" 2>/dev/null; then
+        docker exec -u 0 "$CONTAINER" cat "$CONTAINER_PCAP" > "$WORKDIR/snapshot.pcap"
+        chmod 0600 "$WORKDIR/snapshot.pcap"
+        OPENFILE="$WORKDIR/snapshot.pcap"
+        SRC_LABEL="$CONTAINER:$CONTAINER_PCAP"
+      fi
     fi
-    echo "Error: still can't execute dumpcap after re-running under 'sg wireshark'." >&2
-    echo "       Log out and back in for the group change to take full effect." >&2
+  fi
+
+  if [ -z "$OPENFILE" ]; then
+    LOCAL_PCAP="$(find_local_pcap)"
+    if [ -n "$LOCAL_PCAP" ] && [ -r "$LOCAL_PCAP" ]; then
+      cp "$LOCAL_PCAP" "$WORKDIR/snapshot.pcap"
+      OPENFILE="$WORKDIR/snapshot.pcap"
+      SRC_LABEL="$LOCAL_PCAP"
+    fi
+  fi
+
+  if [ -z "$OPENFILE" ]; then
+    echo "No saved PCAP recording found yet. Record decrypted L7 traffic with: gcage inspect --record 15" >&2
     exit 1
+  fi
+
+  if command -v editcap >/dev/null 2>&1; then
+    if editcap "$OPENFILE" "$WORKDIR/clean.pcap" >/dev/null 2>&1 && [ -s "$WORKDIR/clean.pcap" ]; then
+      OPENFILE="$WORKDIR/clean.pcap"
+    fi
+  fi
+
+  if command -v wireshark >/dev/null 2>&1 && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    echo "[*] Opening decrypted L7 PCAP snapshot ($SRC_LABEL) in Wireshark..."
+    exec wireshark -r "$OPENFILE"
+  elif command -v tshark >/dev/null 2>&1; then
+    echo "[*] Dissecting decrypted L7 PCAP snapshot ($SRC_LABEL) via tshark:"
+    exec tshark -r "$OPENFILE"
   else
-    echo "Error: can't execute dumpcap, which Wireshark needs for live capture." >&2
-    echo "       You're not in the 'wireshark' group. One-time fix:" >&2
-    echo >&2
-    echo "         sudo usermod -aG wireshark $USER" >&2
-    echo >&2
-    echo "       Meanwhile these need no dumpcap and work right now:" >&2
-    echo "         ./scripts/gcage wireshark --stdout   # live, in the terminal" >&2
-    echo "         ./scripts/gcage wireshark --file     # the captured pcap in the GUI" >&2
-    exit 1
+    echo "Saved PCAP snapshot copied to: $OPENFILE (install wireshark or tshark to inspect)"
+    exit 0
   fi
 fi
 
-# --- live modes: stream a fresh capture out of the container over stdout ---
-CONTAINER="$(find_container "$REPO_ROOT")"
+# --- Remaining modes require a running devcontainer --------------------------
 if [ -z "$CONTAINER" ]; then
   echo "Error: no running devcontainer found for $REPO_ROOT" >&2
   exit 1
@@ -243,87 +230,134 @@ fi
 
 ensure_capture_running "$CONTAINER" || true
 
-if [ "$RECONNECT" -eq 1 ]; then
-  # Deliberately NOT here: bouncing clients before the capture is listening
-  # means the new TLS handshake happens off-camera, and tshark needs to see
-  # ClientHello/ServerHello to bind a keylog entry to a session - so the
-  # traffic would stay opaque despite having the keys. Scheduled just after
-  # the pipeline starts instead (see below).
-  :
-else
-  # Sessions negotiated before glassgate started keep keys we never saw, so
-  # they stay opaque no matter what. Name the culprits instead of letting it
-  # look like decryption is broken.
-  STALE=$(docker exec "$CONTAINER" bash -lc "sentinel status 2>/dev/null" \
-          | grep -A5 "cannot be decrypted" | grep "^  - " || true)
-  if [ -n "$STALE" ]; then
-    echo "[!] These hold TLS sessions older than the capture, so their traffic" >&2
-    echo "    cannot be decrypted:" >&2
-    echo "$STALE" >&2
-    echo "    Re-run with --reconnect to bounce them." >&2
+# --- --stats mode (live decrypted Glassgate API) -----------------------------
+if [ "$MODE" = "stats" ]; then
+  if [ "$RECONNECT" -eq 1 ]; then
+    docker exec "$CONTAINER" /workspace/.devcontainer/sentinel/sentinel.sh reconnect 2>&1 | sed "s/^/    /" >&2 || true
+  fi
+  STATS_ARGS=(--container "$CONTAINER" stats --top "$TOP_N")
+  [ "$RAW_BYTES" -eq 1 ] && STATS_ARGS+=(--bytes)
+  [ "$FILTER_NAME" != "all" ] && STATS_ARGS+=(--filter "$FILTER_NAME")
+  exec python3 "$INSPECT_PY" "${STATS_ARGS[@]}"
+fi
+
+# --- --stdout mode (live decrypted L7 terminal stream) -----------------------
+if [ "$MODE" = "stdout" ]; then
+  if [ "$RECONNECT" -eq 1 ]; then
+    (
+      sleep 2
+      docker exec "$CONTAINER" /workspace/.devcontainer/sentinel/sentinel.sh reconnect 2>&1 | sed "s/^/    /" >&2 || true
+    ) &
+    RECONNECT_PID=$!
+    trap 'kill "$RECONNECT_PID" 2>/dev/null || true' EXIT INT TERM
+  fi
+  STREAM_ARGS=(--container "$CONTAINER" stream --limit "$LIMIT_N")
+  [ "$VERBOSE" -eq 1 ] && STREAM_ARGS+=(--verbose)
+  [ "$NO_FOLLOW" -eq 1 ] && STREAM_ARGS+=(--no-follow)
+  [ "$FILTER_NAME" != "all" ] && STREAM_ARGS+=(--filter "$FILTER_NAME")
+  exec python3 "$INSPECT_PY" "${STREAM_ARGS[@]}"
+fi
+
+# --- --record [seconds] mode (Glassgate decrypted L7 PCAP recorder) ----------
+if [ "$MODE" = "record" ]; then
+  mkdir -p "$PCAP_DIR"
+  START_JSON="$(python3 "$INSPECT_PY" --container "$CONTAINER" pcap-start --label inspect)"
+  FULL_PATH="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d.get("full_path") or "")' "$START_JSON")"
+  FILE_NAME="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d.get("file") or "")' "$START_JSON")"
+  if [ -z "$FULL_PATH" ]; then
+    echo "Error: failed to start Glassgate PCAP recording: $START_JSON" >&2
+    exit 1
+  fi
+  [ -z "$FILE_NAME" ] && FILE_NAME="$(basename "$FULL_PATH")"
+
+  RECORD_STOPPED=0
+  finish_record() {
+    [ "$RECORD_STOPPED" -eq 1 ] && return 0
+    RECORD_STOPPED=1
+    local stop_json pkt_count byte_count stop_path host_out
+    stop_json="$(python3 "$INSPECT_PY" --container "$CONTAINER" pcap-stop 2>/dev/null || echo '{}')"
+    stop_path="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d.get("full_path") or "")' "$stop_json" 2>/dev/null || true)"
+    [ -n "$stop_path" ] && FULL_PATH="$stop_path"
+    pkt_count="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d.get("packet_count", 0))' "$stop_json" 2>/dev/null || echo 0)"
+    byte_count="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d.get("bytes_written", 0))' "$stop_json" 2>/dev/null || echo 0)"
+    host_out="$PCAP_DIR/$FILE_NAME"
+    if docker exec -u 0 "$CONTAINER" test -f "$FULL_PATH" 2>/dev/null; then
+      docker exec -u 0 "$CONTAINER" cat "$FULL_PATH" > "$host_out"
+      chmod 0600 "$host_out"
+      echo "[+] Saved decrypted L7 PCAP: $host_out ($pkt_count packet(s), $byte_count byte(s))"
+    else
+      echo "Warning: recording stopped ($pkt_count packet(s), $byte_count byte(s)) but file not found at $FULL_PATH" >&2
+    fi
+  }
+  trap finish_record EXIT INT TERM
+
+  if [ "$RECONNECT" -eq 1 ]; then
+    docker exec "$CONTAINER" /workspace/.devcontainer/sentinel/sentinel.sh reconnect 2>&1 | sed "s/^/    /" >&2 || true
+  fi
+
+  if [ -n "$RECORD_SECS" ]; then
+    echo "[*] Recording decrypted L7 traffic via Glassgate for ${RECORD_SECS}s..." >&2
+    sleep "$RECORD_SECS"
+  else
+    echo "[*] Recording decrypted L7 traffic via Glassgate ($FILE_NAME). Press Ctrl+C to stop..." >&2
+    while true; do sleep 1; done
+  fi
+  finish_record
+  trap - EXIT INT TERM
+  exit 0
+fi
+
+# --- Default live mode: GUI Wireshark over decrypted L7 PCAP, or terminal ----
+DUMPCAP_BIN="$(command -v dumpcap 2>/dev/null || echo /usr/bin/dumpcap)"
+if command -v wireshark >/dev/null 2>&1 && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ -x "$DUMPCAP_BIN" ]; then
+  START_JSON="$(python3 "$INSPECT_PY" --container "$CONTAINER" pcap-start --label live)"
+  FULL_PATH="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d.get("full_path") or "")' "$START_JSON")"
+  ALREADY_ACTIVE="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print("1" if d.get("already_active") else "0")' "$START_JSON")"
+  if [ -n "$FULL_PATH" ]; then
+    cleanup_live() {
+      [ -n "${RECONNECT_PID:-}" ] && kill "$RECONNECT_PID" 2>/dev/null || true
+      if [ "$ALREADY_ACTIVE" = "0" ]; then
+        python3 "$INSPECT_PY" --container "$CONTAINER" pcap-stop >/dev/null 2>&1 || true
+      fi
+    }
+    trap cleanup_live EXIT INT TERM
+    if [ "$RECONNECT" -eq 1 ]; then
+      (
+        sleep 2
+        docker exec "$CONTAINER" /workspace/.devcontainer/sentinel/sentinel.sh reconnect 2>&1 | sed "s/^/    /" >&2 || true
+      ) &
+      RECONNECT_PID=$!
+    fi
+    echo "[*] Streaming decrypted L7 PCAP from $CONTAINER into Wireshark (Ctrl+C to stop)..." >&2
+    docker exec -u 0 "$CONTAINER" tail -c +1 -f "$FULL_PATH" 2>/dev/null | wireshark -k -i -
+    exit $?
   fi
 fi
 
-echo "[*] Live capture from $CONTAINER, keylog $KEYLOG. Ctrl+C to stop."
+# Fallback to live decrypted L7 terminal stream when GUI Wireshark isn't usable
+REASON=""
+if ! command -v wireshark >/dev/null 2>&1; then
+  REASON="wireshark GUI is not installed"
+elif [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+  REASON="no DISPLAY/WAYLAND_DISPLAY set"
+elif [ ! -x "$DUMPCAP_BIN" ]; then
+  REASON="dumpcap is not executable by $USER"
+else
+  REASON="decrypted PCAP stream unavailable"
+fi
+echo "[*] GUI Wireshark skipped ($REASON) — streaming live decrypted L7 flows in terminal:" >&2
 
-# Killing the host side of a `docker exec` pipeline does NOT stop the process
-# inside the container - it keeps capturing as root forever, and every run
-# would leak another one. So the container-side shell records its own PID
-# (exec preserves it, so the pidfile ends up holding tcpdump's real PID) and
-# we kill that explicitly on the way out, however we exit.
-PIDFILE="/tmp/sentinel-wireshark-$$-$(date +%s).pid"
-cleanup() {
-  [ -n "${RECONNECT_PID:-}" ] && kill "$RECONNECT_PID" 2>/dev/null
-  docker exec "$CONTAINER" sh -c \
-    "[ -f $PIDFILE ] && sudo kill \$(cat $PIDFILE) 2>/dev/null; sudo rm -f $PIDFILE" \
-    >/dev/null 2>&1 || true
-}
-trap cleanup EXIT INT TERM
-
-# Bounce stale clients a moment AFTER the capture is live, so their fresh
-# handshakes land inside the capture window and can be decrypted.
 if [ "$RECONNECT" -eq 1 ]; then
   (
-    sleep 3
-    docker exec "$CONTAINER" sentinel reconnect 2>&1 | sed "s/^/    /" >&2
+    sleep 2
+    docker exec "$CONTAINER" /workspace/.devcontainer/sentinel/sentinel.sh reconnect 2>&1 | sed "s/^/    /" >&2 || true
   ) &
   RECONNECT_PID=$!
+  trap 'kill "$RECONNECT_PID" 2>/dev/null || true' EXIT INT TERM
 fi
 
-# -U = pack-per-packet flush, so packets reach the pipe immediately rather than
-# sitting in a block buffer. tcpdump's own chatter goes to stderr; stdout must
-# stay pure pcap for the reader on the other side of the pipe.
-CAPTURE="echo \$\$ > $PIDFILE; exec tcpdump -i any -U -s 0 -w -"
-
-if [ "$MODE" = "stdout" ]; then
-  # Include DNS queries/responses, HTTP/HTTP2, and TLS SNI handshakes so destination
-  # domain names and resolved IPv4/IPv6 addresses are clearly visible in the terminal.
-  if [ ${#FILTER_ARGS[@]} -eq 0 ]; then
-    FILTER_ARGS=(-Y "dns or http or http2 or tls.handshake.type == 1")
-  fi
-  VERBOSE_ARGS=()
-  # -O expands only these protocols in full (headers + decoded JSON body) and
-  # leaves everything else as a one-line summary, so you get bodies without a
-  # wall of TCP/IP detail.
-  [ "$VERBOSE" -eq 1 ] && VERBOSE_ARGS=(-O http,http2,json,data-text-lines)
-
-  COLUMN_FORMAT='gui.column.format:"Time","%t","Source","%s","Destination","%d","Host / Domain","%Cus:http.host || http2.headers.authority || tls.handshake.extensions_server_name || dns.qry.name","Info","%i"'
-
-  docker exec "$CONTAINER" sudo sh -c "$CAPTURE" 2>/dev/null \
-    | tshark -r - -o "tls.keylog_file:$KEYLOG" -o "$COLUMN_FORMAT" -t a "${FILTER_ARGS[@]}" "${VERBOSE_ARGS[@]}" -l
-else
-  # Check if wireshark GUI binary is present; fall back to terminal tshark if not installed.
-  if ! command -v wireshark >/dev/null 2>&1; then
-    echo "[*] Wireshark GUI not installed on host - streaming live traffic in terminal via tshark:" >&2
-    echo "    (Install 'wireshark' for GUI, or pass '--stdout' / '--stats' explicitly)" >&2
-    if [ ${#FILTER_ARGS[@]} -eq 0 ]; then
-      FILTER_ARGS=(-Y "dns or http or http2 or tls.handshake.type == 1")
-    fi
-    COLUMN_FORMAT='gui.column.format:"Time","%t","Source","%s","Destination","%d","Host / Domain","%Cus:http.host || http2.headers.authority || tls.handshake.extensions_server_name || dns.qry.name","Info","%i"'
-    docker exec "$CONTAINER" sudo sh -c "$CAPTURE" 2>/dev/null \
-      | tshark -r - -o "tls.keylog_file:$KEYLOG" -o "$COLUMN_FORMAT" -t a "${FILTER_ARGS[@]}" -l
-  else
-    docker exec "$CONTAINER" sudo sh -c "$CAPTURE" 2>/dev/null \
-      | wireshark -k -i - -o "tls.keylog_file:$KEYLOG" "${FILTER_ARGS[@]}"
-  fi
-fi
+STREAM_ARGS=(--container "$CONTAINER" stream --limit "$LIMIT_N")
+[ "$VERBOSE" -eq 1 ] && STREAM_ARGS+=(--verbose)
+[ "$NO_FOLLOW" -eq 1 ] && STREAM_ARGS+=(--no-follow)
+[ "$FILTER_NAME" != "all" ] && STREAM_ARGS+=(--filter "$FILTER_NAME")
+exec python3 "$INSPECT_PY" "${STREAM_ARGS[@]}"

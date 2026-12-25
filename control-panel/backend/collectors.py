@@ -791,45 +791,65 @@ PY
         default_action = "allow"
         services: list[dict[str, Any]] = []
         if policy_file.is_file():
-            text = policy_file.read_text(encoding="utf-8", errors="replace")
-            m_mode = re.search(r'^mode:\s*"?([a-zA-Z]+)"?', text, re.M)
-            if m_mode:
-                mode = m_mode.group(1).lower()
-            m_en = re.search(r'^enabled:\s*"?([a-zA-Z]+)"?', text, re.M)
-            if m_en:
-                enabled = m_en.group(1).lower() not in {"false", "0", "no"}
-            m_def = re.search(r'^default_action:\s*"?([a-zA-Z]+)"?', text, re.M)
-            if m_def:
-                default_action = m_def.group(1).lower()
-            # Lightweight YAML service name scan (no PyYAML dependency required)
-            cur: dict[str, Any] | None = None
-            in_list: str | None = None
-            for ln in text.splitlines():
-                sm = re.match(r'^\s*-\s+name:\s*"?([^"#\n]+)"?', ln)
-                if sm:
-                    cur = {"name": sm.group(1).strip(), "enabled": True, "allowed": 0, "blocked": 0}
-                    services.append(cur)
-                    in_list = None
-                    continue
-                if cur is not None:
-                    if re.match(r'^\s+enabled:\s*(false|no|0)\b', ln, re.I):
-                        cur["enabled"] = False
-                    elif re.match(r'^\s+allowed_domains:\s*', ln):
-                        in_list = "allowed"
-                    elif re.match(r'^\s+blocked_domains:\s*', ln):
-                        in_list = "blocked"
-                    elif re.match(r'^\s+[a-z_]+:', ln):
+            try:
+                text = policy_file.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                text = ""
+            if text:
+                m_mode = re.search(r'^mode:\s*"?([a-zA-Z]+)"?', text, re.M)
+                if m_mode:
+                    mode = m_mode.group(1).lower()
+                m_en = re.search(r'^enabled:\s*"?([a-zA-Z]+)"?', text, re.M)
+                if m_en:
+                    enabled = m_en.group(1).lower() not in {"false", "0", "no"}
+                m_def = re.search(r'^default_action:\s*"?([a-zA-Z]+)"?', text, re.M)
+                if m_def:
+                    default_action = m_def.group(1).lower()
+                # Lightweight YAML service name scan (no PyYAML dependency required)
+                cur: dict[str, Any] | None = None
+                in_list: str | None = None
+                for ln in text.splitlines():
+                    sm = re.match(r'^\s*-\s+name:\s*"?([^"#\n]+)"?', ln)
+                    if sm:
+                        cur = {"name": sm.group(1).strip(), "enabled": True, "allowed": 0, "blocked": 0}
+                        services.append(cur)
                         in_list = None
-                    elif in_list and re.match(r'^\s+-\s+', ln):
-                        cur[in_list] += 1
+                        continue
+                    if cur is not None:
+                        if re.match(r'^\s+enabled:\s*(false|no|0)\b', ln, re.I):
+                            cur["enabled"] = False
+                        elif re.match(r'^\s+allowed_domains:\s*', ln):
+                            in_list = "allowed"
+                        elif re.match(r'^\s+blocked_domains:\s*', ln):
+                            in_list = "blocked"
+                        elif re.match(r'^\s+[a-z_]+:', ln):
+                            in_list = None
+                        elif in_list and re.match(r'^\s+-\s+', ln):
+                            cur[in_list] += 1
 
         viol_file = self.workspace / "shared" / "logs" / "egress-violations.log"
         violations_count = 0
         recent_violations: list[str] = []
         if viol_file.is_file():
-            vlines = [ln for ln in viol_file.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
-            violations_count = len(vlines)
-            recent_violations = vlines[-25:][::-1]
+            vtext = ""
+            try:
+                vtext = viol_file.read_text(encoding="utf-8", errors="replace")
+            except PermissionError:
+                container = self.find_container()
+                cid = container.get("id") if container.get("running") else None
+                if cid:
+                    rc, out, _ = _run(
+                        ["docker", "exec", "-u", "0", str(cid), "tail", "-n", "250", "/shared/logs/egress-violations.log"],
+                        timeout=3.0,
+                    )
+                    if rc == 0:
+                        vtext = out
+            except OSError:
+                vtext = ""
+            if vtext:
+                vlines = [ln for ln in vtext.splitlines() if ln.strip()]
+                violations_count = len(vlines)
+                recent_violations = vlines[-25:][::-1]
 
         return {
             "enabled": enabled,

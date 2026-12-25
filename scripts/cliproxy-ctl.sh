@@ -426,8 +426,8 @@ do_launch() {
     sleep 1
     if is_running; then
       warn "gateway is up in SAFE MODE (plugins disabled). See $LOG_FILE for the failure,"
-      warn "then either 'devc cliproxy plugin disable <id>' the culprit and 'plugin on',"
-      warn "or 'devc cliproxy plugin remove <id>'. Currently installed:"
+      warn "then either 'gcage cliproxy plugin disable <id>' the culprit and 'plugin on',"
+      warn "or 'gcage cliproxy plugin remove <id>'. Currently installed:"
       cmd_plugin list || true
       start_sync
       return 0
@@ -563,7 +563,7 @@ cmd_status() {
     local pen pinst
     pen="$(plugin_config get-enabled 2>/dev/null)"
     pinst="$(ls -1 "$PLUGIN_ARCH_DIR"/*.so "$PLUGINS_DIR"/*.so 2>/dev/null | wc -l)"
-    info "plugins : $pinst installed, master switch $([ "$pen" = "1" ] && echo ON || echo OFF)   ('devc cliproxy plugin list')"
+    info "plugins : $pinst installed, master switch $([ "$pen" = "1" ] && echo ON || echo OFF)   ('gcage cliproxy plugin list')"
   fi
   info "UI (host): $MGMT_URL_HOST"
   info "API base : $API_BASE_HOST (host) / $API_BASE_LOCAL (in-container)"
@@ -989,7 +989,7 @@ PY
   [ "$found" -gt 0 ] || { err "no .so inside the archive"; return 1; }
   do_backup >/dev/null 2>&1 || true
   info "enabled $found plugin(s) in $CONFIG"
-  info "restart to load: devc cliproxy restart"
+  info "restart to load: gcage cliproxy restart"
   info "then add the account from the WebUI: $MGMT_URL_HOST"
 }
 
@@ -1054,7 +1054,7 @@ vendor_update() {
   [ "$any" = 1 ] || { err "no vendored plugin matched '${want:-*}' under: $(echo $srcs)"; return 1; }
   do_backup >/dev/null 2>&1 || true
   if is_running; then
-    info "restart to apply: devc cliproxy restart"
+    info "restart to apply: gcage cliproxy restart"
   fi
 }
 
@@ -1085,7 +1085,7 @@ cmd_plugin() {
       local out
       out="$(plugin_config get 2>/dev/null)"
       local g="$(printf '%s\n' "$out" | sed -n 's/^enabled //p')"
-      info "plugins master switch: $([ "$g" = "1" ] && echo ON || echo OFF)   ('devc cliproxy plugin on|off')"
+      info "plugins master switch: $([ "$g" = "1" ] && echo ON || echo OFF)   ('gcage cliproxy plugin on|off')"
       local any=0 so id pen
       for so in "$PLUGIN_ARCH_DIR"/*.so "$PLUGINS_DIR"/*.so; do
         [ -f "$so" ] || continue
@@ -1105,7 +1105,7 @@ cmd_plugin() {
         [ "$have_so" = "1" ] || info "  $id  [enabled, FILE MISSING - will not load]"
       done < <(printf '%s\n' "$out" | sed -n 's/^plugin \([A-Za-z0-9_.-]*\) 1$/\1/p')
       if [ "$any" = "0" ]; then
-        info "  (no plugin binaries installed - 'devc cliproxy plugin add <owner/repo>')"
+        info "  (no plugin binaries installed - 'gcage cliproxy plugin add <owner/repo>')"
       fi
       ;;
     add)    plugin_add "$@" ;;
@@ -1115,30 +1115,30 @@ cmd_plugin() {
       ensure_config || return 1
       plugin_config set-plugin "$1" 1 2>/dev/null
       do_backup >/dev/null 2>&1 || true
-      info "enabled plugin $1 (master switch on) - restart to apply: devc cliproxy restart" ;;
+      info "enabled plugin $1 (master switch on) - restart to apply: gcage cliproxy restart" ;;
     disable)
       [ -n "${1:-}" ] || { err "usage: plugin disable <id>"; return 1; }
       ensure_config || return 1
       plugin_config set-plugin "$1" 0 2>/dev/null
       do_backup >/dev/null 2>&1 || true
-      info "disabled plugin $1 - restart to apply: devc cliproxy restart" ;;
+      info "disabled plugin $1 - restart to apply: gcage cliproxy restart" ;;
     on)
       ensure_config || return 1
       plugin_config set-global 1 2>/dev/null
       do_backup >/dev/null 2>&1 || true
-      info "plugins master switch ON - restart to apply: devc cliproxy restart" ;;
+      info "plugins master switch ON - restart to apply: gcage cliproxy restart" ;;
     off)
       ensure_config || return 1
       plugin_config set-global 0 2>/dev/null
       do_backup >/dev/null 2>&1 || true
-      info "plugins master switch OFF - restart to apply: devc cliproxy restart" ;;
+      info "plugins master switch OFF - restart to apply: gcage cliproxy restart" ;;
     remove)
       [ -n "${1:-}" ] || { err "usage: plugin remove <id>"; return 1; }
       ensure_config || return 1
       rm -f "$PLUGIN_ARCH_DIR/$1"*.so "$PLUGINS_DIR/$1"*.so "$PLUGIN_ARCH_DIR/.shadow/"*"$1"*.so 2>/dev/null || true
       plugin_config remove-plugin "$1" 2>/dev/null
       do_backup >/dev/null 2>&1 || true
-      info "removed plugin $1 - restart to apply: devc cliproxy restart" ;;
+      info "removed plugin $1 - restart to apply: gcage cliproxy restart" ;;
     *) err "usage: plugin [list|add|vendor-update|enable|disable|on|off|remove] ..."; return 1 ;;
   esac
 }

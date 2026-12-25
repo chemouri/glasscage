@@ -5,7 +5,7 @@ Topology:
   - Isolated internal Docker network `gcage-sec-net` (10.234.0.0/24, --internal,
     zero host NAT and zero direct internet route).
   - `gcage-sec-router` attached to `gcage-sec-net` (10.234.0.2) and `bridge`.
-    Runs Glassgate v0.5.3 in transparent container-interception mode with
+    Runs Glassgate v0.5.4 in transparent container-interception mode with
     nftables prerouting + dnsmasq on 10.234.0.2:53 + DROP on raw FORWARD.
     Publishes its Glassgate Web UI on host loopback 127.0.0.1:8092 (default).
   - Dedicated CLI containers (`gcage-sec-strix`, `gcage-sec-decepticon`) run
@@ -1471,6 +1471,39 @@ def main() -> int:
             return 1
 
     registry = plugins()
+
+    def _emit_tools_list() -> int:
+        router_st = RouterManager(workspace).status()
+        items = []
+        for p in registry.values():
+            rt = Runtime(workspace, p)
+            info = _container_state(rt.name)
+            running = bool(info and info['State'].get('Running'))
+            net_isolated, has_host_sock = rt._boundary_posture(info)
+            items.append({
+                'id': p['id'],
+                'version': p['version'],
+                'runtime': 'docker-router',
+                'label': p.get('label', p['id']),
+                'ui_url': rt.ui_url() if (p.get('ui') and running) else None,
+                'status': 'Running' if running else ('Stopped' if info else 'Not created'),
+                'network_isolated': net_isolated,
+                'host_docker_socket': has_host_sock,
+                'scan_ready': (
+                    running and net_isolated and (not has_host_sock)
+                    and router_st['healthy'] and router_st['firewall_active']
+                ),
+            })
+        print(json.dumps({'router': router_st, 'tools': items}, indent=2))
+        return 0
+
+    if tool == 'list':
+        try:
+            return _emit_tools_list()
+        except Exception as exc:
+            print('[security-tool] ' + str(exc), file=sys.stderr)
+            return 1
+
     if tool not in registry:
         print(f'[security-tool] Unknown tool: {tool}', file=sys.stderr)
         return 1
@@ -1482,29 +1515,7 @@ def main() -> int:
     runtime = Runtime(workspace, registry[tool])
     try:
         if action == 'list':
-            router_st = RouterManager(workspace).status()
-            items = []
-            for p in registry.values():
-                rt = Runtime(workspace, p)
-                info = _container_state(rt.name)
-                running = bool(info and info['State'].get('Running'))
-                net_isolated, has_host_sock = rt._boundary_posture(info)
-                items.append({
-                    'id': p['id'],
-                    'version': p['version'],
-                    'runtime': 'docker-router',
-                    'label': p.get('label', p['id']),
-                    'ui_url': rt.ui_url() if (p.get('ui') and running) else None,
-                    'status': 'Running' if running else ('Stopped' if info else 'Not created'),
-                    'network_isolated': net_isolated,
-                    'host_docker_socket': has_host_sock,
-                    'scan_ready': (
-                        running and net_isolated and (not has_host_sock)
-                        and router_st['healthy'] and router_st['firewall_active']
-                    ),
-                })
-            print(json.dumps({'router': router_st, 'tools': items}, indent=2))
-            return 0
+            return _emit_tools_list()
         if action == 'provision':
             if not confirm: raise ValueError('Provision requires --confirm')
             runtime.provision()
