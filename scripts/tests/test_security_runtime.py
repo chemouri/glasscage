@@ -176,6 +176,47 @@ class SecurityRuntimeTests(unittest.TestCase):
             self.assertTrue(payload['host_docker_socket'])
             self.assertFalse(payload['network_isolated'])
 
+    def test_provision_cleans_up_container_on_failure_before_isolation(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = module.Runtime(pathlib.Path(tmp), module.plugins()['strix'])
+            calls = []
+            # Seed a fake cached artifact matching the pinned sha256? Easier: patch tarfile/hashlib.
+            art = runtime.plugin['architectures']['x86_64']
+            archive = runtime.root / art['artifact']
+            archive.write_bytes(b'fake')
+            binary = runtime.root / 'payload'
+            binary.write_bytes(b'\x7fELFrest')
+
+            def fake_run(args, **kwargs):
+                calls.append(list(args))
+                if args[:2] == ['docker', 'exec']:
+                    raise subprocess.CalledProcessError(1, args)
+                return ''
+
+            import io
+            class FakeMember:
+                def isfile(self):
+                    return True
+            class FakeTar:
+                def __enter__(self): return self
+                def __exit__(self, *a): return False
+                def getmember(self, name): return FakeMember()
+                def extractfile(self, m): return io.BytesIO(b'\x7fELFbinary')
+
+            class FakeDigest:
+                def hexdigest(self): return art['sha256']
+
+            with patch.object(module, '_container_state', return_value=None), \
+                 patch.object(module.platform, 'machine', return_value='x86_64'), \
+                 patch.object(module.hashlib, 'sha256', return_value=FakeDigest()), \
+                 patch.object(module.tarfile, 'open', return_value=FakeTar()), \
+                 patch.object(runtime.router, 'ensure'), \
+                 patch.object(module, '_run', side_effect=fake_run):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    runtime.provision()
+            self.assertIn(['docker', 'rm', '-f', runtime.name], calls)
+
 
 class OpenHackPluginTests(unittest.TestCase):
     def test_openhack_pin_matches_release_layout(self):
