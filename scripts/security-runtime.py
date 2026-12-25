@@ -483,20 +483,24 @@ class Runtime:
             *env_args,
             'ubuntu:26.04', 'sleep', 'infinity',
         ])
-        _run(['docker', 'network', 'connect', SEC_NETWORK, self.name])
-        _run(['docker', 'exec', self.name, 'bash', '-c',
-              'DEBIAN_FRONTEND=noninteractive apt-get update -qq && '
-              'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends docker.io docker-compose-v2 docker-buildx ca-certificates curl socat iproute2 >/dev/null'])
-        sock_gid = _run(['stat', '-c', '%g', '/var/run/docker.sock'], capture=True)
-        _run(['docker', 'exec', self.name, 'groupadd', '-f', '-g', sock_gid, 'hostdocker'])
-        # Dashboard tools keep their state on the host filesystem: run as the host
-        # uid (-o: the image's own 'ubuntu' user may already hold it) so the host
-        # user and the devcontainer's secrets backup can still read and write it.
-        uid_flags = f'-o -u {os.getuid()} ' if self.plugin.get('ui') else ''
-        _run(['docker', 'exec', self.name, 'bash', '-c',
-              f'id securitytool >/dev/null 2>&1 || useradd -m -d {guest_home} -s /bin/bash {uid_flags}-G hostdocker securitytool'])
-        _run(['docker', 'exec', self.name, 'chown', '-R', 'securitytool:securitytool', guest_home])
-        self._isolate_to_router_network()
+        try:
+            _run(['docker', 'network', 'connect', SEC_NETWORK, self.name])
+            _run(['docker', 'exec', self.name, 'bash', '-c',
+                  'DEBIAN_FRONTEND=noninteractive apt-get update -qq && '
+                  'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends docker.io docker-compose-v2 docker-buildx ca-certificates curl socat iproute2 >/dev/null'])
+            sock_gid = _run(['stat', '-c', '%g', '/var/run/docker.sock'], capture=True)
+            _run(['docker', 'exec', self.name, 'groupadd', '-f', '-g', sock_gid, 'hostdocker'])
+            # Dashboard tools keep their state on the host filesystem: run as the host
+            # uid (-o: the image's own 'ubuntu' user may already hold it) so the host
+            # user and the devcontainer's secrets backup can still read and write it.
+            uid_flags = f'-o -u {os.getuid()} ' if self.plugin.get('ui') else ''
+            _run(['docker', 'exec', self.name, 'bash', '-c',
+                  f'id securitytool >/dev/null 2>&1 || useradd -m -d {guest_home} -s /bin/bash {uid_flags}-G hostdocker securitytool'])
+            _run(['docker', 'exec', self.name, 'chown', '-R', 'securitytool:securitytool', guest_home])
+            self._isolate_to_router_network()
+        except Exception:
+            _run(['docker', 'rm', '-f', self.name], capture=True, check=False)
+            raise
 
         if self.plugin['id'] == 'decepticon':
             self._ensure_decepticon_env()
