@@ -75,9 +75,17 @@ STATIC_MIME = {
 TOKEN_RE = re.compile(r"^[0-9a-f]{16,128}$")
 
 
+_LOG_SECRET_RE = re.compile(r"([?&](?:token|vd_sid|csrf)=)[^&\"'\s]+", re.IGNORECASE)
+
+
+def redact_log_message(message: str) -> str:
+    """Redact capability tokens, signed session ids, and CSRF query params."""
+    return _LOG_SECRET_RE.sub(r"\1REDACTED", message)
+
+
 def log(message: str) -> None:
     """Redacted, line-buffered operational log (never prints credentials)."""
-    sys.stderr.write(f"[gate] {message}\n")
+    sys.stderr.write(f"[gate] {redact_log_message(message)}\n")
     sys.stderr.flush()
 
 
@@ -677,24 +685,29 @@ class Gate:
         self.stats = {"clients": 0, "dropped": 0}
         self.desktop_cfg = desktop_mcp.DesktopConfig()
         self._log_lock = threading.Lock()
-        self._unauth_ws_hits: dict[str, tuple[float, int]] = {}
+        self._log_hits: dict[tuple[str, str], tuple[float, int]] = {}
+
+    def should_log_throttled(self, bucket: str, peer: str, *, limit: int = 3, window: float = 60.0) -> tuple[bool, int]:
+        """Throttle repeated noisy log lines per (bucket, peer)."""
+        now = time.time()
+        key = (bucket, peer)
+        with self._log_lock:
+            if len(self._log_hits) > 256:
+                self._log_hits = {
+                    k: v for k, v in self._log_hits.items() if now - v[0] < window
+                }
+            start, count = self._log_hits.get(key, (now, 0))
+            if now - start >= window:
+                suppressed = max(0, count - limit)
+                self._log_hits[key] = (now, 1)
+                return True, suppressed
+            count += 1
+            self._log_hits[key] = (start, count)
+            return count <= limit, 0
 
     def should_log_unauth_ws(self, peer: str) -> tuple[bool, int]:
         """Throttle log spam when a stale tab reconnect-loops on /websockify."""
-        now = time.time()
-        with self._log_lock:
-            if len(self._unauth_ws_hits) > 256:
-                self._unauth_ws_hits = {
-                    k: v for k, v in self._unauth_ws_hits.items() if now - v[0] < 60.0
-                }
-            start, count = self._unauth_ws_hits.get(peer, (now, 0))
-            if now - start >= 60.0:
-                suppressed = max(0, count - 3)
-                self._unauth_ws_hits[peer] = (now, 1)
-                return True, suppressed
-            count += 1
-            self._unauth_ws_hits[peer] = (start, count)
-            return count <= 3, 0
+        return self.should_log_throttled("unauth_ws", peer)
 
     # -- upstream ----------------------------------------------------------- #
     def connect_upstream(self) -> socket.socket:
@@ -732,14 +745,20 @@ class GateHandler(http.server.BaseHTTPRequestHandler):
 
     # -- plumbing ----------------------------------------------------------- #
     def log_message(self, fmt: str, *args) -> None:  # noqa: A003 - stdlib signature
-        msg = fmt % args
-        if '"GET /websockify' in msg and '" 401 ' in msg:
-            peer = self._peer()
-            allow, suppressed = self.gate.should_log_unauth_ws(peer)
-            if suppressed:
-                log(f"{self.address_string()} suppressed {suppressed} repeated 401 /websockify reconnects")
-            if not allow:
-                return
+        msg = redact_log_message(fmt % args)
+        peer = self._peer()
+        for bucket, match, label in (
+            ("unauth_ws", '"GET /websockify' in msg and '" 401 ' in msg, "401 /websockify reconnects"),
+            ("session_200", '"GET /session?' in msg and '" 200 ' in msg, "200 /session polls"),
+            ("timeout", "Request timed out:" in msg, "idle request timeouts"),
+        ):
+            if match:
+                allow, suppressed = self.gate.should_log_throttled(bucket, peer)
+                if suppressed:
+                    log(f"{self.address_string()} suppressed {suppressed} repeated {label}")
+                if not allow:
+                    return
+                break
         log(f"{self.address_string()} {msg}")
 
     def _peer(self) -> str:

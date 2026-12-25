@@ -115,6 +115,24 @@ err()  { echo "[display] ERROR: $*" >&2; }
 
 ensure_dirs() {
   mkdir -p "$LOG_DIR" "$CAPTURES_DIR" 2>/dev/null || true
+  if [ -f "$LOG_FILE" ]; then
+    chmod 600 "$LOG_FILE" 2>/dev/null || true
+    rotate_log_if_large "$LOG_FILE" "${DISPLAY_LOG_MAX_BYTES:-10485760}"
+  else
+    ( umask 0077; touch "$LOG_FILE" ) 2>/dev/null || true
+  fi
+}
+
+rotate_log_if_large() {
+  local file="$1" max_bytes="${2:-10485760}" sz
+  [ -f "$file" ] || return 0
+  sz="$(stat -c %s "$file" 2>/dev/null || echo 0)"
+  if [ "${sz:-0}" -gt "$max_bytes" ]; then
+    cp -f "$file" "${file}.1" 2>/dev/null || true
+    chmod 600 "${file}.1" 2>/dev/null || true
+    : > "$file" 2>/dev/null || true
+    chmod 600 "$file" 2>/dev/null || true
+  fi
 }
 
 resolve_backend() {
