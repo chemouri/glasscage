@@ -1151,6 +1151,58 @@ class McpAndCdpTests(GatewayFixture):
         )
         self.assertIn(b" 401 ", resp_auth.split(b"\r\n", 1)[0])
 
+    def test_cdp_origin_check_body_forwarding_and_ws_loopback_validation(self):
+        import http.server
+
+        # 1. Cross-origin GET/POST/PUT/WS on /cdp/ and /inspector/ rejected with 403.
+        evil = {"Authorization": f"Bearer {TOKEN}", "Origin": "https://evil.example"}
+        for method in ("GET", "POST", "PUT"):
+            status, _, _ = self.h.request("/cdp/qoder-ide/json/version", method=method, headers=evil, body=b"{}")
+            self.assertEqual(status, 403, f"{method} /cdp/")
+            status, _, _ = self.h.request("/inspector/tauri-app/", method=method, headers=evil, body=b"{}")
+            self.assertEqual(status, 403, f"{method} /inspector/")
+
+        # 2. _cdp_ws_call must refuse non-loopback hosts and non-ws schemes.
+        d_mcp = gate.desktop_mcp
+        for bad in ("ws://169.254.169.254:9222/devtools/page/1", "wss://127.0.0.1:9222/x", "ws://evil.example:9222/x"):
+            with self.assertRaises(d_mcp.CdpError):
+                d_mcp._cdp_ws_call(bad, "Runtime.evaluate", {"expression": "1"})
+
+        # 3. handle_cdp_http forwards POST/PUT body upstream.
+        seen: dict[str, bytes] = {}
+
+        class EchoHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                seen["body"] = self.rfile.read(n)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), EchoHandler)
+        t = threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True)
+        t.start()
+        self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
+        apps_dir = pathlib.Path(self.h.tmp.name) / "apps_echo"
+        apps_dir.mkdir(exist_ok=True)
+        (apps_dir / "echo-app.conf").write_text(f'DESKTOP_CDP_PORT="{srv.server_port}"\n', encoding="utf-8")
+        prev = self.h.gate.desktop_cfg.apps_dir
+        self.h.gate.desktop_cfg.apps_dir = apps_dir
+        self.addCleanup(lambda: setattr(self.h.gate.desktop_cfg, "apps_dir", prev))
+
+        status, _, _ = self.h.request(
+            "/cdp/echo-app/test",
+            method="POST",
+            headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"},
+            body=b'{"hello":"world"}',
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(seen.get("body"), b'{"hello":"world"}')
+
 
 if __name__ == "__main__":
     unittest.main()

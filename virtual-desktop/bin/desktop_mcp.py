@@ -201,7 +201,9 @@ def _cdp_http_json(port: int, path: str, timeout: float = 4.0) -> Any:
 
 def _cdp_ws_call(ws_url: str, method: str, params: dict[str, Any] | None = None, timeout: float = 10.0) -> Any:
     parsed = urllib.parse.urlsplit(ws_url)
-    host = parsed.hostname or "127.0.0.1"
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "ws" or host not in {"127.0.0.1", "localhost"}:
+        raise CdpError(f"Refusing non-loopback or unsupported CDP WebSocket URL: {ws_url!r}")
     port = parsed.port or 80
     path = parsed.path + (f"?{parsed.query}" if parsed.query else "")
     sock = socket.create_connection((host, port), timeout=timeout)
@@ -443,7 +445,15 @@ def _inspector_port_for(cfg: DesktopConfig, app: str, prefix: str) -> tuple[int 
     return int(port), None
 
 
-def handle_cdp_http(handler: Any, cfg: DesktopConfig, app: str, subpath: str, query: str, prefix: str = "cdp") -> None:
+def handle_cdp_http(
+    handler: Any,
+    cfg: DesktopConfig,
+    app: str,
+    subpath: str,
+    query: str,
+    prefix: str = "cdp",
+    body: bytes | None = None,
+) -> None:
     port, err_msg = _inspector_port_for(cfg, app, prefix)
     if port is None:
         handler._send_json(404, {"error": err_msg})
@@ -457,12 +467,18 @@ def handle_cdp_http(handler: Any, cfg: DesktopConfig, app: str, subpath: str, qu
     if query:
         target_path += "?" + query
 
+    req_headers = {
+        "Host": f"127.0.0.1:{port}",
+        "Accept": handler.headers.get("Accept") or "*/*",
+    }
+    if body:
+        ctype_in = handler.headers.get("Content-Type")
+        if ctype_in:
+            req_headers["Content-Type"] = ctype_in
+        req_headers["Content-Length"] = str(len(body))
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     try:
-        conn.request(handler.command, target_path, headers={
-            "Host": f"127.0.0.1:{port}",
-            "Accept": handler.headers.get("Accept") or "*/*",
-        })
+        conn.request(handler.command, target_path, body=(body if body else None), headers=req_headers)
         resp = conn.getresponse()
         raw = resp.read()
         ctype = resp.getheader("Content-Type") or "application/json"
