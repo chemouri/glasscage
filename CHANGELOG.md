@@ -5,8 +5,22 @@ Versioning follows [Semantic Versioning](https://semver.org/); the current relea
 
 ## [Unreleased]
 
+### Changed
+
+- **Added `libnss3-tools` (`certutil`) to `.devcontainer/Dockerfile`** so
+  `glassgate ca install` can populate Chromium/Electron NSS trust stores
+  (`~/.pki/nssdb`) instead of warning about missing `certutil`.
+- **Replaced deprecated `docker stop --time` with `--timeout`** in
+  `scripts/rebuild-rollout.py`.
+
 ### Security
 
+- **Excluded disposable logs, DB backups, stale PID files, and command-host snapshots from secret backup/restore.**
+  Added `SECRET_EXCLUDED_DIRS` (`logs`, `call_logs`, `db_backups`,
+  `toolhost/native-runcommand-snapshots`) and `SECRET_EXCLUDED_SUFFIXES`
+  (`.pid`) to `scripts/_secret_paths.sh` and enforced them in
+  `scripts/backup-secrets.sh`, `scripts/restore-secrets.sh`, and
+  `.devcontainer/post_install.py`.
 - **Automatic `block_dns_tunneling: true` migration for pre-`v0.4.0` `shared/egress.yaml` files.**
   `.devcontainer/sentinel/sentinel.sh` now backfills `block_dns_tunneling: true`
   under `mitigations:` on `start`/`restart` when the key is missing (never

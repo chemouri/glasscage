@@ -81,6 +81,45 @@ class GlassgateTests(unittest.TestCase):
         self.assertIn('${SENTINEL_CONFIG_DIR:-/var/lib/sentinel}', wrapper)
         self.assertIn('"GLASSGATE_CREDS_DIR=$CREDS_DIR"', wrapper)
         self.assertIn('"SENTINEL_CREDS_DIR=$CREDS_DIR"', wrapper)
+        self.assertIn("libnss3-tools", dockerfile)
+
+    def test_secret_exclusions_skip_logs_backups_pids_and_snapshots(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("post_install", ROOT / ".devcontainer/post_install.py")
+        pi = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pi)
+        dirs, suffixes = pi._secret_exclusions()
+        self.assertIn("logs", dirs)
+        self.assertIn("call_logs", dirs)
+        self.assertIn("db_backups", dirs)
+        self.assertIn("toolhost/native-runcommand-snapshots", dirs)
+        self.assertIn(".pid", suffixes)
+        for excluded in (
+            "logs/main.log",
+            "qoder-cli/logs/runs/x/qodercli.log",
+            "call_logs/2026-12-24/a.json",
+            "db_backups/db.sqlite",
+            "server/.pid",
+            "supervisor/.pid",
+            "toolhost/native-runcommand-snapshots/p1/zsh.sh",
+        ):
+            self.assertTrue(pi._is_secret_excluded(pathlib.Path(excluded), dirs, suffixes), excluded)
+        for kept in (
+            "storage.sqlite",
+            ".env",
+            "auth/account.json",
+            "settings/cli.json",
+            "secrets/server-signing-key.bin",
+            "config.yaml",
+        ):
+            self.assertFalse(pi._is_secret_excluded(pathlib.Path(kept), dirs, suffixes), kept)
+        backup = (ROOT / "scripts/backup-secrets.sh").read_text()
+        restore = (ROOT / "scripts/restore-secrets.sh").read_text()
+        self.assertIn("prune_excluded_secrets", backup)
+        self.assertIn("stage_filtered_dir", restore)
+        post_src = (ROOT / ".devcontainer/post_install.py").read_text()
+        self.assertIn("_trust_ca_in_user_nssdb", post_src)
+        self.assertIn('"sql:{nss_dir}"', post_src)
 
     def test_sentinel_enforces_all_ports_dns_lockdown_and_ipv6_guard(self):
         wrapper = (ROOT / ".devcontainer/sentinel/sentinel.sh").read_text()

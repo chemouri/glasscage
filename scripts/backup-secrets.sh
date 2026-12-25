@@ -85,10 +85,46 @@ snapshot_sqlite() {
   while IFS= read -r -d '' db; do
     [ -n "$db" ] || continue
     rel="${db#"$cdir"/}"
+    is_secret_excluded "$rel" && continue
     snapshot_sqlite_file "$db" "$hdir/$rel" "$rel"
   done < <(docker exec "$CONTAINER" find "$cdir" -type f \( \
     -name '*.sqlite' -o -name '*.sqlite3' -o -name '*.vscdb' -o -name '*.db' -o -name 'Cookies' \
     \) -print0 2>/dev/null)
+}
+
+is_secret_excluded() {
+  local rel="${1#./}" ex sfx
+  for ex in ${SECRET_EXCLUDED_DIRS[@]+"${SECRET_EXCLUDED_DIRS[@]}"}; do
+    case "$rel" in
+      "$ex"|"$ex"/*|*/"$ex"|*/"$ex"/*) return 0 ;;
+    esac
+  done
+  for sfx in ${SECRET_EXCLUDED_SUFFIXES[@]+"${SECRET_EXCLUDED_SUFFIXES[@]}"}; do
+    case "$rel" in
+      *"$sfx") return 0 ;;
+    esac
+  done
+  return 1
+}
+
+prune_excluded_secrets() {
+  local dir="$1" f rel
+  while IFS= read -r -d '' f; do
+    rel="${f#"$dir"/}"
+    if is_secret_excluded "$rel"; then
+      rm -f "$f"
+    fi
+  done < <(find "$dir" -type f -print0 2>/dev/null)
+  # Remove directories that match excluded dir names or became empty.
+  local ex d
+  for ex in ${SECRET_EXCLUDED_DIRS[@]+"${SECRET_EXCLUDED_DIRS[@]}"}; do
+    if [[ "$ex" == */* ]]; then
+      find "$dir" -type d -path "*/$ex" -exec rm -rf {} + 2>/dev/null || true
+    else
+      find "$dir" -type d -name "$ex" -exec rm -rf {} + 2>/dev/null || true
+    fi
+  done
+  find "$dir" -depth -mindepth 1 -type d -empty -delete 2>/dev/null || true
 }
 
 synced=0
@@ -106,6 +142,7 @@ for pair in "${SECRET_PATHS[@]}"; do
       chmod 700 "$stage_dir"
       STAGE_DIRS+=("$stage_dir")
       if docker cp "$CONTAINER:${container_path%/}/." "$stage_dir" 2>/dev/null; then
+        prune_excluded_secrets "$stage_dir"
         snapshot_sqlite "${container_path%/}" "$stage_dir"
         if [ -n "$(find "$stage_dir" -type f -print -quit 2>/dev/null)" ]; then
           mkdir -p "$(dirname "$dest_dir")"

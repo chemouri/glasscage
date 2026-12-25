@@ -412,6 +412,39 @@ def _secret_file_pairs():
     return pairs
 
 
+def _secret_exclusions():
+    """Parse SECRET_EXCLUDED_DIRS and SECRET_EXCLUDED_SUFFIXES from _secret_paths.sh."""
+    src = Path("/workspace/scripts/_secret_paths.sh")
+    dirs: tuple[str, ...] = ("logs", "call_logs", "db_backups", "toolhost/native-runcommand-snapshots")
+    suffixes: tuple[str, ...] = (".pid",)
+    if not src.exists():
+        return dirs, suffixes
+    text = src.read_text(encoding="utf-8")
+    m_dirs = re.search(r'^\s*SECRET_EXCLUDED_DIRS=\(([^)]*)\)', text, re.M)
+    if m_dirs:
+        parsed = tuple(re.findall(r'"([^"]+)"', m_dirs.group(1)))
+        if parsed:
+            dirs = parsed
+    m_sfx = re.search(r'^\s*SECRET_EXCLUDED_SUFFIXES=\(([^)]*)\)', text, re.M)
+    if m_sfx:
+        parsed = tuple(re.findall(r'"([^"]+)"', m_sfx.group(1)))
+        if parsed:
+            suffixes = parsed
+    return dirs, suffixes
+
+
+def _is_secret_excluded(rel_file: Path, excluded_dirs: tuple[str, ...], excluded_suffixes: tuple[str, ...]) -> bool:
+    posix = rel_file.as_posix()
+    parts = rel_file.parts
+    for ex in excluded_dirs:
+        if "/" in ex:
+            if posix == ex or posix.startswith(ex + "/") or f"/{ex}/" in f"/{posix}":
+                return True
+        elif ex in parts:
+            return True
+    return any(posix.endswith(sfx) for sfx in excluded_suffixes)
+
+
 def _newest_mtime(path: Path) -> float:
     """Return newest file mtime under a directory (or 0.0 if empty/missing)."""
     if not path.is_dir():
@@ -468,6 +501,7 @@ def setup_restored_credentials():
         return
 
     restored = kept = 0
+    excluded_dirs, excluded_suffixes = _secret_exclusions()
     # Pre-run snapshot for the aistudio2api/auth guard (see
     # _dir_already_initialized): must be taken before any restore happens.
     a2a_env_before = Path("/home/vscode/.aistudio2api/.env").is_file()
@@ -496,6 +530,8 @@ def setup_restored_credentials():
                 if not f.is_file():
                     continue
                 rel_file = f.relative_to(src_dir)
+                if _is_secret_excluded(rel_file, excluded_dirs, excluded_suffixes):
+                    continue
                 if skip_cliproxy_root and len(rel_file.parts) == 1 and (
                     rel_file.name in ("config.yaml", ".management-key", ".api-key")
                     or rel_file.suffix == ".json"
@@ -704,6 +740,45 @@ def _ensure_egress_sentinel_ca_trusted(rust_bin: Path):
             removed_legacy = True
     if removed_legacy:
         subprocess.run(["sudo", "update-ca-certificates", "--fresh"], check=False)
+
+    # `sudo ... glassgate ca install` runs with HOME=/root, so it misses the
+    # vscode user's Chromium/Electron NSS store (~/.pki/nssdb). Populate it as
+    # vscode directly whenever certutil (libnss3-tools) is installed.
+    _trust_ca_in_user_nssdb(Path("/usr/local/share/ca-certificates/glassgate-ca.crt"), "Glassgate Root CA")
+    _trust_ca_in_user_nssdb(Path("/usr/local/share/ca-certificates/glassgate-host-ca.crt"), "Glassgate Host Root CA")
+
+
+def _trust_ca_in_user_nssdb(cert_path: Path, nickname: str) -> None:
+    if not cert_path.is_file():
+        return
+    if subprocess.run(["which", "certutil"], capture_output=True, check=False).returncode != 0:
+        return
+    nss_dir = Path.home() / ".pki" / "nssdb"
+    nss_dir.mkdir(parents=True, exist_ok=True)
+    if not (nss_dir / "cert9.db").is_file():
+        subprocess.run(
+            ["certutil", "-d", f"sql:{nss_dir}", "-N", "--empty-password"],
+            capture_output=True,
+            check=False,
+        )
+    subprocess.run(
+        ["certutil", "-d", f"sql:{nss_dir}", "-D", "-n", nickname],
+        capture_output=True,
+        check=False,
+    )
+    res = subprocess.run(
+        ["certutil", "-d", f"sql:{nss_dir}", "-A", "-t", "C,,", "-n", nickname, "-i", str(cert_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode == 0:
+        print(f"[post_install] Trusted {nickname} in {nss_dir}", file=sys.stderr)
+    else:
+        print(
+            f"[post_install] Warning: certutil failed for {nickname}: {res.stderr.strip()}",
+            file=sys.stderr,
+        )
 
 
 def setup_skills():

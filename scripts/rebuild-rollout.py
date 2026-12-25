@@ -179,7 +179,7 @@ class Rollout:
             self.phase("Switching: stopping old container (retained for rollback)")
             self.stopped = True
             if self.old and self.was_running:
-                self.run(["docker", "stop", "--time", "30", self.old])
+                self.run(["docker", "stop", "--timeout", "30", self.old])
             self.phase("Snapshotting cold named volumes before candidate startup")
             self.snapshot()
             self.release_relays()
