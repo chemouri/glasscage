@@ -41,7 +41,12 @@ cmd_status() {
 
   local v_count=0
   if [ -f "$VIOLATIONS_LOG" ]; then
-    v_count="$(wc -l < "$VIOLATIONS_LOG")"
+    if [ -r "$VIOLATIONS_LOG" ]; then
+      v_count="$(wc -l < "$VIOLATIONS_LOG")"
+    else
+      v_count="$(sudo wc -l "$VIOLATIONS_LOG" 2>/dev/null | awk '{print $1}')"
+      v_count="${v_count:-0}"
+    fi
   fi
   info "violations log : $VIOLATIONS_LOG ($v_count incident(s))"
 
@@ -83,13 +88,25 @@ cmd_logs() {
   fi
   case "$sub" in
     tail)
-      tail -f -n 50 "$VIOLATIONS_LOG"
+      if [ ! -r "$VIOLATIONS_LOG" ] && [ "$(id -u)" -ne 0 ]; then
+        sudo tail -f -n 50 "$VIOLATIONS_LOG"
+      else
+        tail -f -n 50 "$VIOLATIONS_LOG"
+      fi
       ;;
     last|dump)
-      cat "$VIOLATIONS_LOG"
+      if [ ! -r "$VIOLATIONS_LOG" ] && [ "$(id -u)" -ne 0 ]; then
+        sudo cat "$VIOLATIONS_LOG"
+      else
+        cat "$VIOLATIONS_LOG"
+      fi
       ;;
     clean)
-      rm -f "$VIOLATIONS_LOG"
+      if [ ! -w "$VIOLATIONS_LOG" ] && [ ! -w "$(dirname "$VIOLATIONS_LOG")" ] && [ "$(id -u)" -ne 0 ]; then
+        sudo rm -f "$VIOLATIONS_LOG"
+      else
+        rm -f "$VIOLATIONS_LOG"
+      fi
       info "cleared $VIOLATIONS_LOG"
       ;;
     *)

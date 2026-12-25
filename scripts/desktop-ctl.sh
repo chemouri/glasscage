@@ -347,6 +347,18 @@ source_app_secret_envs() {
   shopt -u nullglob
 }
 
+# Propagate the system/Glassgate CA bundle into desktop (Electron/Node/Python/curl)
+# child processes when present, preserving any explicit overrides.
+export_ca_bundle_env() {
+  local ca_bundle="/etc/ssl/certs/ca-certificates.crt"
+  if [ -f "$ca_bundle" ]; then
+    export SSL_CERT_FILE="${SSL_CERT_FILE:-$ca_bundle}"
+    export NODE_EXTRA_CA_CERTS="${NODE_EXTRA_CA_CERTS:-$ca_bundle}"
+    export REQUESTS_CA_BUNDLE="${REQUESTS_CA_BUNDLE:-$ca_bundle}"
+    export CURL_CA_BUNDLE="${CURL_CA_BUNDLE:-$ca_bundle}"
+  fi
+}
+
 do_launch() {
   ensure_dirs
   # Remove stale Chromium Singleton* locks left after an unclean container stop.
@@ -356,6 +368,7 @@ do_launch() {
   rm -f "$STOPPED_FLAG" "$EXIT_FILE" 2>/dev/null || true
   seed_hook
   source_app_secret_envs
+  export_ca_bundle_env
   if [ -x "$SCRIPT_DIR/display-ctl.sh" ]; then
     "$SCRIPT_DIR/display-ctl.sh" start >/dev/null 2>&1 || warn "display-ctl start failed - is Xvfb up?"
   fi
@@ -583,6 +596,7 @@ cmd_open_url() {
   ensure_dirs
   seed_hook
   source_app_secret_envs
+  export_ca_bundle_env
   if [ -x "$SCRIPT_DIR/display-ctl.sh" ]; then
     "$SCRIPT_DIR/display-ctl.sh" start >/dev/null 2>&1 || true
   fi
@@ -730,6 +744,7 @@ case "${1:-}" in
         open|url)  cmd_open ;;
         open-url)  shift; cmd_open_url "$@" ;;
         run)       shift; [ -x "$DESKTOP_BIN" ] || { err "not installed"; exit 1; }
+                   export_ca_bundle_env
                    # shellcheck disable=SC2086
                    DISPLAY="${DISPLAY:-$DISPLAY_NUM}" exec "$DESKTOP_BIN" $DESKTOP_ARGS "$@" ;;
         logs)      shift; cmd_logs "$@" ;;

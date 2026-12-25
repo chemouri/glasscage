@@ -11,6 +11,7 @@ TOOLS_SH="/workspace/scripts/_tools.sh"
 
 CONFIG_DIR="${SENTINEL_CONFIG_DIR:-/var/lib/sentinel}"
 CREDS_DIR="${SENTINEL_CREDS_DIR:-$CONFIG_DIR/creds}"
+ENV_FILE="${SENTINEL_ENV_FILE:-$CONFIG_DIR/sentinel.env}"
 POLICY_FILE="${SENTINEL_POLICY_FILE:-$SHARED_ROOT/egress.yaml}"
 REWRITES_FILE="${SENTINEL_REWRITES_FILE:-$SHARED_ROOT/rewrites.yaml}"
 CAPTURE_DIR="$SHARED_ROOT/captures"
@@ -123,6 +124,73 @@ if [ -z "$RUST_BIN" ]; then
     exit 1
 fi
 
+# Safe, eval-free KEY=VALUE env loader (never sources or evals untrusted lines).
+# Exports each valid key only when unset in the current environment so explicit
+# caller overrides still win.
+_SENTINEL_ENV_LOADER='
+_load_env_file() {
+    local f="$1" line k v
+    [ -f "$f" ] && [ -r "$f" ] || return 0
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\''\r'\''}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        [ -z "$line" ] && continue
+        case "$line" in \#*) continue ;; esac
+        case "$line" in export\ *) line="${line#export }"; line="${line#"${line%%[![:space:]]*}"}" ;; esac
+        case "$line" in *=*) ;; *) continue ;; esac
+        k="${line%%=*}"
+        v="${line#*=}"
+        k="${k%"${k##*[![:space:]]}"}"
+        [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+        v="${v#"${v%%[![:space:]]*}"}"
+        v="${v%"${v##*[![:space:]]}"}"
+        if [[ "$v" == \'\''*\'\'' && ${#v} -ge 2 ]]; then
+            v="${v:1:${#v}-2}"
+            v="${v//\'\''\\\'\'''\''/\'\''}"
+        elif [[ "$v" == \"*\" && ${#v} -ge 2 ]]; then
+            v="${v:1:${#v}-2}"
+            v="${v//\\\"/\"}"
+            v="${v//\\\$/\$}"
+            v="${v//\\\\/\\}"
+        fi
+        if [ -z "${!k:-}" ] && [ -n "$v" ]; then
+            export "$k=$v"
+        fi
+    done < "$f"
+}
+'
+
+load_sentinel_env_file() {
+    local f="$1" line k v
+    [ -f "$f" ] && [ -r "$f" ] || return 0
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        [ -z "$line" ] && continue
+        case "$line" in \#*) continue ;; esac
+        case "$line" in export\ *) line="${line#export }"; line="${line#"${line%%[![:space:]]*}"}" ;; esac
+        case "$line" in *=*) ;; *) continue ;; esac
+        k="${line%%=*}"
+        v="${line#*=}"
+        k="${k%"${k##*[![:space:]]}"}"
+        [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+        v="${v#"${v%%[![:space:]]*}"}"
+        v="${v%"${v##*[![:space:]]}"}"
+        if [[ "$v" == \'*\' && ${#v} -ge 2 ]]; then
+            v="${v:1:${#v}-2}"
+            v="${v//\'\\\'\'/\'}"
+        elif [[ "$v" == \"*\" && ${#v} -ge 2 ]]; then
+            v="${v:1:${#v}-2}"
+            v="${v//\\\"/\"}"
+            v="${v//\\\$/\$}"
+            v="${v//\\\\/\\}"
+        fi
+        if [ -z "${!k:-}" ] && [ -n "$v" ]; then
+            export "$k=$v"
+        fi
+    done < "$f"
+}
+
 # Invoke glassgate as root with isolated root-only credentials dir
 # (/var/lib/sentinel/creds, mode 0700/0600) and shared editable policy/cache
 # under /shared so host operators & `gcage egress` see live state while vscode
@@ -147,9 +215,12 @@ run_sentinel_root() {
         "$@"
     )
     if [ "$(id -u)" -eq 0 ]; then
-        "${cmd[@]}"
+        (
+            load_sentinel_env_file "$ENV_FILE"
+            exec "${cmd[@]}"
+        )
     else
-        sudo "${cmd[@]}"
+        sudo bash -c "${_SENTINEL_ENV_LOADER}"'_load_env_file "$1"; shift; exec "$@"' _ "$ENV_FILE" "${cmd[@]}"
     fi
 }
 
@@ -201,6 +272,12 @@ PY
 }
 
 ensure_shared_files() {
+    local had_capture=0 had_log=0 had_policy=0 had_rewrites=0
+    [ -d "$CAPTURE_DIR" ] && had_capture=1
+    [ -d "$LOG_DIR" ] && had_log=1
+    [ -f "$POLICY_FILE" ] && had_policy=1
+    [ -f "$REWRITES_FILE" ] && had_rewrites=1
+
     mkdir -p "$CAPTURE_DIR" "$LOG_DIR"
     if [ ! -f "$POLICY_FILE" ] && [ -f "$SENTINEL_SRC_DIR/egress.yaml" ]; then
         cp "$SENTINEL_SRC_DIR/egress.yaml" "$POLICY_FILE" 2>/dev/null || true
@@ -208,6 +285,30 @@ ensure_shared_files() {
     migrate_policy_dns_lockdown || true
     if [ ! -f "$REWRITES_FILE" ] && [ -f "$SENTINEL_SRC_DIR/rewrites.yaml" ]; then
         cp "$SENTINEL_SRC_DIR/rewrites.yaml" "$REWRITES_FILE" 2>/dev/null || true
+    fi
+
+    if [ "$(id -u)" -eq 0 ]; then
+        local shared_root owner
+        shared_root="$(dirname "$LOG_DIR")"
+        owner=""
+        if [ -d "$shared_root" ]; then
+            owner="$(stat -c '%u:%g' "$shared_root" 2>/dev/null || true)"
+        fi
+        if [ -n "$owner" ] && [ "$owner" != "0:0" ]; then
+            if [ "$had_log" -eq 0 ] && [ -d "$LOG_DIR" ]; then
+                chown "$owner" "$LOG_DIR" 2>/dev/null || true
+                chmod 0755 "$LOG_DIR" 2>/dev/null || true
+            fi
+            if [ "$had_capture" -eq 0 ] && [ -d "$CAPTURE_DIR" ]; then
+                chown "$owner" "$CAPTURE_DIR" 2>/dev/null || true
+            fi
+            if [ "$had_policy" -eq 0 ] && [ -f "$POLICY_FILE" ]; then
+                chown "$owner" "$POLICY_FILE" 2>/dev/null || true
+            fi
+            if [ "$had_rewrites" -eq 0 ] && [ -f "$REWRITES_FILE" ]; then
+                chown "$owner" "$REWRITES_FILE" 2>/dev/null || true
+            fi
+        fi
     fi
 }
 
@@ -496,13 +597,16 @@ case "${1:-status}" in
         fi
         echo "[+] Done. Anything else holding an old connection needs its own restart."
         ;;
-    mode|ca|cache|manifest|rollback)
+    mode|ca|cache|manifest|rollback|rewrites|rewrite|rules|rule|fixtures|fixture|templates|template|dissectors|dissector|ai|about)
         run_sentinel_root "$@"
         ;;
     refresh-dns-guard)
         apply_dns_egress_guard
         ;;
     env|run)
+        if [ -r "$ENV_FILE" ]; then
+            load_sentinel_env_file "$ENV_FILE"
+        fi
         env GLASSGATE_CONTAINER=1 \
             GLASSGATE_CONFIG_DIR="$CONFIG_DIR" \
             GLASSGATE_CACHE_DIR="$SHARED_ROOT" \
@@ -514,11 +618,15 @@ case "${1:-status}" in
             "$RUST_BIN" --no-banner "$@"
         ;;
     stream)
-        echo "[*] Glassgate captures live L7 decrypted flows directly in the Web UI (http://127.0.0.1:${UI_HOST_PORT}) and via the PCAP Session Recorder."
-        echo "[*] Run 'gcage sentinel url' on the host to inspect live decrypted traffic, or 'sentinel logs -f' for daemon output."
+        shift
+        if [ "$(id -u)" -eq 0 ] && [ -f /workspace/scripts/inspect-glassgate.py ]; then
+            exec python3 /workspace/scripts/inspect-glassgate.py --local stream "$@"
+        fi
+        echo "[*] Live flow streaming requires the root-only Glassgate UI token."
+        echo "[*] Run 'gcage sentinel stream' (or 'gcage inspect --stdout') on the host."
         ;;
     *)
-        echo "Usage: sentinel {start|stop|restart|status|doctor|version|reconnect|ui <cmd>|url|token|logs|mode|ca|rollback|env|run}"
+        echo "Usage: sentinel {start|stop|restart|status|doctor|version|reconnect|ui <cmd>|url|token|logs|stream|mode|ca|cache|manifest|rollback|rewrites|fixtures|dissectors|ai|about|env|run}"
         exit 1
         ;;
 esac
