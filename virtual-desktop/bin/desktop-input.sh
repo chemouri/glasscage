@@ -194,45 +194,155 @@ cmd_key() {
 }
 
 cmd_windows() {
-  require_bin wmctrl || return 1
   local as_json=0
   [ "${1:-}" = "--json" ] && as_json=1
-  if [ "$as_json" -eq 0 ]; then
-    wmctrl -lpGx
-    return $?
-  fi
-  python3 - <<'PY'
-import json, subprocess, sys
-out = subprocess.check_output(["wmctrl", "-lpGx"], text=True, stderr=subprocess.DEVNULL)
-wins = []
-for line in out.splitlines():
-    parts = line.split(None, 9)
-    if len(parts) < 9:
-        continue
-    wins.append({
-        "id": parts[0],
-        "desktop": int(parts[1]),
-        "pid": int(parts[2]),
-        "x": int(parts[3]),
-        "y": int(parts[4]),
-        "width": int(parts[5]),
-        "height": int(parts[6]),
-        "wm_class": parts[7],
-        "host": parts[8],
-        "title": parts[9] if len(parts) > 9 else "",
-    })
-print(json.dumps(wins, indent=2))
+  python3 - "$as_json" <<'PY'
+import json, re, shutil, subprocess, sys
+
+as_json = sys.argv[1] == "1"
+
+def _run(cmd):
+    try:
+        res = subprocess.run(cmd, text=True, capture_output=True, timeout=3, check=False)
+        return res.returncode, res.stdout
+    except Exception:
+        return 1, ""
+
+def _parse_wmctrl(out):
+    wins = []
+    for line in out.splitlines():
+        parts = line.split(None, 9)
+        if len(parts) < 9:
+            continue
+        try:
+            wins.append({
+                "id": parts[0],
+                "desktop": int(parts[1]),
+                "pid": int(parts[2]),
+                "x": int(parts[3]),
+                "y": int(parts[4]),
+                "width": int(parts[5]),
+                "height": int(parts[6]),
+                "wm_class": parts[7],
+                "host": parts[8],
+                "title": parts[9] if len(parts) > 9 else "",
+            })
+        except ValueError:
+            continue
+    return wins
+
+def _fallback_windows():
+    wids = []
+    if shutil.which("xprop"):
+        rc, out = _run(["xprop", "-root", "_NET_CLIENT_LIST"])
+        if rc == 0:
+            wids = re.findall(r"0x[0-9a-fA-F]+", out)
+    if not wids and shutil.which("xdotool"):
+        rc, out = _run(["xdotool", "search", "--onlyvisible", "--name", ""])
+        if rc == 0:
+            for ln in out.splitlines():
+                ln = ln.strip()
+                if ln.isdigit():
+                    wids.append(f"0x{int(ln):08x}")
+    wins = []
+    for raw_wid in wids:
+        wid_int = int(raw_wid, 16) if raw_wid.startswith("0x") else int(raw_wid)
+        wid_hex = f"0x{wid_int:08x}"
+        desktop = 0
+        pid = 0
+        x = y = width = height = 0
+        wm_class = "N/A"
+        host = "N/A"
+        title = ""
+        if shutil.which("xdotool"):
+            rc, gout = _run(["xdotool", "getwindowgeometry", "--shell", str(wid_int)])
+            if rc == 0:
+                kv = dict(re.findall(r"^([A-Z]+)=(-?\d+)$", gout, re.M))
+                x = int(kv.get("X", 0))
+                y = int(kv.get("Y", 0))
+                width = int(kv.get("WIDTH", 0))
+                height = int(kv.get("HEIGHT", 0))
+        if shutil.which("xprop"):
+            rc, pout = _run([
+                "xprop", "-id", wid_hex,
+                "_NET_WM_DESKTOP", "_NET_WM_PID", "WM_CLASS",
+                "WM_CLIENT_MACHINE", "_NET_WM_NAME", "WM_NAME",
+            ])
+            if rc == 0:
+                m = re.search(r"_NET_WM_DESKTOP\([^)]+\)\s*=\s*(-?\d+)", pout)
+                if m:
+                    desktop = int(m.group(1))
+                m = re.search(r"_NET_WM_PID\([^)]+\)\s*=\s*(\d+)", pout)
+                if m:
+                    pid = int(m.group(1))
+                m = re.search(r'WM_CLASS\([^)]+\)\s*=\s*"([^"]*)"(?:\s*,\s*"([^"]*)")?', pout)
+                if m:
+                    wm_class = f"{m.group(1)}.{m.group(2)}" if m.group(2) else m.group(1)
+                m = re.search(r'WM_CLIENT_MACHINE\([^)]+\)\s*=\s*"([^"]*)"', pout)
+                if m:
+                    host = m.group(1)
+                m = re.search(r'_NET_WM_NAME\([^)]+\)\s*=\s*"(.*)"', pout)
+                if not m:
+                    m = re.search(r'WM_NAME\([^)]+\)\s*=\s*"(.*)"', pout)
+                if m:
+                    title = m.group(1)
+        wins.append({
+            "id": wid_hex,
+            "desktop": desktop,
+            "pid": pid,
+            "x": x,
+            "y": y,
+            "width": width,
+            "height": height,
+            "wm_class": wm_class,
+            "host": host,
+            "title": title,
+        })
+    return wins
+
+wins = None
+raw_wmctrl = ""
+if shutil.which("wmctrl"):
+    rc, out = _run(["wmctrl", "-lpGx"])
+    if rc == 0:
+        raw_wmctrl = out
+        wins = _parse_wmctrl(out)
+
+if wins is None:
+    wins = _fallback_windows()
+
+if as_json:
+    print(json.dumps(wins, indent=2))
+elif raw_wmctrl:
+    sys.stdout.write(raw_wmctrl)
+else:
+    for w in wins:
+        print(
+            f"{w['id']}  {w['desktop']:>2} {w['pid']:<6} {w['x']:<4} {w['y']:<4} "
+            f"{w['width']:<4} {w['height']:<4} {w['wm_class']:<24} {w['host']} {w['title']}"
+        )
 PY
 }
 
 cmd_focus() {
-  require_bin wmctrl || return 1
   local target="${1:-}"
   [ -n "$target" ] || { err "Usage: focus <window_id|title_substring>"; return 1; }
+  if command -v wmctrl >/dev/null 2>&1; then
+    if [[ "$target" =~ ^0x[0-9a-fA-F]+$ ]]; then
+      ( wmctrl -i -a "$target" ) 2>/dev/null && return 0
+    else
+      ( wmctrl -a "$target" ) 2>/dev/null && return 0
+    fi
+  fi
+  require_bin xdotool || return 1
   if [[ "$target" =~ ^0x[0-9a-fA-F]+$ ]]; then
-    wmctrl -i -a "$target"
+    xdotool windowactivate --sync "$((target))"
   else
-    wmctrl -a "$target"
+    local wid
+    wid="$(xdotool search --onlyvisible --name "$target" 2>/dev/null | head -1)"
+    [ -n "$wid" ] || wid="$(xdotool search --name "$target" 2>/dev/null | head -1)"
+    [ -n "$wid" ] || { err "no window matched '$target'"; return 1; }
+    xdotool windowactivate --sync "$wid"
   fi
 }
 

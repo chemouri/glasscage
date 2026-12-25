@@ -480,3 +480,25 @@ class OpenHackPluginTests(unittest.TestCase):
                     self.assertFalse(any(
                         'dpkg -i' in ' '.join(c) for c in calls
                     ))
+
+    def test_list_subcommand_returns_json(self):
+        import io
+        fake_router = {
+            'running': True,
+            'healthy': True,
+            'firewall_active': True,
+            'container': 'gcage-sec-router',
+        }
+        buf = io.StringIO()
+        with (
+            patch.object(module.RouterManager, 'status', return_value=fake_router),
+            patch.object(module, '_container_state', return_value=None),
+            patch.object(module.sys, 'argv', ['security-runtime.py', 'list', '--workspace', str(ROOT)]),
+            patch('sys.stdout', buf),
+        ):
+            rc = module.main()
+        self.assertEqual(rc, 0)
+        payload = json.loads(buf.getvalue())
+        self.assertEqual(payload['router'], fake_router)
+        ids = {t['id'] for t in payload['tools']}
+        self.assertTrue({'decepticon', 'openhack', 'strix'}.issubset(ids))

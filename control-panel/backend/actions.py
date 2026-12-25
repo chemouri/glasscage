@@ -344,7 +344,13 @@ class ActionDispatcher:
         if not PROC_NAME_RE.fullmatch(process):
             raise ActionError(400, "Invalid process name")
         rc, out = self._run_sync([self.gcage, "egress", "test", domain, process], timeout=10.0)
-        verdict = "allowed" if (rc == 0 and "ALLOWED" in out.upper()) else ("blocked" if "BLOCKED" in out.upper() else "unknown")
+        upper = out.upper()
+        if rc == 0 and ("ALLOWED" in upper or "DEFAULT: ALLOW" in upper):
+            verdict = "allowed"
+        elif "BLOCKED" in upper or "DEFAULT: BLOCK" in upper or "DEFAULT: DENY" in upper:
+            verdict = "blocked"
+        else:
+            verdict = "unknown"
         return {"ok": True, "domain": domain, "process": process, "verdict": verdict, "output": out}
 
     # ---- Tools & Profiles ----

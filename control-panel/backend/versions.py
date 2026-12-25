@@ -88,10 +88,22 @@ for name,path,key in [('qoder-ide','/opt/qoder-ide/resources/app/package.json','
  try:
   data=json.loads(pathlib.Path(path).read_text());v=data.get(key);out[name]=v.get('version') if isinstance(v,dict) else v
  except Exception:out[name]=None
-for name,pattern in [('omniroute','/opt/omniroute/**/omniroute/package.json'),('cliproxy','/opt/cliproxy/**/VERSION')]:
+for name,patterns in [('omniroute',['/opt/npm-global/lib/node_modules/omniroute/package.json','/opt/omniroute/**/omniroute/package.json']),('cliproxy',['/opt/cliproxy/**/VERSION'])]:
+ val=None
+ for pattern in patterns:
+  try:
+   files=list(pathlib.Path('/').glob(pattern.lstrip('/')))
+   if files:
+    p=files[0];val=json.loads(p.read_text()).get('version') if p.suffix=='.json' else p.read_text().strip()
+    if val:break
+  except Exception:pass
+ out[name]=val
+if not out.get('cliproxy'):
  try:
-  files=list(pathlib.Path('/').glob(pattern.lstrip('/')));p=files[0];out[name]=json.loads(p.read_text()).get('version') if p.suffix=='.json' else p.read_text().strip()
- except Exception:out[name]=None
+  r=subprocess.run(['cli-proxy-api','--version'],text=True,capture_output=True,timeout=1)
+  m=re.search(r'Version:\s*v?(\d+\.\d+(?:\.\d+)?)',r.stdout+'\n'+r.stderr,re.I)
+  if m:out['cliproxy']=m.group(1)
+ except Exception:pass
 print(json.dumps(out))
 '''
 
