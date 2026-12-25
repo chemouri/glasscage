@@ -3,6 +3,14 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
+## [0.7.2] - 2026-12-25
+
+### Changed
+
+- Updated vendored Glassgate Linux amd64/arm64 binaries and runtime pins to
+  v0.5.1, with verified release checksums. Includes corporate TLS trust,
+  upstream proxy chaining, HTTP/2 HEAD fixes, CLI improvements, and AI Inspector UX fixes.
+
 ## [0.7.1] - 2026-12-24
 
 ### Fixed
