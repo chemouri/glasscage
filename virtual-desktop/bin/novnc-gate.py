@@ -886,35 +886,52 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
     def do_HEAD(self) -> None:  # noqa: N802
         self.do_GET()
 
-    def do_POST(self) -> None:  # noqa: N802
-        route = urllib.parse.urlsplit(self.path)
-        max_body = MAX_MCP_BODY if route.path == "/mcp" else MAX_REQUEST_BODY
+    def _read_post_body(self, max_body: int) -> bytes | None:
+        if self.headers.get("Transfer-Encoding"):
+            self.close_connection = True
+            self._send_json(400, {"error": "transfer-encoding not supported"})
+            return None
+        raw_len = self.headers.get("Content-Length")
         try:
-            length = int(self.headers.get("Content-Length") or 0)
+            length = int(raw_len or 0)
         except ValueError:
-            length = 0
-        if length > max_body:
+            self.close_connection = True
+            self._send_json(400, {"error": "invalid content-length"})
+            return None
+        if length < 0 or length > max_body:
             self.close_connection = True
             self._send_json(413, {"error": "body too large"})
-            return
+            return None
+        if length == 0:
+            return b""
         try:
-            raw_body = self.rfile.read(length)
+            return self.rfile.read(length)
         except OSError:
-            raw_body = b""
+            return b""
+
+    def do_POST(self) -> None:  # noqa: N802
+        route = urllib.parse.urlsplit(self.path)
         if not self.gate.host_allowed(self.headers.get("Host")):
+            self.close_connection = True
             self._send_json(403, {"error": "invalid host"})
             return
         if route.path == "/mcp":
             origin = self.headers.get("Origin")
             if origin and not self.gate.origin_allowed(origin):
+                self.close_connection = True
                 self._send_json(403, {"error": "cross-origin request refused"})
                 return
             if not self._bearer_or_controller_ok():
+                self.close_connection = True
+                return
+            raw_body = self._read_post_body(MAX_MCP_BODY)
+            if raw_body is None:
                 return
             desktop_mcp.handle_mcp_jsonrpc(self, self.gate.desktop_cfg, self.gate, raw_body)
             return
         if route.path.startswith("/cdp/") or route.path.startswith("/inspector/"):
             if not self._bearer_or_controller_ok():
+                self.close_connection = True
                 return
             prefix = "inspector" if route.path.startswith("/inspector/") else "cdp"
             rest = route.path[len(f"/{prefix}/"):]
@@ -922,16 +939,25 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
             if not desktop_mcp.APP_NAME_RE.fullmatch(app):
                 self._send_json(400, {"error": "invalid desktop app id"})
                 return
+            raw_body = self._read_post_body(MAX_MCP_BODY)
+            if raw_body is None:
+                return
             desktop_mcp.handle_cdp_http(self, self.gate.desktop_cfg, app, subpath, route.query, prefix=prefix)
             return
         if route.path != "/control":
+            self.close_connection = True
             self._send_json(404, {"error": "not found"})
             return
         if not self._require_auth(html=False):
+            self.close_connection = True
             return
         if not self.gate.origin_allowed(self.headers.get("Origin")) or \
                 (self.headers.get("Sec-Fetch-Site") or "same-origin") != "same-origin":
+            self.close_connection = True
             self._send_json(403, {"error": "cross-origin request refused"})
+            return
+        raw_body = self._read_post_body(MAX_REQUEST_BODY)
+        if raw_body is None:
             return
         try:
             body = json.loads(raw_body or b"{}")
@@ -946,8 +972,8 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
         if not hmac.compare_digest(str(body.get("csrf", "")), self.gate.auth.csrf_for(sid)):
             self._send_json(403, {"error": "bad csrf token"})
             return
+        cookie_role = self.gate.auth.cookie_role(self.headers.get("Cookie")) or "v"
         if action == "take":
-            cookie_role = self.gate.auth.cookie_role(self.headers.get("Cookie"))
             if self.gate.auth.sid_role(sid) != "c" or cookie_role != "c":
                 self._send_json(403, {"error": "view-only session cannot take control"})
                 return
@@ -958,7 +984,7 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
         else:
             self._send_json(400, {"error": "unknown action"})
             return
-        self._send_json(200, self._session_payload(sid))
+        self._send_json(200, self._session_payload(sid, cookie_role=cookie_role))
 
     # -- endpoints ---------------------------------------------------------- #
     def do_PUT(self) -> None:  # noqa: N802
