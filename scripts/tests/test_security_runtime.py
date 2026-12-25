@@ -268,6 +268,9 @@ class OpenHackPluginTests(unittest.TestCase):
             run = next(c for c in calls if c[:3] == ['docker', 'run', '-d'])
             self.assertIn('127.0.0.1:41234:41234', run)
             self.assertFalse(any(a.startswith('0.0.0.0') for a in run))
+            cmd_text = run[-1]
+            self.assertIn('range=${GW}/32', cmd_text)
+            self.assertIn('/proc/net/route', cmd_text)
 
     def test_docker_shim_routes_unnetworked_runs_and_leaves_named_networks(self):
         shim = module.DOCKER_SHIM

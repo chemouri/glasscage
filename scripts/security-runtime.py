@@ -851,7 +851,8 @@ class Runtime:
             if info['Config']['Labels'].get('gcage.security-owner') != self.owner:
                 raise RuntimeError('UI relay ownership mismatch; refusing to manage it')
             bound = ((info.get('HostConfig', {}).get('PortBindings') or {}).get(f'{port}/tcp') or [{}])[0].get('HostPort')
-            if bound == str(port):
+            cmd_joined = ' '.join(info['Config'].get('Cmd') or [])
+            if bound == str(port) and 'range=' in cmd_joined:
                 if not info['State'].get('Running'):
                     _run(['docker', 'start', name], capture=True)
                 nets = (info.get('NetworkSettings', {}).get('Networks') or {})
@@ -863,7 +864,10 @@ class Runtime:
             'set -e; command -v socat >/dev/null 2>&1 || '
             '(DEBIAN_FRONTEND=noninteractive apt-get update -qq && '
             'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends socat >/dev/null); '
-            f'exec socat TCP-LISTEN:{port},fork,reuseaddr TCP:{self.name}:{port}'
+            'HEX=$(awk \'$2 == "00000000" && $3 != "00000000" { print $3; exit }\' /proc/net/route); '
+            'if [ "${#HEX}" -ne 8 ]; then echo "unable to resolve bridge gateway" >&2; exit 1; fi; '
+            'GW="$((16#${HEX:6:2})).$((16#${HEX:4:2})).$((16#${HEX:2:2})).$((16#${HEX:0:2}))"; '
+            f'exec socat TCP-LISTEN:{port},fork,reuseaddr,range=${{GW}}/32 TCP:{self.name}:{port}'
         )
         _run([
             'docker', 'run', '-d', '--name', name,
