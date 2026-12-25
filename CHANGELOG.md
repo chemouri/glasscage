@@ -3,15 +3,84 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
-## [Unreleased]
+## [0.7.4] - 2026-12-25
 
 ### Changed
 
+- **Re-pinned vendored Glassgate Linux amd64/arm64 binaries and runtime pins to the official `Correlens/glassgate v0.5.4` release**
+  (commit `713a6c2`, verified release SHA256 checksums). Resolves the `v0.5.3`
+  live/container security audit findings (`L-01`..`L-05`, `C-01`..`C-07`) —
+  including cross-origin LLM draft key protection, proxy self-loop `508`
+  rejection, transparent `:8443` direct-TCP EOF gating, `0700`/`0600` state/log
+  permissions, strict `Host`/`Origin` enforcement, and non-root `status`/`doctor`
+  handling — plus direct-IP upstream SAN mirroring (Alibaba/Qoder HTTPDNS),
+  per-TLS-ClientHello-profile passthrough isolation, and parent-directory
+  `0600` operational log ownership for `daemon.log` and `egress-violations.log`.
+- **Migrated `gcage inspect` and `gcage sentinel stream` to Glassgate's live decrypted L7 API & PCAP Session Recorder.**
+  Added Python 3.9 stdlib-only `scripts/inspect-glassgate.py` (REST + RFC 6455
+  WebSocket + L7 PCAP recording endpoints, reading the root-only `ui.token`
+  strictly inside the container) and updated `scripts/inspect-traffic.sh`,
+  `scripts/gcage`, and `.devcontainer/sentinel/sentinel.sh` to support
+  `--stats`, `--stdout`, `--record [secs]`, `--file`, live Wireshark over
+  decrypted L7 PCAP with terminal stream fallback, and expanded `sentinel.sh`
+  CLI passthrough (`rewrites`, `fixtures`, `dissectors`, `ai`, `about`) —
+  removing the legacy `sslkeylog.log` and `raw_traffic.pcap` pipeline.
 - **Added `libnss3-tools` (`certutil`) to `.devcontainer/Dockerfile`** so
   `glassgate ca install` can populate Chromium/Electron NSS trust stores
   (`~/.pki/nssdb`) instead of warning about missing `certutil`.
+- **Added Glassgate (`/var/lib/sentinel`) config, AI settings, and custom env-var backup/snapshot/restore.**
+  Added Python 3.9 stdlib-only `scripts/sentinel-env-sync.py`, extended
+  `scripts/_secret_paths.sh`, `scripts/backup-secrets.sh`,
+  `scripts/restore-secrets.sh`, and `.devcontainer/post_install.py` to back up
+  and restore `/var/lib/sentinel` runtime/AI configs (`config.yaml`,
+  `semantic_rules.yaml`, `fingerprints.json`, `dissector_rules.json`,
+  `dissectors/`, `protos/`, `templates/`, custom `creds/` files) and
+  `/var/lib/sentinel/sentinel.env` (`0600 root:root`) while strictly excluding
+  root-only `ui.token` and `ca/` (`ca.key`), and updated
+  `.devcontainer/sentinel/sentinel.sh` with a safe `eval`-free loader for
+  `/var/lib/sentinel/sentinel.env` inside `run_sentinel_root()`.
 - **Replaced deprecated `docker stop --time` with `--timeout`** in
   `scripts/rebuild-rollout.py`.
+
+### Fixed
+
+- **Control Panel resilience, verdict classification, version probing, and wizard playbooks:**
+  - `control-panel/backend/collectors.py` (`read_egress_summary`) wraps
+    `egress.yaml` and `egress-violations.log` reads in `OSError`/`PermissionError`
+    guards with a bounded `docker exec -u 0` fallback when the host user cannot
+    read a `0600` container-owned log.
+  - `control-panel/backend/actions.py` (`test_egress_domain`) classifies
+    `Default: allow` as `allowed` and `Default: block`/`deny` as `blocked`
+    instead of `unknown`.
+  - `control-panel/backend/versions.py` detects installed `omniroute`
+    (`/opt/npm-global/lib/node_modules/omniroute/package.json`) and `cliproxy`
+    (`cli-proxy-api --version` banner fallback) versions reliably.
+  - `control-panel/assets/app.js` updates Safe Wizards playbooks for decrypted
+    L7 inspection (`gcage inspect`, `--stats`, `--stdout`, `--record 15`,
+    `gcage sentinel stream all`) and the verified `kimi web` command
+    (`--host 0.0.0.0 --port 58627 --no-open --allowed-host 127.0.0.1:58628 --allowed-host localhost:58628`).
+- **Desktop, Display, Security, Skills & CLI fixes:**
+  - `virtual-desktop/bin/desktop-input.sh` wraps `wmctrl` in `cmd_windows` and
+    `cmd_focus` with a safe `xprop`/`xdotool` fallback so `gcage display windows`
+    and `--json` never crash with `SIGSEGV` (`RC=139`).
+  - `scripts/desktop-ctl.sh` exports `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`,
+    `REQUESTS_CA_BUNDLE`, and `CURL_CA_BUNDLE` when
+    `/etc/ssl/certs/ca-certificates.crt` is present (preserving explicit
+    overrides) so desktop apps such as `qoder-ide` trust the Glassgate CA.
+  - `scripts/security-runtime.py` handles top-level `gcage security-tool list`
+    and emits valid JSON for the router and all security-tool containers.
+  - `scripts/gcage` (`autostart status`) exits `0` with an install hint when
+    the systemd user unit is not installed.
+  - Normalized `skills/tool-integration/SKILL.md` to `0644` and added
+    `chmod -R a+rX` in `skills/sync-skills.sh` for cross-UID readability.
+  - Updated stale `devc cliproxy` hints in `scripts/cliproxy-ctl.sh` to
+    `gcage cliproxy`.
+- **Multi-user operational log & directory guards:**
+  - `.devcontainer/sentinel/sentinel.sh` (`ensure_shared_files`) aligns newly
+    created `/shared/logs` (`0755`), `/shared/captures`, `egress.yaml`, and
+    `rewrites.yaml` ownership to the parent `/shared` owner when run as root.
+  - `scripts/egress-ctl.sh` (`cmd_status`, `cmd_logs`) falls back to `sudo`
+    when `egress-violations.log` is `0600` owned by a different UID.
 
 ### Security
 
