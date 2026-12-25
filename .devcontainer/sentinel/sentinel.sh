@@ -32,20 +32,45 @@ if [ -f "$TOOLS_SH" ]; then
 fi
 type tool_enabled >/dev/null 2>&1 || tool_enabled() { return 0; }
 
+version_gt() {
+    local a="${1#v}" b="${2#v}"
+    [ -n "$a" ] && [ -n "$b" ] || return 1
+    [ "$a" != "$b" ] || return 1
+    [ "$(printf '%s\n%s\n' "$a" "$b" | sort -V | tail -n 1)" = "$a" ]
+}
+
+bin_version_of() {
+    "$1" --no-banner --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true
+}
+
 resolve_rust_bin() {
     if [ -n "${GLASSGATE_BIN:-}" ] && [ -x "$GLASSGATE_BIN" ]; then
         echo "$GLASSGATE_BIN"
         return 0
     fi
-    if [ -x /usr/local/bin/glassgate ]; then
-        echo /usr/local/bin/glassgate
-        return 0
-    fi
+    local installed="${SENTINEL_INSTALLED_BIN:-/usr/local/bin/glassgate}"
     local arch
     arch="$(dpkg --print-architecture 2>/dev/null || uname -m)"
     [ "$arch" = "x86_64" ] && arch="amd64"
     [ "$arch" = "aarch64" ] && arch="arm64"
     local vendored="$SENTINEL_SRC_DIR/bin/glassgate-linux-${arch}"
+    if [ -x "$installed" ] && [ -x "$vendored" ]; then
+        local iv vv
+        iv="$(bin_version_of "$installed")"
+        vv=""
+        [ -f "$SENTINEL_SRC_DIR/bin/VERSION" ] && vv="$(tr -d '[:space:]' < "$SENTINEL_SRC_DIR/bin/VERSION")"
+        [ -n "$vv" ] || vv="$(bin_version_of "$vendored")"
+        if version_gt "$vv" "$iv"; then
+            echo "$vendored"
+            return 0
+        fi
+        echo "$installed"
+        return 0
+    fi
+    if [ -x "$installed" ]; then
+        echo "$installed"
+        return 0
+    fi
     if [ -x "$vendored" ]; then
         echo "$vendored"
         return 0
@@ -207,6 +232,55 @@ remove_ipv6_egress_guard() {
     "${ip6[@]}" -X GLASSGATE_V6 2>/dev/null || true
 }
 
+dns_lockdown_enabled() {
+    [ -f "$POLICY_FILE" ] || return 1
+    grep -Eq '^[[:space:]]*block_dns_tunneling:[[:space:]]*true([[:space:]]|$|#)' "$POLICY_FILE"
+}
+
+apply_dns_egress_guard() {
+    dns_lockdown_enabled || return 0
+    command -v iptables >/dev/null 2>&1 || return 0
+    local -a ipt=(iptables)
+    [ "$(id -u)" -ne 0 ] && ipt=(sudo iptables)
+    "${ipt[@]}" -N GLASSGATE_DNS 2>/dev/null || "${ipt[@]}" -F GLASSGATE_DNS 2>/dev/null || return 0
+    "${ipt[@]}" -A GLASSGATE_DNS -o lo -j RETURN 2>/dev/null || true
+    "${ipt[@]}" -A GLASSGATE_DNS -m mark --mark 0x1337 -j RETURN 2>/dev/null || true
+    "${ipt[@]}" -A GLASSGATE_DNS -d 127.0.0.0/8 -j RETURN 2>/dev/null || true
+    local ns
+    while read -r ns; do
+        if [[ "$ns" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            "${ipt[@]}" -A GLASSGATE_DNS -d "${ns}/32" -j RETURN 2>/dev/null || true
+        fi
+    done < <(awk '$1 == "nameserver" {print $2}' /etc/resolv.conf 2>/dev/null || true)
+    "${ipt[@]}" -A GLASSGATE_DNS -p udp --dport 53 -j REJECT --reject-with icmp-port-unreachable 2>/dev/null || true
+    "${ipt[@]}" -A GLASSGATE_DNS -p tcp --dport 53 -j REJECT --reject-with tcp-reset 2>/dev/null || true
+    "${ipt[@]}" -C OUTPUT -p udp --dport 53 -j GLASSGATE_DNS 2>/dev/null || "${ipt[@]}" -A OUTPUT -p udp --dport 53 -j GLASSGATE_DNS 2>/dev/null || true
+    "${ipt[@]}" -C OUTPUT -p tcp --dport 53 -j GLASSGATE_DNS 2>/dev/null || "${ipt[@]}" -A OUTPUT -p tcp --dport 53 -j GLASSGATE_DNS 2>/dev/null || true
+}
+
+remove_dns_egress_guard() {
+    command -v iptables >/dev/null 2>&1 || return 0
+    local -a ipt=(iptables)
+    [ "$(id -u)" -ne 0 ] && ipt=(sudo iptables)
+    while "${ipt[@]}" -D OUTPUT -p udp --dport 53 -j GLASSGATE_DNS 2>/dev/null; do :; done
+    while "${ipt[@]}" -D OUTPUT -p tcp --dport 53 -j GLASSGATE_DNS 2>/dev/null; do :; done
+    "${ipt[@]}" -F GLASSGATE_DNS 2>/dev/null || true
+    "${ipt[@]}" -X GLASSGATE_DNS 2>/dev/null || true
+}
+
+scope_nat_proxy_port_returns() {
+    # Glassgate emits unscoped `-p tcp --dport <proxy_port> -j RETURN` rules in
+    # NAT GLASSGATE, which bypass interception for external hosts on those ports.
+    # Loopback and mark 0x1337 already RETURN earlier in GLASSGATE.
+    command -v iptables >/dev/null 2>&1 || return 0
+    local -a ipt=(iptables)
+    [ "$(id -u)" -ne 0 ] && ipt=(sudo iptables)
+    local p
+    for p in "$SOCKS_PORT" "$HTTP_PORT" "$UI_PORT" "$TRANSPARENT_PORT"; do
+        while "${ipt[@]}" -t nat -D GLASSGATE -p tcp -m tcp --dport "$p" -j RETURN 2>/dev/null; do :; done
+    done
+}
+
 start_daemon() {
     if ! tool_enabled sentinel; then
         echo "[*] Sentinel disabled (INSTALL_SENTINEL=0 in .devcontainer/tools.env), skipping."
@@ -240,6 +314,8 @@ start_daemon() {
     if [ $rc -ne 0 ]; then
         return $rc
     fi
+    scope_nat_proxy_port_returns
+    apply_dns_egress_guard
     apply_ipv6_egress_guard
     local stale
     stale=$(stale_clients)
@@ -255,6 +331,7 @@ start_daemon() {
 stop_daemon() {
     echo "[*] Stopping Glassgate..."
     remove_ipv6_egress_guard
+    remove_dns_egress_guard
     run_sentinel_root stop || true
     run_sentinel_root mode off >/dev/null 2>&1 || true
     echo "[+] Glassgate stopped."
@@ -373,6 +450,9 @@ case "${1:-status}" in
         ;;
     mode|ca|cache|manifest|rollback)
         run_sentinel_root "$@"
+        ;;
+    refresh-dns-guard)
+        apply_dns_egress_guard
         ;;
     env|run)
         env GLASSGATE_CONTAINER=1 \

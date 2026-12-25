@@ -90,6 +90,14 @@ class GlassgateTests(unittest.TestCase):
         policy = (ROOT / ".devcontainer/sentinel/egress.yaml").read_text()
         self.assertIn("block_dns_tunneling: true", policy)
 
+    def test_sentinel_mitigates_dns_and_proxy_port_bypass_and_prefers_newer_vendored_bin(self):
+        wrapper = (ROOT / ".devcontainer/sentinel/sentinel.sh").read_text()
+        self.assertIn("GLASSGATE_DNS", wrapper)
+        self.assertIn("apply_dns_egress_guard", wrapper)
+        self.assertIn("remove_dns_egress_guard", wrapper)
+        self.assertIn("scope_nat_proxy_port_returns", wrapper)
+        self.assertIn("version_gt", wrapper)
+
 
 if __name__ == "__main__":
     unittest.main()
