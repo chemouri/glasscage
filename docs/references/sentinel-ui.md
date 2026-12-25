@@ -45,6 +45,8 @@ Untrusted or prompt-injected AI agents run inside the container as the `vscode` 
    - Strict `Content-Security-Policy` headers (`default-src 'self'`, `script-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'`) and safe DOM rendering (`textContent`, never raw `innerHTML` for captured payloads).
 3. **`sharkd` & filesystem isolation**:
    - Requests outside `/shared/captures/` (including `..` path traversal) are rejected with `403`.
+4. **Secret backup & restore boundary (`/var/lib/sentinel/`)**:
+   - `gcage backup-secrets` and `gcage restore-secrets` snapshot and restore `/var/lib/sentinel/` runtime & AI settings (`config.yaml`, `sentinel.env`, custom rules/dissectors/protos/templates, and custom `creds/*.json`) while strictly excluding root-only `creds/ui.token` and `creds/ca/` (`ca.key`) so they never enter host `secrets/`.
 
 ---
 

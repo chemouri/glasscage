@@ -38,7 +38,7 @@ Install these on your host machine before building the container:
 - **Python 3.9+**: runs the local Web Control Panel and container setup scripts
 - **Git**: clones the repository and handles updates
 - **Windows users**: WSL2 (recommended) or Git Bash so the launcher scripts can run
-- **Optional**: Wireshark on Linux (`sudo usermod -aG wireshark $USER`) if you want live packet streams in the Wireshark GUI
+- **Optional**: Wireshark GUI on Linux (`sudo usermod -aG wireshark $USER`) only if you want live GUI packet streams — `gcage inspect --stats`, `--stdout`, `--record [secs]`, `--file`, and `gcage sentinel stream` work without `wireshark` or `dumpcap` privileges (and `gcage inspect` falls back to live terminal streaming if Wireshark GUI isn't installed)
 
 ---
 
@@ -88,16 +88,16 @@ gcage                                # Open the offline local Web Control Panel
 After your first `gcage up`, log in to the tools you plan to use inside the container (`gcage shell`, or via the virtual desktop for GUI apps), then snapshot your credentials to the host:
 
 ```bash
-gcage backup-secrets                 # Saves logins into git-ignored host secrets/ (chmod 600)
+gcage backup-secrets                 # Saves logins + Glassgate /var/lib/sentinel config/AI env into host secrets/ (chmod 600)
 ```
 
-Future rebuilds restore those credentials automatically.
+`gcage backup-secrets` and `gcage restore-secrets` also back up and restore Glassgate's `/var/lib/sentinel/` runtime/AI configuration (`config.yaml`, `sentinel.env`, rules, dissectors, protos, templates, and custom `creds/*.json`) and merge custom AI environment variables while strictly excluding root-only `ui.token` and `ca/` (`ca.key`). Future rebuilds restore those credentials automatically.
 
 Optional host helpers:
 
 ```bash
 gcage host-port defaults             # Expose common local dev ports to the container
-sudo usermod -aG wireshark $USER     # Optional: live Wireshark capture on Linux
+sudo usermod -aG wireshark $USER     # Optional: live Wireshark GUI streaming on Linux (CLI inspect/record need no group)
 ```
 
 ---
@@ -135,9 +135,10 @@ gcage profile lean | default | full | coder | security  # Switch active toolset 
 gcage sentinel url                   # Open the Glassgate Web Inspector (:8090)
 gcage egress status | enforce | audit
 gcage egress test <host> [process]   # Check whether a process can reach a host
-gcage inspect --stdout               # Stream live decrypted HTTP/DNS traffic
+gcage inspect --stdout               # Stream live decrypted L7 traffic in terminal
 gcage inspect --stats                # Show upload/download totals by endpoint
-gcage inspect                        # Open live capture in Wireshark
+gcage inspect --record [secs]        # Record decrypted L7 PCAP via Glassgate
+gcage inspect                        # Open live Wireshark GUI (falls back to terminal stream)
 
 # Port Bridges, Repos & Skills
 gcage host-port add <port>           # Expose a host port to the container
@@ -194,7 +195,7 @@ docs/                     Architecture guides, deep references, and project site
 
 Glassgate (`INSTALL_SENTINEL=1` by default) sits transparently in front of outbound traffic from the container:
 
-- **TLS decryption**: Outbound TCP passes through the Rust `glassgate` proxy using a local container-trusted root CA (`/usr/local/share/ca-certificates/glassgate-ca.crt`). Session keys write to `shared/captures/sslkeylog.log` for Wireshark.
+- **TLS decryption**: Outbound TCP passes through the Rust `glassgate` proxy using a local container-trusted root CA (`/usr/local/share/ca-certificates/glassgate-ca.crt`). Traffic is decrypted in-process and inspected via Glassgate's authenticated REST/WebSocket API and built-in decrypted L7 PCAP Session Recorder (no `sslkeylog.log` required).
 - **Per-process allowlist**: Rules live in `/shared/egress.yaml`. Switch between `audit` (log everything) and `enforce` (block unlisted hosts per process) at any time.
 - **DNS lockdown**: Firewall rules prevent direct UDP port 53 tunneling around the proxy.
 - **Inspection views**: Open the browser UI (`gcage sentinel url`), stream live requests in the terminal (`gcage inspect --stdout`), inspect per-endpoint byte totals (`gcage inspect --stats`), or open Wireshark (`gcage inspect`).

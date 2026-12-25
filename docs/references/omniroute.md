@@ -483,5 +483,5 @@ They keep entirely separate state, credentials, logs and backups, so nothing you
 do in one affects the other. When you're ready to retire one, its integration is
 self-contained: the Dockerfile install block, the `appPort` entry, the volume
 (in **both** `devcontainer.json` and `scripts/link-folder.py`), the `startup.d`
-script, the `_secret_paths.sh` line, the `devc` subcommand and these sections.
+script, the `_secret_paths.sh` line, the `gcage` subcommand and these sections.
 

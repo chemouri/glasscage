@@ -15,6 +15,11 @@ Versioning follows [Semantic Versioning](https://semver.org/); the current relea
   `gcage update` now upgrades detached tag checkouts to the latest stable
   release tag automatically and supports explicit `--release` and `--main`
   flags while keeping `git pull --ff-only` on active branches.
+- **Refreshed `README.md`, `docs/site/`, `docs/references/`, and `metadata.json` for `v0.7.4`+ workflows.**
+  Removed stale `sslkeylog.log` and `devc` references, documented decrypted L7
+  PCAP inspection (`gcage inspect --record`) and `/var/lib/sentinel/`
+  backup/restore boundaries, and added `coder`/`security` presets to the
+  landing site and interactive panel demo.
 
 ## [0.7.4] - 2026-12-25
 
