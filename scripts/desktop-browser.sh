@@ -186,8 +186,12 @@ case "$(basename "$BIN")" in
     ;;
 esac
 
+if [ "${1:-}" = "--" ]; then
+  shift
+fi
+
 if [ $# -gt 0 ]; then
-  args+=("$@")
+  args+=(-- "$@")
 fi
 
 info "launching $BIN ${args[*]}"
