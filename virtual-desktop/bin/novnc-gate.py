@@ -851,6 +851,10 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
             desktop_mcp.handle_mcp_discovery(self, self.gate.desktop_cfg, self.gate)
             return
         if path.startswith("/cdp/") or path.startswith("/inspector/"):
+            origin = self.headers.get("Origin")
+            if origin and not self.gate.origin_allowed(origin):
+                self._send_json(403, {"error": "cross-origin request refused"})
+                return
             if not self._bearer_or_controller_ok():
                 return
             prefix = "inspector" if path.startswith("/inspector/") else "cdp"
@@ -930,6 +934,11 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
             desktop_mcp.handle_mcp_jsonrpc(self, self.gate.desktop_cfg, self.gate, raw_body)
             return
         if route.path.startswith("/cdp/") or route.path.startswith("/inspector/"):
+            origin = self.headers.get("Origin")
+            if origin and not self.gate.origin_allowed(origin):
+                self.close_connection = True
+                self._send_json(403, {"error": "cross-origin request refused"})
+                return
             if not self._bearer_or_controller_ok():
                 self.close_connection = True
                 return
@@ -942,7 +951,7 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
             raw_body = self._read_post_body(MAX_MCP_BODY)
             if raw_body is None:
                 return
-            desktop_mcp.handle_cdp_http(self, self.gate.desktop_cfg, app, subpath, route.query, prefix=prefix)
+            desktop_mcp.handle_cdp_http(self, self.gate.desktop_cfg, app, subpath, route.query, prefix=prefix, body=raw_body)
             return
         if route.path != "/control":
             self.close_connection = True
@@ -990,12 +999,19 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
     def do_PUT(self) -> None:  # noqa: N802
         route = urllib.parse.urlsplit(self.path)
         if not self.gate.host_allowed(self.headers.get("Host")):
+            self.close_connection = True
             self._send_json(403, {"error": "invalid host"})
             return
         if not route.path.startswith("/cdp/") and not route.path.startswith("/inspector/"):
             self._send_json(405, {"error": "method not allowed"})
             return
+        origin = self.headers.get("Origin")
+        if origin and not self.gate.origin_allowed(origin):
+            self.close_connection = True
+            self._send_json(403, {"error": "cross-origin request refused"})
+            return
         if not self._bearer_or_controller_ok():
+            self.close_connection = True
             return
         prefix = "inspector" if route.path.startswith("/inspector/") else "cdp"
         rest = route.path[len(f"/{prefix}/"):]
@@ -1003,7 +1019,10 @@ font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#7ee787}}</style><
         if not desktop_mcp.APP_NAME_RE.fullmatch(app):
             self._send_json(400, {"error": "invalid desktop app id"})
             return
-        desktop_mcp.handle_cdp_http(self, self.gate.desktop_cfg, app, subpath, route.query, prefix=prefix)
+        raw_body = self._read_post_body(MAX_MCP_BODY)
+        if raw_body is None:
+            return
+        desktop_mcp.handle_cdp_http(self, self.gate.desktop_cfg, app, subpath, route.query, prefix=prefix, body=raw_body)
 
     def _handle_open(self, query: dict[str, list[str]]) -> None:
         peer = self._peer()
