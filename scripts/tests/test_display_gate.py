@@ -1228,6 +1228,25 @@ class McpAndCdpTests(GatewayFixture):
         actl = (ROOT / "scripts" / "aistudio2api-ctl.sh").read_text()
         self.assertIn("rotate_log_if_large", actl)
 
+    def test_gecko_launch_rejects_flag_and_non_http_urls(self):
+        # Point desktop_browser at an existing executable so validation is reached.
+        browser = pathlib.Path(self.h.tmp.name) / "fake-browser.sh"
+        browser.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        browser.chmod(0o755)
+        prev = self.h.gate.desktop_cfg.desktop_browser
+        self.h.gate.desktop_cfg.desktop_browser = browser
+        self.addCleanup(lambda: setattr(self.h.gate.desktop_cfg, "desktop_browser", prev))
+
+        for bad in ("--fg", "--profile=/tmp/evil", "file:///etc/passwd", "javascript:alert(1)", "http://example.com\n--fg"):
+            res = gate.desktop_mcp.execute_tool(
+                self.h.gate.desktop_cfg, self.h.gate, "gecko_launch", {"url": bad}
+            )
+            self.assertTrue(res["isError"], bad)
+            self.assertIn("invalid url", res["content"][0]["text"].lower(), bad)
+
+        dbrowser = (ROOT / "scripts" / "desktop-browser.sh").read_text()
+        self.assertIn('args+=(-- "$@")', dbrowser)
+
 
 if __name__ == "__main__":
     unittest.main()
