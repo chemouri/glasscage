@@ -596,6 +596,7 @@ cmd_up() {
   devcontainer up --workspace-folder "$workspace_folder"
   sync_host_sentinel_ca "$workspace_folder"
   "$SCRIPT_DIR/forward-port.sh" sync-appport 2>/dev/null || true
+  python3 "$SCRIPT_DIR/security-runtime.py" check-drift --workspace "$workspace_folder" || true
   log_success "Devcontainer started"
 }
 
@@ -890,6 +891,7 @@ cmd_upgrade() {
   if [[ ${#skipped[@]} -gt 0 ]]; then
     log_info "Skipped (switched off in tools.env): ${skipped[*]}"
   fi
+  python3 "$SCRIPT_DIR/security-runtime.py" check-drift --workspace "$workspace_folder" || true
   if [[ ${#failed[@]} -eq 0 ]]; then
     log_success "Claude Code, multica, Antigravity, Devin CLI, Kimi Code, Grok, CLIProxyAPI, OmniRoute and AIStudio2API upgraded"
   else

@@ -3,6 +3,20 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
+## [Unreleased]
+
+### Security
+
+- **Automatic `block_dns_tunneling: true` migration for pre-`v0.4.0` `shared/egress.yaml` files.**
+  `.devcontainer/sentinel/sentinel.sh` now backfills `block_dns_tunneling: true`
+  under `mitigations:` on `start`/`restart` when the key is missing (never
+  overriding an explicit `block_dns_tunneling: false`).
+- **Automatic drift check for pre-`v0.7.3` sibling security-tool containers.**
+  Added read-only `scripts/security-runtime.py check-drift` and wired it into
+  `gcage up` and `gcage upgrade` to warn when running `gcage-sec-*` containers
+  remain attached to `bridge`, `gcage-sec-openhack-ui` lacks `range=`, or
+  `gcage-sec-router` is not running.
+
 ## [0.7.3] - 2026-12-25
 
 ### Changed

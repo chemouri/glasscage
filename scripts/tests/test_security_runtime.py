@@ -217,6 +217,50 @@ class SecurityRuntimeTests(unittest.TestCase):
                     runtime.provision()
             self.assertIn(['docker', 'rm', '-f', runtime.name], calls)
 
+    def test_check_drift_flags_unisolated_containers_missing_range_and_stopped_router(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = pathlib.Path(tmp)
+            states = {
+                'gcage-sec-strix': {
+                    'State': {'Running': True},
+                    'NetworkSettings': {'Networks': {'bridge': {}, 'gcage-sec-net': {}}},
+                    'Mounts': [],
+                },
+                'gcage-sec-openhack': {
+                    'State': {'Running': True},
+                    'NetworkSettings': {'Networks': {'gcage-sec-net': {}}},
+                    'Mounts': [],
+                },
+                'gcage-sec-openhack-ui': {
+                    'State': {'Running': True},
+                    'Config': {'Cmd': ['bash', '-c', 'exec socat TCP-LISTEN:55903,fork,reuseaddr TCP:gcage-sec-openhack:55903']},
+                },
+            }
+            with patch.object(module, '_container_state', side_effect=lambda n: states.get(n)), \
+                 patch.object(module.RouterManager, 'status', return_value={'running': False}):
+                warnings = module.check_drift(ws)
+            joined = '\n'.join(warnings)
+            self.assertIn('gcage-sec-strix', joined)
+            self.assertIn('gcage-sec-openhack-ui', joined)
+            self.assertIn('gcage-sec-router', joined)
+            self.assertNotIn('gcage-sec-openhack is attached', joined)
+
+            # Clean state -> zero warnings.
+            clean_states = {
+                'gcage-sec-openhack': {
+                    'State': {'Running': True},
+                    'NetworkSettings': {'Networks': {'gcage-sec-net': {}}},
+                    'Mounts': [],
+                },
+                'gcage-sec-openhack-ui': {
+                    'State': {'Running': True},
+                    'Config': {'Cmd': ['bash', '-c', 'exec socat TCP-LISTEN:55903,fork,reuseaddr,range=${GW}/32 TCP:gcage-sec-openhack:55903']},
+                },
+            }
+            with patch.object(module, '_container_state', side_effect=lambda n: clean_states.get(n)), \
+                 patch.object(module.RouterManager, 'status', return_value={'running': True}):
+                self.assertEqual(module.check_drift(ws), [])
+
 
 class OpenHackPluginTests(unittest.TestCase):
     def test_openhack_pin_matches_release_layout(self):

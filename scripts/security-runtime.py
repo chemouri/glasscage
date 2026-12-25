@@ -1403,10 +1403,47 @@ class Runtime:
             raise RuntimeError(f'Unknown action: {action}')
 
 
+def check_drift(workspace: pathlib.Path) -> list[str]:
+    """Read-only check for pre-hardening sibling security-tool containers."""
+    warnings: list[str] = []
+    any_running = False
+    for p in plugins().values():
+        rt = Runtime(workspace, p)
+        info = _container_state(rt.name)
+        if not info:
+            continue
+        running = bool((info.get('State') or {}).get('Running'))
+        if running:
+            any_running = True
+            net_isolated, _has_sock = rt._boundary_posture(info)
+            if not net_isolated:
+                warnings.append(
+                    f'{rt.name} is attached to bridge/host (bypassing {ROUTER_NAME}); '
+                    f're-isolate with: gcage {p["id"]} start'
+                )
+        if p.get('ui'):
+            ui_info = _container_state(rt.ui_name)
+            if ui_info and (ui_info.get('State') or {}).get('Running'):
+                cmd_joined = ' '.join((ui_info.get('Config') or {}).get('Cmd') or [])
+                if 'range=' not in cmd_joined:
+                    warnings.append(
+                        f'{rt.ui_name} relay lacks bridge-gateway range= restriction; '
+                        f'recreate with: gcage {p["id"]} start'
+                    )
+    if any_running:
+        router_st = RouterManager(workspace).status()
+        if not router_st.get('running'):
+            warnings.append(
+                f'{ROUTER_NAME} is not running while security-tool container(s) are up; '
+                f'start with: python3 scripts/security-runtime.py router start'
+            )
+    return warnings
+
+
 def main() -> int:
     raw_args = sys.argv[1:]
     if not raw_args:
-        print('Usage: security-runtime.py <tool|router> <action|args...>', file=sys.stderr)
+        print('Usage: security-runtime.py <tool|router|check-drift> <action|args...>', file=sys.stderr)
         return 1
     tool = raw_args[0]
     workspace = ROOT
@@ -1414,6 +1451,14 @@ def main() -> int:
         if a == '--workspace' and i + 1 < len(raw_args):
             workspace = pathlib.Path(raw_args[i + 1])
             break
+
+    if tool == 'check-drift':
+        if not shutil.which('docker'):
+            return 0
+        warnings = check_drift(workspace)
+        for w in warnings:
+            print(f'[security-tool] WARN: {w}', file=sys.stderr)
+        return 1 if (warnings and '--strict' in raw_args) else 0
 
     if tool == 'router':
         action = raw_args[1] if len(raw_args) > 1 else 'status'
