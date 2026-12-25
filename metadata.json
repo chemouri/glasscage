@@ -1,13 +1,13 @@
 {
   "name": "glasscage",
-  "version": "0.7.4",
+  "version": "0.7.5",
   "license": "Apache-2.0",
   "repository": "https://github.com/chemouri/glasscage",
   "description": "Isolated, transparent local devcontainer workstation for CLI tools, desktop IDEs, browsers, and local gateways.",
   "changelog": "CHANGELOG.md",
   "components": {
     "cli": {
-      "version": "0.6.3",
+      "version": "0.6.4",
       "source": "scripts/gcage, scripts/glasscage, scripts/devc (compatibility alias)",
       "description": "Host lifecycle CLI (`glasscage` / `gcage`) with bash/zsh completions, profile presets, port bridges, and secret snapshots. Lifecycle helpers adapted from trailofbits/claude-code-devcontainer (see NOTICE).",
       "upstream": "https://github.com/trailofbits/claude-code-devcontainer"
