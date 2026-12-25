@@ -1281,7 +1281,15 @@ def execute_tool(cfg: DesktopConfig, gate: Any, name: str, args: dict[str, Any])
             argv = [str(cfg.desktop_browser)]
             url = str(args.get("url") or "").strip()
             if url:
-                argv.append(url)
+                parsed = urllib.parse.urlsplit(url)
+                if (
+                    url.startswith("-")
+                    or any(ch in url for ch in ("\r", "\n", "\x00"))
+                    or parsed.scheme not in {"http", "https"}
+                    or not parsed.netloc
+                ):
+                    return _text_result(f"Invalid URL for gecko_launch: {url!r} (expected http/https URL)", is_error=True)
+                argv += ["--", url]
             subprocess.run(argv, env=env, capture_output=True, text=True, timeout=20.0, check=False)
             deadline = time.time() + 15.0
             while time.time() < deadline:
