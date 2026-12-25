@@ -237,6 +237,19 @@ SECRET_PATHS=(
   "/home/vscode/.local/share/devin/credentials.toml:devin/credentials.toml"
   "/home/vscode/.config/devin/config.json:devin/config.json"
   "/home/vscode/.local/share/devin/mcp/:devin/mcp/"
+  # Glassgate (Sentinel) root-owned runtime/AI config and custom env snapshot
+  # (/var/lib/sentinel, mode 0700/0600 root:root). ui.token and ca/ (ca.key) are
+  # strictly excluded by backup-secrets.sh, restore-secrets.sh, and post_install.py
+  # so they never enter host secrets/ (which is mounted :ro to vscode).
+  "/var/lib/sentinel/config.yaml:sentinel/config.yaml"
+  "/var/lib/sentinel/sentinel.env:sentinel/sentinel.env"
+  "/var/lib/sentinel/semantic_rules.yaml:sentinel/semantic_rules.yaml"
+  "/var/lib/sentinel/fingerprints.json:sentinel/fingerprints.json"
+  "/var/lib/sentinel/dissector_rules.json:sentinel/dissector_rules.json"
+  "/var/lib/sentinel/dissectors/:sentinel/dissectors/"
+  "/var/lib/sentinel/protos/:sentinel/protos/"
+  "/var/lib/sentinel/templates/:sentinel/templates/"
+  "/var/lib/sentinel/creds/:sentinel/creds/"
 )
 
 # Relative path exclusions applied to recursive directory entries in

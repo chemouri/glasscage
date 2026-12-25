@@ -459,6 +459,58 @@ def _newest_mtime(path: Path) -> float:
     return newest
 
 
+def _is_sentinel_root_path(container_path: str) -> bool:
+    norm = container_path.rstrip("/")
+    return norm == "/var/lib/sentinel" or norm.startswith("/var/lib/sentinel/")
+
+
+def _is_forbidden_sentinel_cred(rel_file: Path) -> bool:
+    posix = rel_file.as_posix().lstrip("./")
+    return posix == "ui.token" or posix == "ca" or posix.startswith("ca/") or "/ca/" in f"/{posix}"
+
+
+def _sudo_path_exists(path: Path) -> bool:
+    res = subprocess.run(["sudo", "test", "-e", str(path)], capture_output=True, check=False)
+    return res.returncode == 0
+
+
+def _sudo_dir_has_files(dest_dir: Path) -> bool:
+    res = subprocess.run(
+        ["sudo", "sh", "-c", 'test -d "$1" && [ -n "$(find "$1" -type f -print -quit 2>/dev/null)" ]', "sh", str(dest_dir)],
+        capture_output=True,
+        check=False,
+    )
+    return res.returncode == 0
+
+
+def _sudo_restore_sentinel_file(src: Path, dest: Path) -> bool:
+    if _sudo_path_exists(dest):
+        return False
+    dest_str = str(dest)
+    is_secret = (
+        dest_str in ("/var/lib/sentinel/config.yaml", "/var/lib/sentinel/sentinel.env")
+        or dest_str.startswith("/var/lib/sentinel/creds/")
+    )
+    mode = "600" if is_secret else "644"
+    script = (
+        'mkdir -p /var/lib/sentinel "$(dirname "$1")" && '
+        'chmod 700 /var/lib/sentinel && '
+        'case "$1" in /var/lib/sentinel/creds/*) chmod 700 /var/lib/sentinel/creds ;; esac && '
+        'install -o 0 -g 0 -m "$2" "$3" "$1"'
+    )
+    res = subprocess.run(
+        ["sudo", "sh", "-c", script, "sh", dest_str, mode, str(src)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode == 0:
+        print(f"[post_install] Restored {dest}", file=sys.stderr)
+        return True
+    print(f"[post_install] Warning: failed to restore {dest}: {res.stderr.strip()}", file=sys.stderr)
+    return False
+
+
 def _dir_already_initialized(rel: str, dest_dir: Path, env_before: bool) -> bool:
     """True when a directory's persistent volume already holds live state.
 
@@ -466,6 +518,8 @@ def _dir_already_initialized(rel: str, dest_dir: Path, env_before: bool) -> bool
     /secrets/ into an already-initialized gateway/agent directory would
     resurrect tokens the user deliberately deleted in the live container.
     """
+    if _is_sentinel_root_path(str(dest_dir)):
+        return _sudo_dir_has_files(dest_dir)
     if dest_dir.is_dir():
         for f in dest_dir.rglob("*"):
             if f.is_file():
@@ -506,6 +560,7 @@ def setup_restored_credentials():
     # _dir_already_initialized): must be taken before any restore happens.
     a2a_env_before = Path("/home/vscode/.aistudio2api/.env").is_file()
     for container_path, rel in pairs:
+        is_sentinel = _is_sentinel_root_path(container_path)
         if container_path.endswith("/"):
             # Directory entry (e.g. the CLIProxyAPI gateway state): only seed
             # fresh/empty volumes so rebuilds never resurrect deleted tokens.
@@ -532,12 +587,20 @@ def setup_restored_credentials():
                 rel_file = f.relative_to(src_dir)
                 if _is_secret_excluded(rel_file, excluded_dirs, excluded_suffixes):
                     continue
+                if container_path.rstrip("/") == "/var/lib/sentinel/creds" and _is_forbidden_sentinel_cred(rel_file):
+                    continue
                 if skip_cliproxy_root and len(rel_file.parts) == 1 and (
                     rel_file.name in ("config.yaml", ".management-key", ".api-key")
                     or rel_file.suffix == ".json"
                 ):
                     continue
                 dest_file = dest_dir / rel_file
+                if is_sentinel:
+                    if _sudo_restore_sentinel_file(f, dest_file):
+                        restored += 1
+                    else:
+                        kept += 1
+                    continue
                 if dest_file.exists():
                     kept += 1
                     continue
@@ -551,6 +614,12 @@ def setup_restored_credentials():
         src = secrets_root / rel
         dest = Path(container_path)
         if not src.exists():
+            continue
+        if is_sentinel:
+            if _sudo_restore_sentinel_file(src, dest):
+                restored += 1
+            else:
+                kept += 1
             continue
         if dest.exists():
             kept += 1

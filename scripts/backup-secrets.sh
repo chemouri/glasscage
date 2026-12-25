@@ -22,7 +22,16 @@ if [ -z "$CONTAINER" ]; then
 fi
 echo "[*] Using container: $CONTAINER"
 
-mkdir -p "$SECRETS_DIR"/{claude,multica,antigravity,cliproxy,omniroute,aistudio2api,geminiweb,kimi,grok,kiro,vibe,cursor,trae-ide,openwork,qoder-cli,qoder-ide,t3-code,strix,decepticon,openhack,vpn,devin}
+mkdir -p "$SECRETS_DIR"/{claude,multica,antigravity,cliproxy,omniroute,aistudio2api,geminiweb,kimi,grok,kiro,vibe,cursor,trae-ide,openwork,qoder-cli,qoder-ide,t3-code,strix,decepticon,openhack,vpn,devin,sentinel}
+
+docker_exec_for_path() {
+  local p="$1"; shift
+  if [[ "$p" == /var/lib/sentinel || "$p" == /var/lib/sentinel/* ]]; then
+    docker exec -u 0 "$CONTAINER" "$@"
+  else
+    docker exec "$CONTAINER" "$@"
+  fi
+}
 
 STAGE_DIRS=()
 cleanup_stages() {
@@ -87,7 +96,7 @@ snapshot_sqlite() {
     rel="${db#"$cdir"/}"
     is_secret_excluded "$rel" && continue
     snapshot_sqlite_file "$db" "$hdir/$rel" "$rel"
-  done < <(docker exec "$CONTAINER" find "$cdir" -type f \( \
+  done < <(docker_exec_for_path "$cdir" find "$cdir" -type f \( \
     -name '*.sqlite' -o -name '*.sqlite3' -o -name '*.vscdb' -o -name '*.db' -o -name 'Cookies' \
     \) -print0 2>/dev/null)
 }
@@ -136,12 +145,16 @@ for pair in "${SECRET_PATHS[@]}"; do
     # non-empty so removed files (e.g. deleted CLIProxyAPI OAuth tokens) are
     # pruned from secrets/ instead of resurrecting on the next rebuild, while
     # an empty/unmounted container directory never wipes an existing backup.
-    if docker exec "$CONTAINER" test -d "${container_path%/}" 2>/dev/null; then
+    if docker_exec_for_path "$container_path" test -d "${container_path%/}" 2>/dev/null; then
       dest_dir="$SECRETS_DIR/${rel_path%/}"
       stage_dir="$(mktemp -d "$SECRETS_DIR/.stage.XXXXXX")"
       chmod 700 "$stage_dir"
       STAGE_DIRS+=("$stage_dir")
       if docker cp "$CONTAINER:${container_path%/}/." "$stage_dir" 2>/dev/null; then
+        # Never expose root-only ui.token or ca/ (ca.key) into host secrets/.
+        if [ "${container_path%/}" = "/var/lib/sentinel/creds" ]; then
+          rm -rf "$stage_dir/ui.token" "$stage_dir/ca"
+        fi
         prune_excluded_secrets "$stage_dir"
         snapshot_sqlite "${container_path%/}" "$stage_dir"
         if [ -n "$(find "$stage_dir" -type f -print -quit 2>/dev/null)" ]; then
@@ -165,7 +178,7 @@ for pair in "${SECRET_PATHS[@]}"; do
         rm -rf "$stage_dir"
       fi
     fi
-  elif docker exec "$CONTAINER" test -f "$container_path" 2>/dev/null; then
+  elif docker_exec_for_path "$container_path" test -f "$container_path" 2>/dev/null; then
     mkdir -p "$(dirname "$SECRETS_DIR/$rel_path")"
     docker cp "$CONTAINER:$container_path" "$SECRETS_DIR/$rel_path" && echo "  synced $rel_path"
     case "$(basename "$container_path")" in
@@ -175,6 +188,15 @@ for pair in "${SECRET_PATHS[@]}"; do
     synced=$((synced + 1))
   fi
 done
+
+# Snapshot Glassgate custom AI / runtime env vars into secrets/sentinel/sentinel.env
+if [ -f "$REPO_ROOT/scripts/sentinel-env-sync.py" ]; then
+  env_sync_out="$(python3 "$REPO_ROOT/scripts/sentinel-env-sync.py" snapshot --container "$CONTAINER" --secrets-dir "$SECRETS_DIR" 2>&1 || true)"
+  if [ -n "$env_sync_out" ]; then
+    printf '%s\n' "$env_sync_out"
+    synced=$((synced + 1))
+  fi
+fi
 
 chmod -R go-rwX "$SECRETS_DIR"
 echo "[+] Done. secrets/ refreshed from $CONTAINER ($synced file(s))."
