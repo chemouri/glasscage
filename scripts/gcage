@@ -1780,8 +1780,9 @@ install_completion() {
     done < <(brand_cli_names)
     # Fall back to an rc source line only if bash-completion isn't installed,
     # since without it nothing reads that directory.
-    if [[ ! -r /usr/share/bash-completion/bash_completion ]]; then
-      add_rc_block "$HOME/.bashrc" "source \"$SCRIPT_DIR/gcage-completion.bash\""
+    local sys_bash_completion="${GCAGE_BASH_COMPLETION_SYSTEM:-/usr/share/bash-completion/bash_completion}"
+    if [[ ! -r "$sys_bash_completion" ]]; then
+      add_rc_block "$HOME/.bashrc" "[[ -r \"$SCRIPT_DIR/gcage-completion.bash\" ]] && source \"$SCRIPT_DIR/gcage-completion.bash\" || true"
       installed+=("bash: sourced from ~/.bashrc (bash-completion not installed)")
     fi
   fi

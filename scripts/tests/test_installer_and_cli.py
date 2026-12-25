@@ -43,16 +43,49 @@ class InstallerAndCliTests(unittest.TestCase):
                 if src:
                     os.symlink(src, fake_bin / tool)
 
+            # Clone into a scratch repo with an explicit `main` branch at HEAD so
+            # this test works even when ROOT is a detached tag checkout (GC-07).
+            src_repo = tmp_path / "src-repo"
+            subprocess.run(
+                ["git", "clone", "--no-checkout", str(ROOT), str(src_repo)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(src_repo), "checkout", "-B", "main"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            # Sync working-tree installer/CLI scripts into the scratch repo so
+            # pre-commit test runs exercise uncommitted edits too.
+            for rel in ("install.sh", "scripts/gcage"):
+                shutil.copy2(ROOT / rel, src_repo / rel)
+            status = subprocess.check_output(
+                ["git", "-C", str(src_repo), "status", "--porcelain"],
+                text=True,
+            ).strip()
+            if status:
+                subprocess.run(
+                    [
+                        "git", "-C", str(src_repo),
+                        "-c", "user.name=test", "-c", "user.email=test@example.com",
+                        "commit", "-am", "sync working tree for test",
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+
             env = {
                 "HOME": str(home),
                 "PATH": str(fake_bin),
                 "TERM": "dumb",
+                "GCAGE_BASH_COMPLETION_SYSTEM": str(tmp_path / "no-system-bash-completion"),
             }
-            branch = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "--abbrev-ref", "HEAD"], text=True).strip()
-            if branch == "HEAD":
-                branch = "main"
             res = subprocess.run(
-                ["bash", str(ROOT / "install.sh"), "--repo", str(ROOT), "--ref", branch, "--no-deps"],
+                ["bash", str(ROOT / "install.sh"), "--repo", str(src_repo), "--ref", "main", "--no-deps"],
                 env=env,
                 capture_output=True,
                 text=True,
@@ -72,6 +105,26 @@ class InstallerAndCliTests(unittest.TestCase):
             self.assertLess(idx_docker, idx_lean)
             self.assertLess(idx_lean, idx_up)
             self.assertLess(idx_up, idx_panel)
+
+            # GC-06: ~/.bashrc completion block must guard source with readability check
+            # so removing ~/.local/share/glasscage produces zero shell startup errors.
+            bashrc = home / ".bashrc"
+            self.assertTrue(bashrc.is_file(), "expected ~/.bashrc completion fallback to be written")
+            bashrc_text = bashrc.read_text(encoding="utf-8")
+            installed_dir = home / ".local" / "share" / "glasscage"
+            comp_path = installed_dir / "scripts" / "gcage-completion.bash"
+            self.assertIn("# >>> gcage completion >>>", bashrc_text)
+            self.assertIn(f'[[ -r "{comp_path}" ]] && source "{comp_path}"', bashrc_text)
+            shutil.rmtree(installed_dir)
+            shell_check = subprocess.run(
+                ["bash", "-c", f'source "{bashrc}"'],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(shell_check.returncode, 0, shell_check.stderr)
+            self.assertEqual(shell_check.stderr, "")
 
     def test_gcage_workspace_autodiscovery_and_ordering(self):
         with tempfile.TemporaryDirectory() as tmp:
