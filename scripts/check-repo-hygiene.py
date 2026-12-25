@@ -40,21 +40,39 @@ def main() -> int:
         if re.search(r"target=/links/", dc_text):
             errors.append(".devcontainer/devcontainer.json contains a hardcoded target=/links/ personal bind mount")
 
-    # 2. No tracked secrets / captures / local overrides
+    # 2. No tracked secrets / captures / local overrides / private QA reports
     forbidden_prefixes = (
         "secrets/",
         "links/",
         "shared/captures/",
         "shared/logs/",
+        "docs/qa/",
+        "qa-report/",
+        ".agents/",
     )
     forbidden_exact = {
         ".devcontainer/brand.local.env",
         ".devcontainer/tools.local.env",
         ".devcontainer/claude-version",
+        "AGENTS.local.md",
+        "CLAUDE.local.md",
     }
     for f in git_tracked_files():
-        if any(f.startswith(p) for p in forbidden_prefixes) or f in forbidden_exact:
+        if (
+            any(f.startswith(p) for p in forbidden_prefixes)
+            or f in forbidden_exact
+            or f.endswith(".local.env")
+            or f.endswith(".local.md")
+            or re.match(r"(?:^|/)pi-session-.*\.html$", f)
+        ):
             errors.append(f"Forbidden host-specific/sensitive file is tracked in git: {f}")
+
+    gitignore_path = ROOT / ".gitignore"
+    if gitignore_path.is_file():
+        gi_lines = {ln.strip() for ln in gitignore_path.read_text(encoding="utf-8").splitlines()}
+        for required in (".agents/", "docs/qa/", "secrets/", "links/", "shared/captures/", "shared/logs/"):
+            if required not in gi_lines:
+                errors.append(f".gitignore is missing required hard-ignore entry: {required}")
 
     # 3. Verify docs/site/ offline integrity (including panel-demo)
     site_dir = ROOT / "docs" / "site"

@@ -44,13 +44,19 @@ shared/dissector_rules.json
 .devcontainer/brand.local.env
 .devcontainer/tools.local.env
 
-# Local host artifacts
+# Local host artifacts & private audit/QA outputs (never commit)
+.agents/
 .claude/
 *.local
+*.local.env
+AGENTS.local.md
+CLAUDE.local.md
+pi-session-*.html
 .DS_Store
 __pycache__/
 *.pyc
 
+docs/qa/
 qa-report/
 tmp/
 

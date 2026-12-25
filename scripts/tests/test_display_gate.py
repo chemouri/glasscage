@@ -1246,6 +1246,10 @@ class McpAndCdpTests(GatewayFixture):
 
         dbrowser = (ROOT / "scripts" / "desktop-browser.sh").read_text()
         self.assertIn('args+=(-- "$@")', dbrowser)
+        self.assertLess(
+            dbrowser.index('if [ "${1:-}" = "--" ]; then'),
+            dbrowser.index('args+=(--new-window)'),
+        )
 
     def test_gate_stats_updates_are_locked(self):
         threads = []
