@@ -224,6 +224,9 @@ SECRET_PATHS=(
   # backup/openhack-home.tgz (owned by the host user) - that archive IS the login
   # and the findings, so it is what rides along into secrets/.
   "/scratchpad/security-tools/openhack/backup/:openhack/backup/"
+  # REA (rea-agents). Persist user provider config JSON only (never /opt/hopper,
+  # /opt/npm-global, /opt/rea-pwntools, or ~/.cache/rea).
+  "/home/vscode/.config/rea/:rea/config/"
   # RiseupVPN. prefs is the one thing that is genuinely yours - chosen country,
   # autostart, kill switch. The client certificate is anonymous, short-lived
   # (~5 weeks) and re-fetchable from the provider without any credential, so it

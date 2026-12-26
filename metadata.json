@@ -1,36 +1,36 @@
 {
   "name": "glasscage",
-  "version": "0.7.6",
+  "version": "0.7.7",
   "license": "Apache-2.0",
   "repository": "https://github.com/chemouri/glasscage",
   "description": "Isolated, transparent local devcontainer workstation for CLI tools, desktop IDEs, browsers, and local gateways.",
   "changelog": "CHANGELOG.md",
   "components": {
     "cli": {
-      "version": "0.6.4",
+      "version": "0.6.5",
       "source": "scripts/gcage, scripts/glasscage, scripts/devc (compatibility alias)",
       "description": "Host lifecycle CLI (`glasscage` / `gcage`) with bash/zsh completions, profile presets, port bridges, and secret snapshots. Lifecycle helpers adapted from trailofbits/claude-code-devcontainer (see NOTICE).",
       "upstream": "https://github.com/trailofbits/claude-code-devcontainer"
     },
     "control-panel": {
-      "version": "1.2.2",
+      "version": "1.2.3",
       "source": "control-panel/",
       "runs_from": "Host, via `gcage` or `gcage panel`",
       "description": "100% offline local Web Control Panel bound strictly to 127.0.0.1 with Host/Origin/CSRF protection, HMAC-SHA3-256 session cookies, optional PQ Hybrid TLS 1.3 (`--tls`, X25519MLKEM768), strict CSP, and allowlisted actions only."
     },
     "sentinel": {
       "version": "0.5.5",
-      "source": ".devcontainer/sentinel/",
+      "source": ".devcontainer/sentinel/bin/, .devcontainer/sentinel/sentinel.sh, .devcontainer/sentinel/bypass.js, .devcontainer/sentinel/rewrites.yaml",
       "runs_from": ".devcontainer/sentinel/ (read-only mount)",
       "description": "Transparent TLS inspection proxy, global and per-process egress allowlists (`/shared/egress.yaml`), DNS lockdown, QUIC/IPv6 bypass prevention, Match & Act (`/shared/rewrites.yaml`: replace, block, local HTTP responses, sinkhole), loadable protocol plugins, PCAP recording, and offline Web UI on 127.0.0.1:8090."
     },
     "egress": {
-      "version": "0.3.1",
+      "version": "0.3.2",
       "source": "scripts/egress-ctl.sh, .devcontainer/sentinel/egress.yaml",
       "description": "CLI interface (`gcage egress`) for toggling enforce/audit mode, inspecting violations, and dry-run testing domains against `/shared/egress.yaml`."
     },
     "display": {
-      "version": "0.7.2",
+      "version": "0.7.3",
       "source": "virtual-desktop/, scripts/display-ctl.sh, scripts/desktop-browser.sh",
       "runs_from": "startup.d/10-display.sh; standalone via virtual-desktop/docker-compose.yml",
       "description": "Portable virtual X11 desktop on DISPLAY=:99 (TigerVNC + dynamic XRandR resize + authenticated noVNC gateway on 127.0.0.1:7900, 0600 Unix-socket RFB, one resize owner, Xvfb fallback) with Openbox, tint2 dock, clipboard bridge, screenshot/MP4 recording, and CLI input helpers (`gcage display`)."

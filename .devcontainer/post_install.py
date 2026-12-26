@@ -875,6 +875,56 @@ def setup_skills():
         )
 
 
+def setup_pkexec_shim():
+    """Install the non-SUID pkexec(1) compatibility shim if missing or outdated.
+
+    Keeps existing containers (built before Dockerfile added the shim) working
+    without requiring a full image rebuild. Uses dpkg-divert so a later
+    `apt-get install pkexec` cannot clobber /usr/bin/pkexec.
+    """
+    src = Path("/workspace/.devcontainer/bin/pkexec-shim.sh")
+    if not src.is_file():
+        return
+
+    dest = Path("/usr/local/bin/pkexec")
+    usr_bin = Path("/usr/bin/pkexec")
+    try:
+        needs_copy = not dest.is_file() or dest.read_bytes() != src.read_bytes()
+    except OSError:
+        needs_copy = True
+
+    if needs_copy:
+        res = subprocess.run(
+            ["sudo", "-n", "install", "-D", "-m", "0755", str(src), str(dest)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode != 0:
+            print(f"[post_install] Warning: failed to install {dest}: {res.stderr.strip()}", file=sys.stderr)
+            return
+        print(f"[post_install] Installed non-SUID pkexec shim -> {dest}", file=sys.stderr)
+
+    needs_link = not usr_bin.is_symlink() or os.readlink(usr_bin) != str(dest)
+    if needs_link:
+        subprocess.run(
+            ["sudo", "-n", "dpkg-divert", "--local", "--rename", "--add", str(usr_bin)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        res = subprocess.run(
+            ["sudo", "-n", "ln", "-sfn", str(dest), str(usr_bin)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode == 0:
+            print(f"[post_install] Linked {usr_bin} -> {dest}", file=sys.stderr)
+        else:
+            print(f"[post_install] Warning: failed to link {usr_bin}: {res.stderr.strip()}", file=sys.stderr)
+
+
 def main():
     """Run all post-install configuration."""
     print("[post_install] Starting post-install configuration...", file=sys.stderr)
@@ -886,6 +936,7 @@ def main():
     fix_directory_ownership()
     setup_global_gitignore()
     setup_restored_credentials()
+    setup_pkexec_shim()
     setup_sentinel()
     setup_skills()
 

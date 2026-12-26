@@ -42,6 +42,7 @@ TOOL_DEFS: list[dict[str, Any]] = [
     {"id": "strix", "key": "INSTALL_STRIX", "label": "Strix", "category": "security", "desc": "AI pentest agent (profile: security)", "bin": "strix"},
     {"id": "decepticon", "key": "INSTALL_DECEPTION", "label": "Decepticon", "category": "security", "desc": "Red-team agent (profile: security)", "bin": "decepticon"},
     {"id": "openhack", "key": "INSTALL_OPENHACK", "label": "OpenHack", "category": "security", "desc": "AI source scanner + pentest harness, web dashboard (profile: security)", "bin": "openhack"},
+    {"id": "rea", "key": "INSTALL_REA", "label": "REA", "category": "security", "desc": "Reverse-engineering MCP/CLI + Hopper demo + pwntools (profile: security)", "bin": "rea"},
     {"id": "sentinel", "key": "INSTALL_SENTINEL", "label": "Glassgate", "category": "security", "desc": "Pure-Rust L7 MITM proxy, policy guard & WebUI (:8090)", "bin": "glassgate", "port": 8090},
 ]
 
@@ -640,6 +641,7 @@ bin_checks = {
     "strix": bool(shutil.which("strix")),
     "decepticon": bool(shutil.which("decepticon")),
     "openhack": bool(shutil.which("openhack")),
+    "rea": bool(shutil.which("rea")) or pathlib.Path("/opt/npm-global/bin/rea").exists(),
     "sentinel": sentinel_installed,
 }
 

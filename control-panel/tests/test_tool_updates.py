@@ -56,3 +56,16 @@ class ToolUpdateTests(unittest.TestCase):
             self.action.control_service({'service': 'desktop:qoder-ide', 'action': 'start'})
         self.assertEqual(error.exception.status, 409)
         self.jobs.start_job.assert_not_called()
+
+    def test_rea_update_is_fixed_argv_and_registered(self):
+        from backend.versions import RELEASES, PROBE, UI_UPDATE_TOOLS
+        self.assertIn('rea', UI_UPDATE_TOOLS)
+        self.assertEqual(RELEASES.get('rea'), ('npm', 'rea-agents'))
+        self.assertIn("'rea':['rea','--version']", PROBE)
+        self.assertIn('/opt/npm-global/lib/node_modules/rea-agents/package.json', PROBE)
+        self.collector.get_tools.return_value = {'tools': [{'id': 'rea', 'configured': True, 'installed': True}]}
+        res = self.action.update_tool({'tool': 'rea', 'confirm': True})
+        self.assertTrue(res['ok'])
+        args = self.jobs.start_job.call_args.args
+        self.assertEqual(args[2], [str(pathlib.Path(self.tmp.name).resolve() / 'scripts/gcage'), 'rea', 'update'])
+        self.assertTrue(args[1].startswith('Update: rea'))

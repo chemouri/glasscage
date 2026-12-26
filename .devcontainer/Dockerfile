@@ -769,6 +769,7 @@ RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
   hicolor-icon-theme \
   x11-xserver-utils \
   x11-utils \
+  xauth \
   xdg-utils \
   desktop-file-utils \
   tint2 \
@@ -837,6 +838,45 @@ COPY --chown=vscode:vscode .devcontainer/.zshrc /home/vscode/.zshrc.custom
 
 # Append custom zshrc to the main one
 RUN echo 'source ~/.zshrc.custom' >> /home/vscode/.zshrc
+
+# Non-SUID pkexec(1) compatibility shim for headless containers without systemd/polkitd.
+# Bridges tools that hardcode `pkexec` (e.g. REA/Hopper, GUI installers) to passwordless
+# sudo and runs `apt-get update` first when APT lists are empty. Using dpkg-divert keeps
+# /usr/bin/pkexec pointing at the shim even if a package later installs real polkit pkexec.
+USER root
+COPY .devcontainer/bin/pkexec-shim.sh /usr/local/bin/pkexec
+RUN chmod 0755 /usr/local/bin/pkexec && \
+  if [ ! -L /usr/bin/pkexec ] || [ "$(readlink /usr/bin/pkexec)" != "/usr/local/bin/pkexec" ]; then \
+    dpkg-divert --local --rename --add /usr/bin/pkexec; \
+    ln -sfn /usr/local/bin/pkexec /usr/bin/pkexec; \
+  fi
+USER vscode
+
+# REA (rea-agents): opt-in reverse-engineering MCP/CLI (profile: security).
+# Installs globally into /opt/npm-global (outside $HOME so uid-remap chown never
+# duplicates it), adds the pinned pwntools venv at /opt/rea-pwntools, and on
+# amd64 installs Hopper demo (~70 MB) via the pkexec shim above. Ghidra+JDK 25
+# and JADX stay on-demand (`gcage rea provider-install ghidra|jadx`).
+ARG INSTALL_REA=0
+ARG REA_VERSION=""
+RUN if [ "${INSTALL_REA:-0}" = 1 ]; then \
+    set -euo pipefail; \
+    eval "$(fnm env)"; \
+    npm install -g --no-audit --no-fund "rea-agents@${REA_VERSION:-latest}"; \
+    npm cache clean --force; \
+    sudo -n mkdir -p /opt/rea-pwntools && sudo -n chown -R vscode:vscode /opt/rea-pwntools; \
+    uv venv --python 3.13 /opt/rea-pwntools; \
+    uv pip install --no-cache --python /opt/rea-pwntools/bin/python \
+      "pwntools==4.15.0" "pyelftools==0.33" "unicorn==2.1.2"; \
+    rea config --set "REA_PWNTOOLS_PYTHON=/opt/rea-pwntools/bin/python"; \
+    ARCH="$(dpkg --print-architecture)"; \
+    if [ "$ARCH" = "amd64" ]; then \
+      rea setup --yes --install-hopper --all-detected || echo "WARN: Hopper setup skipped/failed"; \
+    else \
+      echo "INFO: Hopper .deb is amd64-only (arch=${ARCH}); use 'gcage rea provider-install ghidra' on demand"; \
+    fi; \
+    rea --version; \
+  else echo "INSTALL_REA=0: skipping REA"; fi
 
 # Copy post_install script
 COPY --chown=vscode:vscode .devcontainer/post_install.py /opt/post_install.py

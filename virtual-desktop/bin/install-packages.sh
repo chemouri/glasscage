@@ -27,6 +27,7 @@ apt-get install -y --no-install-recommends \
   wmctrl \
   x11-xserver-utils \
   x11-utils \
+  xauth \
   xclip \
   autocutsel \
   ffmpeg \

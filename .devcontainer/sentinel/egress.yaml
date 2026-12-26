@@ -552,3 +552,22 @@ services:
     blocked_paths:
       - ".*/exa\\.product_analytics_pb.*"
       - ".*/exa\\.telemetry.*"
+
+  - name: "rea"
+    enabled: true
+    description: "REA (rea-agents) reverse-engineering MCP/CLI and Hopper Disassembler fail-closed egress policy (allows npm/Hopper/on-demand provider release hosts only)"
+    match:
+      processes:
+        - "rea"
+        - "Hopper"
+    allowed_domains:
+      - "registry.npmjs.org"
+      - "www.hopperapp.com"
+      - "api.github.com"
+      - "github.com"
+      - "objects.githubusercontent.com"
+      - "release-assets.githubusercontent.com"
+      - "api.adoptium.net"
+      - "pypi.org"
+      - "files.pythonhosted.org"
+    blocked_domains: []

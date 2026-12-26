@@ -71,6 +71,8 @@
       "INSTALL_STRIX": "${localEnv:INSTALL_STRIX:1}",
       "INSTALL_DECEPTION": "${localEnv:INSTALL_DECEPTION:1}",
       "INSTALL_OPENHACK": "${localEnv:INSTALL_OPENHACK:1}",
+      "INSTALL_REA": "${localEnv:INSTALL_REA:0}",
+      "REA_VERSION": "${localEnv:REA_VERSION:}",
       "INSTALL_SENTINEL": "${localEnv:INSTALL_SENTINEL:1}"
     }
   },
