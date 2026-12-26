@@ -63,6 +63,25 @@ gcage openhack url      # dashboard on a probed free loopback port
 gcage openhack doctor
 ```
 
+## REA (`rea`) — Reverse Engineer Anything (`rea-agents`)
+
+Local CLI and MCP server (~288 tools) for reverse engineering binaries,
+Electron/JS apps, APKs, WASM, and firmware. **Opt-in** (`INSTALL_REA=0` by
+default, enabled by `gcage profile security` and excluded from `default`).
+Unlike the operator-container tools above, REA runs inside the devcontainer
+under a fail-closed Glassgate egress rule (`rea` + `Hopper`).
+Full guide: [rea.md](rea.md).
+
+```bash
+gcage rea status
+gcage rea providers
+gcage rea update                        # Global npm update + MCP refresh + doctor
+gcage rea provider-install ghidra       # Opt-in on demand (also: jadx, pwntools, hopper)
+```
+
+Hopper demo (`amd64` only, ~70 MB) and the pinned `pwntools` venv (~176 MB)
+ship with `INSTALL_REA=1`; Ghidra 12.x + JDK 25 and JADX stay on demand.
+
 ## Privacy
 
 The container-wide telemetry opt-outs in `containerEnv`

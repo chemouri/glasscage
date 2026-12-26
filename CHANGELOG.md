@@ -3,6 +3,20 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
+## [0.7.7] - 2026-12-26
+
+### Added
+
+- **Non-SUID `pkexec(1)` compatibility shim (`.devcontainer/bin/pkexec-shim.sh`)** installed at `/usr/local/bin/pkexec` (`0755`) and symlinked at `/usr/bin/pkexec` via `dpkg-divert` (wired in both `.devcontainer/Dockerfile` and `.devcontainer/post_install.py`). Lets Linux installers that hardcode `pkexec` (such as `npx rea-agents@latest setup` / Hopper) work out of the box inside headless containers without systemd/`polkitd` by delegating to `sudo -n` (hopping through root for `(root) NOPASSWD: ALL` sudoers rules when `--user` is specified), preserving `PKEXEC_UID` and exact exit codes (returning `127` on auth/option errors), and running `apt-get update` first only when `apt-get`/`apt install` requests repo packages with empty `/var/lib/apt/lists`.
+- **Explicit `xauth` package** in `.devcontainer/Dockerfile` and `virtual-desktop/bin/install-packages.sh` so X11 desktop installers never rely on transitive dependencies.
+- **Opt-in `rea` (`rea-agents`) integration in the `security` profile** (`INSTALL_REA=0` default in `.devcontainer/tools.env`, included in `.devcontainer/profiles/security.json` and excluded from `default.json`): global `/opt/npm-global` install, pinned `/opt/rea-pwntools` Python 3.13 venv (`pwntools==4.15.0`, `pyelftools==0.33`, `unicorn==2.1.2`), Hopper demo on `amd64`, on-demand `provider-install` for Ghidra 12.x + Temurin JDK 25 / JADX 0.8.0 (SHA-256 verified) / IDA / Kuna, `scripts/rea-ctl.sh`, `startup.d/44-rea.sh`, fail-closed `rea` rule in `.devcontainer/sentinel/egress.yaml`, `~/.config/rea/` persistence in `scripts/_secret_paths.sh` and `scripts/backup-secrets.sh`, `gcage rea` CLI + `gcage upgrade` wiring, Control Panel version check & update job (`collectors.py` / `versions.py`), and `docs/references/rea.md`.
+- **X11 display inventory & orphan reaper (`gcage display list` / `gcage display clean-orphans [--dry-run]`)** in `virtual-desktop/bin/display-ctl.sh` to detect and safely reap idle orphaned non-`:99` `Xvfb` processes (PPID 1, zero X clients) and stale sockets while leaving `:99` untouched.
+
+### Changed
+
+- **Updated `README.md`, `docs/references/security-agents.md`, and `docs/site/`** (landing page + interactive Control Panel demo) to document REA in the `security` profile, on-demand provider provisioning, Control Panel status/update checks, and `gcage display list | clean-orphans`.
+- **Scoped `sentinel.source` in `metadata.json`** to the Glassgate runtime files (`.devcontainer/sentinel/bin/`, `sentinel.sh`, `bypass.js`, `rewrites.yaml`) so policy edits in `.devcontainer/sentinel/egress.yaml` track cleanly under the `egress` component without bumping the vendored Glassgate version.
+
 ## [0.7.6] - 2026-12-26
 
 ### Changed

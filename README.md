@@ -124,12 +124,18 @@ gcage exec <cmd>                     # Run a single command inside the container
 gcage display url                    # Tokenized noVNC desktop link (:7900, auth)
 gcage display token [--rotate]       # Capability token for agents/automation
 gcage display status                 # TigerVNC + noVNC gateway health
+gcage display list | clean-orphans   # Inspect displays and reap idle orphan Xvfb servers
 gcage display screenshot             # Capture a PNG of the virtual desktop
 gcage desktop list                   # List registered desktop GUI apps
 gcage desktop <app> start | status   # Control a GUI app on display :99
 
 # Profiles
 gcage profile lean | default | full | coder | security  # Switch active toolset preset in tools.env
+
+# Security Profile: REA (opt-in)
+gcage rea status | providers         # Check REA + Hopper/pwntools/Ghidra/JADX health
+gcage rea update                     # Upgrade rea-agents globally and refresh MCP configs
+gcage rea provider-install <name>    # Provision pwntools|hopper|ghidra|jadx on demand
 
 # Network Transparency & Egress Guard
 gcage sentinel url                   # Open the Glassgate Web Inspector (:8090)
@@ -231,7 +237,7 @@ Glasscage separates core container isolation from individual tools so you can ad
 - **Virtual Desktop Access & Automation (token, resize owner, Playwright/CDP)**: [`docs/references/virtual-desktop.md`](docs/references/virtual-desktop.md)
 - **Desktop Apps on the Virtual Display (`gcage desktop`, Trae IDE, OpenWork, T3 Code)**: [`docs/references/desktop-apps.md`](docs/references/desktop-apps.md), [`docs/references/trae-ide.md`](docs/references/trae-ide.md), [`docs/references/openwork.md`](docs/references/openwork.md), [`docs/references/t3-code.md`](docs/references/t3-code.md)
 - **Coding Agents (opt-in via `gcage profile coder`: Qoder CLI/IDE, T3 Code)**: [`docs/references/qoder.md`](docs/references/qoder.md)
-- **Security-Testing Agents (opt-in via `gcage profile security`)**: [`docs/references/security-agents.md`](docs/references/security-agents.md)
+- **Security-Testing Agents (opt-in via `gcage profile security`)**: [`docs/references/security-agents.md`](docs/references/security-agents.md), [`docs/references/rea.md`](docs/references/rea.md)
 - **Multica Runtime Management**: [`docs/references/multica.md`](docs/references/multica.md)
 - **Glassgate Web UI & Packet Explorer**: [`docs/references/sentinel-ui.md`](docs/references/sentinel-ui.md)
 - **Egress Whitelisting & Threat Model**: [`docs/egress-whitelist-architecture.md`](docs/egress-whitelist-architecture.md)

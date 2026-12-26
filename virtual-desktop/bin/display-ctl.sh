@@ -1577,11 +1577,117 @@ PY
   esac
 }
 
+cmd_list() {
+  # Read-only inventory of X11 displays (/tmp/.X11-unix/X* + running Xvfb/Xtigervnc).
+  # Never modifies any display; highlights orphan non-:99 Xvfb servers (PPID 1, 0 clients).
+  local managed=":${DISPLAY_NUM#:}"
+  printf '%-8s %-8s %-8s %-8s %-10s %-10s %s\n' "DISPLAY" "PID" "PPID" "RSS_MB" "CLIENTS" "STATE" "SERVER"
+  local seen=" "
+  local pid ppid rss_kb rss_mb cmd disp clients state
+  while read -r pid ppid rss_kb cmd; do
+    [ -n "${pid:-}" ] || continue
+    disp="$(printf '%s' "$cmd" | awk '{for(i=2;i<=NF;i++) if($i ~ /^:[0-9]+$/){print $i; exit}}')"
+    [ -n "${disp:-}" ] || continue
+    seen="${seen}${disp} "
+    rss_mb="$(( (rss_kb + 512) / 1024 ))"
+    clients="n/a"
+    if command -v xlsclients >/dev/null 2>&1; then
+      clients="$(DISPLAY="$disp" timeout 2 xlsclients 2>/dev/null | grep -c . || true)"
+    fi
+    if [ "$disp" = "$managed" ]; then
+      state="managed"
+    elif [ "$ppid" = "1" ] && [ "$clients" = "0" ]; then
+      state="orphan"
+    else
+      state="active"
+    fi
+    printf '%-8s %-8s %-8s %-8s %-10s %-10s %s\n' "$disp" "$pid" "$ppid" "${rss_mb}" "$clients" "$state" "$(printf '%s' "$cmd" | cut -c1-60)"
+  done < <(ps -eo pid=,ppid=,rss=,args= | awk '$4 ~ /(^|\/)(Xvfb|Xtigervnc)$/ {print}')
+
+  local sock num
+  for sock in /tmp/.X11-unix/X*; do
+    [ -e "$sock" ] || continue
+    num="${sock##*/X}"
+    disp=":${num}"
+    case "$seen" in
+      *" ${disp} "*) continue ;;
+    esac
+    printf '%-8s %-8s %-8s %-8s %-10s %-10s %s\n' "$disp" "-" "-" "-" "-" "stale-sock" "$sock"
+  done
+}
+
+cmd_clean_orphans() {
+  # Safely reap only orphaned non-:99 Xvfb servers (PPID 1 + 0 active X clients)
+  # plus stale non-:99 sockets with no live server. Never touches the managed display (:99).
+  local dry_run=0 min_age="${DISPLAY_ORPHAN_MIN_AGE_S:-60}"
+  if [ "${1:-}" = "--dry-run" ]; then
+    dry_run=1
+  fi
+  local managed=":${DISPLAY_NUM#:}"
+  local reaped=0 skipped=0 stale_socks=0
+  local live_disps=" "
+  local pid ppid etimes cmd disp clients
+  while read -r pid ppid etimes cmd; do
+    [ -n "${pid:-}" ] || continue
+    disp="$(printf '%s' "$cmd" | awk '{for(i=2;i<=NF;i++) if($i ~ /^:[0-9]+$/){print $i; exit}}')"
+    [ -n "${disp:-}" ] || continue
+    live_disps="${live_disps}${disp} "
+    [ "$disp" = "$managed" ] && continue
+    case "$cmd" in
+      Xvfb\ *|*/Xvfb\ *) ;;
+      *) continue ;;
+    esac
+    [ "$ppid" = "1" ] || { skipped=$((skipped + 1)); continue; }
+    [ "${etimes:-0}" -ge "$min_age" ] || { skipped=$((skipped + 1)); continue; }
+    if command -v xlsclients >/dev/null 2>&1; then
+      clients="$(DISPLAY="$disp" timeout 2 xlsclients 2>/dev/null | grep -c . || true)"
+      if [ "${clients:-1}" != "0" ]; then
+        skipped=$((skipped + 1))
+        continue
+      fi
+    else
+      warn "xlsclients not installed; refusing to reap live Xvfb $disp (pid=$pid)"
+      skipped=$((skipped + 1))
+      continue
+    fi
+    if [ "$dry_run" -eq 1 ]; then
+      info "[dry-run] would reap orphan Xvfb $disp (pid=$pid, age=${etimes}s, clients=0)"
+    else
+      kill "$pid" 2>/dev/null || true
+      rm -f "/tmp/.X${disp#:}-lock" "/tmp/.X11-unix/X${disp#:}" 2>/dev/null || true
+      info "reaped orphan Xvfb $disp (pid=$pid, age=${etimes}s, clients=0)"
+    fi
+    reaped=$((reaped + 1))
+  done < <(ps -eo pid=,ppid=,etimes=,args= | awk '$4 ~ /(^|\/)(Xvfb|Xtigervnc)$/ {print}')
+
+  local sock num
+  for sock in /tmp/.X11-unix/X*; do
+    [ -e "$sock" ] || continue
+    num="${sock##*/X}"
+    disp=":${num}"
+    [ "$disp" = "$managed" ] && continue
+    case "$live_disps" in
+      *" ${disp} "*) continue ;;
+    esac
+    if [ "$dry_run" -eq 1 ]; then
+      info "[dry-run] would remove stale socket $sock"
+    else
+      rm -f "$sock" "/tmp/.X${num}-lock" 2>/dev/null || true
+      info "removed stale socket $sock"
+    fi
+    stale_socks=$((stale_socks + 1))
+  done
+
+  info "clean-orphans done: reaped=$reaped stale_socks=$stale_socks skipped=$skipped (managed $managed untouched)"
+}
+
 case "${1:-}" in
   start)      cmd_start ;;
   stop)       cmd_stop ;;
   restart)    cmd_restart ;;
   status)     cmd_status ;;
+  list)       cmd_list ;;
+  clean-orphans) shift; cmd_clean_orphans "$@" ;;
   url)        shift; cmd_url "$@" ;;
   token)      shift; cmd_token "$@" ;;
   mcp)        shift; cmd_mcp "$@" ;;
@@ -1599,6 +1705,8 @@ Usage: display-ctl.sh <command> [args...]
 
 Lifecycle & streaming:
   start | stop | restart | status
+  list                              List X11 displays, RSS, clients, orphan state
+  clean-orphans [--dry-run]         Reap idle orphan non-:99 Xvfb servers (PPID 1, 0 clients)
   url [--view-only] [--host ADDR]   Print tokenized desktop link (/open?token=...)
   token [--rotate] [--revoke-sessions]
                                     Print (or rotate/revoke) the capability token

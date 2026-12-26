@@ -7,7 +7,7 @@ import subprocess
 import urllib.request
 
 # Only reviewed, public release endpoints; no user-controlled URLs or tokens.
-UI_UPDATE_TOOLS = frozenset({'claude', 'cliproxy', 'omniroute', 'aistudio2api', 'kimi', 'grok', 'kiro', 'vibe', 'cursor', 'qoder-cli', 'strix', 'decepticon', 'trae-ide', 'openwork', 'qoder-ide'})
+UI_UPDATE_TOOLS = frozenset({'claude', 'cliproxy', 'omniroute', 'aistudio2api', 'kimi', 'grok', 'kiro', 'vibe', 'cursor', 'qoder-cli', 'strix', 'decepticon', 'rea', 'trae-ide', 'openwork', 'qoder-ide'})
 PINNED_UPDATE_TOOLS = frozenset({'trae-ide', 'openwork', 'qoder-ide', 'qoder-cli'})
 
 RELEASES = {
@@ -16,6 +16,7 @@ RELEASES = {
     'openwork': ('github', 'different-ai/openwork'),
     'claude': ('npm', '@anthropic-ai/claude-code'),
     'omniroute': ('npm', 'omniroute'),
+    'rea': ('npm', 'rea-agents'),
     'qoder-cli': ('qoder', ''),
 }
 
@@ -75,7 +76,7 @@ def panel_version(root):
 # File metadata is preferred for desktop apps (never run --version on Electron).
 PROBE = r'''
 import json,pathlib,re,subprocess,concurrent.futures
-commands={'claude':['claude','--version'],'multica':['multica','--version'],'agy':['agy','--version'],'devin':['devin','--version'],'kimi':['kimi','--version'],'grok':['grok','--version'],'kiro':['kiro-cli','--version'],'vibe':['vibe','--version'],'cursor':['cursor-agent','--version'],'qoder-cli':['qodercli','--version'],'strix':['strix','--version'],'decepticon':['decepticon','--version'],'sentinel':['glassgate','--no-banner','version']}
+commands={'claude':['claude','--version'],'multica':['multica','--version'],'agy':['agy','--version'],'devin':['devin','--version'],'kimi':['kimi','--version'],'grok':['grok','--version'],'kiro':['kiro-cli','--version'],'vibe':['vibe','--version'],'cursor':['cursor-agent','--version'],'qoder-cli':['qodercli','--version'],'strix':['strix','--version'],'decepticon':['decepticon','--version'],'rea':['rea','--version'],'sentinel':['glassgate','--no-banner','version']}
 def probe(item):
  name,cmd=item
  try:
@@ -88,7 +89,7 @@ for name,path,key in [('qoder-ide','/opt/qoder-ide/resources/app/package.json','
  try:
   data=json.loads(pathlib.Path(path).read_text());v=data.get(key);out[name]=v.get('version') if isinstance(v,dict) else v
  except Exception:out[name]=None
-for name,patterns in [('omniroute',['/opt/npm-global/lib/node_modules/omniroute/package.json','/opt/omniroute/**/omniroute/package.json']),('cliproxy',['/opt/cliproxy/**/VERSION'])]:
+for name,patterns in [('omniroute',['/opt/npm-global/lib/node_modules/omniroute/package.json','/opt/omniroute/**/omniroute/package.json']),('rea',['/opt/npm-global/lib/node_modules/rea-agents/package.json']),('cliproxy',['/opt/cliproxy/**/VERSION'])]:
  val=None
  for pattern in patterns:
   try:
@@ -97,7 +98,7 @@ for name,patterns in [('omniroute',['/opt/npm-global/lib/node_modules/omniroute/
     p=files[0];val=json.loads(p.read_text()).get('version') if p.suffix=='.json' else p.read_text().strip()
     if val:break
   except Exception:pass
- out[name]=val
+ if val or name not in out:out[name]=val
 if not out.get('cliproxy'):
  try:
   r=subprocess.run(['cli-proxy-api','--version'],text=True,capture_output=True,timeout=1)

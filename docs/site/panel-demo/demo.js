@@ -22,6 +22,7 @@
         grok: true,
         trae: true,
         gateway: true,
+        rea: false,
         sentinel: true
       },
       logs: [
@@ -99,6 +100,7 @@
     { id: "kimi", label: "Kimi Code", desc: "Terminal agent + optional web UI" },
     { id: "grok", label: "Grok CLI", desc: "Terminal agent in /scratchpad/grok" },
     { id: "gateway", label: "Local API Gateway", desc: "Local OpenAI/Anthropic model bridge" },
+    { id: "rea", label: "REA", desc: "Reverse-engineering MCP/CLI + Hopper & pwntools (profile: security)" },
     { id: "sentinel", label: "Egress Inspector", desc: "Outbound HTTPS inspection and allowlist" }
   ];
 
@@ -122,14 +124,15 @@
       Object.keys(state.tools).forEach(function (k) { state.tools[k] = true; });
       pushLog("good", "[gcage] Applied 'coder' profile (CLI agents + desktop IDEs)");
     } else if (p === "security") {
-      Object.keys(state.tools).forEach(function (k) { state.tools[k] = (k === "claude" || k === "gateway" || k === "sentinel"); });
-      pushLog("good", "[gcage] Applied 'security' profile (egress guard + isolated security tools)");
+      Object.keys(state.tools).forEach(function (k) { state.tools[k] = (k === "claude" || k === "gateway" || k === "rea" || k === "sentinel"); });
+      pushLog("good", "[gcage] Applied 'security' profile (egress guard + REA + isolated security tools)");
     } else if (p === "full") {
       Object.keys(state.tools).forEach(function (k) { state.tools[k] = true; });
       pushLog("good", "[gcage] Applied 'full' profile (all CLI and desktop tools enabled)");
     } else {
       Object.keys(state.tools).forEach(function (k) { state.tools[k] = true; });
       state.tools.trae = false;
+      state.tools.rea = false;
       pushLog("good", "[gcage] Applied 'default' profile");
     }
     saveState("profile:" + p);
