@@ -3,6 +3,21 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
+## [0.7.6] - 2026-12-26
+
+### Changed
+
+- **Re-pinned vendored Glassgate Linux amd64/arm64 binaries and runtime pins to the official `Correlens/glassgate v0.5.5` release**
+  (commit `1ed1d69`, verified release SHA256 checksums). Brings bounded
+  transient HTTP/transport retries (`408`/`429`/`500`/`502`/`503`/`504`/`529`
+  with `Retry-After` support and fail-fast on hard quota-exhausted `429`s) to
+  AI LLM completions, live NDJSON tool/status streaming (`POST /api/ai/chat/stream`)
+  with real-time `RUN` -> `OK`/`ERR` badges and a **Retry** button + preserved
+  partial tool traces on errors, fixed `mask_secrets` / `allow_unmasked`
+  wiring and configured `max_tokens`/`temperature` propagation, cleared the
+  stale `"AI LLM Engine is OFF"` Control Center banner when enabled, and fixed
+  the `Raw LLM Inspector` `LLM ERROR` badge.
+
 ## [0.7.5] - 2026-12-25
 
 ### Changed
