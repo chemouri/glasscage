@@ -236,9 +236,10 @@ SECRET_PATHS=(
   "/home/vscode/.riseup-vpn/client.pem:vpn/client.pem"
   # Devin CLI. credentials.toml carries login state (API server, tokens, user
   # and team ID); config.json carries CLI preferences and model selection;
-  # mcp/ carries configured Model Context Protocol servers.
+  # mcp_config.json & mcp/ carry configured Model Context Protocol servers.
   "/home/vscode/.local/share/devin/credentials.toml:devin/credentials.toml"
   "/home/vscode/.config/devin/config.json:devin/config.json"
+  "/home/vscode/.config/devin/mcp_config.json:devin/mcp_config.json"
   "/home/vscode/.local/share/devin/mcp/:devin/mcp/"
   # Glassgate (Sentinel) root-owned runtime/AI config and custom env snapshot
   # (/var/lib/sentinel, mode 0700/0600 root:root). ui.token and ca/ (ca.key) are

@@ -76,11 +76,14 @@ Full guide: [rea.md](rea.md).
 gcage rea status
 gcage rea providers
 gcage rea update                        # Global npm update + MCP refresh + doctor
+gcage rea provider-install kuna         # Static musl decompiler (amd64 + arm64)
 gcage rea provider-install ghidra       # Opt-in on demand (also: jadx, pwntools, hopper)
 ```
 
-Hopper demo (`amd64` only, ~70 MB) and the pinned `pwntools` venv (~176 MB)
-ship with `INSTALL_REA=1`; Ghidra 12.x + JDK 25 and JADX stay on demand.
+Hopper demo (`amd64` only, ~70 MB), the pinned `pwntools` venv (~176 MB), and
+Kuna static `musl` (dual-arch, SHA-256 verified, Apache-2.0) ship with
+`INSTALL_REA=1`; Ghidra 12.x + JDK 25 and JADX stay on demand. See
+`skills/rea/SKILL.md` for agent operator guidance.
 
 ## Privacy
 
