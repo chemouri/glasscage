@@ -1,6 +1,6 @@
 {
   "name": "glasscage",
-  "version": "0.7.7",
+  "version": "0.7.8",
   "license": "Apache-2.0",
   "repository": "https://github.com/chemouri/glasscage",
   "description": "Isolated, transparent local devcontainer workstation for CLI tools, desktop IDEs, browsers, and local gateways.",
@@ -54,9 +54,9 @@
       "description": "Explicit single-port host <-> container bridges bound strictly to 127.0.0.1 or the Docker bridge interface."
     },
     "skills": {
-      "version": "0.5.1",
+      "version": "0.5.2",
       "source": "skills/",
-      "description": "Local agent skills synced via `gcage sync-skills`: glassgate (synced from upstream), sentinel-network-monitor, host-webapp-access, and tool-integration."
+      "description": "Local agent skills synced via `gcage sync-skills`: glassgate (synced from upstream), sentinel-network-monitor, host-webapp-access, tool-integration, openhack, and rea."
     },
     "startup": {
       "version": "0.2.0",

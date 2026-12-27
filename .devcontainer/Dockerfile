@@ -854,11 +854,17 @@ USER vscode
 
 # REA (rea-agents): opt-in reverse-engineering MCP/CLI (profile: security).
 # Installs globally into /opt/npm-global (outside $HOME so uid-remap chown never
-# duplicates it), adds the pinned pwntools venv at /opt/rea-pwntools, and on
-# amd64 installs Hopper demo (~70 MB) via the pkexec shim above. Ghidra+JDK 25
-# and JADX stay on-demand (`gcage rea provider-install ghidra|jadx`).
+# duplicates it), adds the pinned pwntools venv at /opt/rea-pwntools, installs
+# Kuna static musl (dual-arch amd64/arm64, SHA-256 verified, Apache-2.0 LICENSE
+# and NOTICE preserved under /opt/kuna/), and on amd64 installs Hopper demo
+# (~70 MB) via the pkexec shim above. Ghidra+JDK 25 and JADX stay on-demand
+# (`gcage rea provider-install ghidra|jadx`).
+# Note: REA_PWNTOOLS_PYTHON is an env var (not a persistable `rea config` key);
+# exporting it here lets shells and `rea setup` propagate it into MCP server envs.
 ARG INSTALL_REA=0
 ARG REA_VERSION=""
+ARG KUNA_VERSION=""
+ENV REA_PWNTOOLS_PYTHON="/opt/rea-pwntools/bin/python"
 RUN if [ "${INSTALL_REA:-0}" = 1 ]; then \
     set -euo pipefail; \
     eval "$(fnm env)"; \
@@ -868,12 +874,40 @@ RUN if [ "${INSTALL_REA:-0}" = 1 ]; then \
     uv venv --python 3.13 /opt/rea-pwntools; \
     uv pip install --no-cache --python /opt/rea-pwntools/bin/python \
       "pwntools==4.15.0" "pyelftools==0.33" "unicorn==2.1.2"; \
-    rea config --set "REA_PWNTOOLS_PYTHON=/opt/rea-pwntools/bin/python"; \
+    /opt/rea-pwntools/bin/python -c "import pwnlib, elftools, unicorn"; \
+    sudo -n sh -c 'printf "export REA_PWNTOOLS_PYTHON=/opt/rea-pwntools/bin/python\n" > /etc/profile.d/rea-pwntools.sh && chmod 0644 /etc/profile.d/rea-pwntools.sh'; \
     ARCH="$(dpkg --print-architecture)"; \
+    case "$ARCH" in \
+      amd64) K_ARCH="x86_64" ;; \
+      arm64) K_ARCH="arm64" ;; \
+      *) K_ARCH="" ;; \
+    esac; \
+    if [ -n "$K_ARCH" ]; then \
+      K_API="https://api.github.com/repos/Noelo-Lab/kuna/releases/latest"; \
+      if [ -n "$KUNA_VERSION" ]; then K_API="https://api.github.com/repos/Noelo-Lab/kuna/releases/tags/v${KUNA_VERSION#v}"; fi; \
+      K_META="$(curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -H 'Accept: application/vnd.github+json' "$K_API")"; \
+      K_LINE="$(python3 -c 'import json,sys; s=f"-linux-{sys.argv[1]}-musl.tar.gz"; d=json.load(sys.stdin); print(*next((a["browser_download_url"], (a.get("digest") or "").removeprefix("sha256:")) for a in d.get("assets",[]) if a.get("name","").endswith(s)))' "$K_ARCH" <<<"$K_META")"; \
+      read -r K_URL K_SHA <<<"$K_LINE"; \
+      if [ -n "$K_SHA" ]; then \
+        mkdir -p /tmp/kuna-unpack && \
+        curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -L "$K_URL" -o /tmp/kuna.tar.gz && \
+        echo "${K_SHA}  /tmp/kuna.tar.gz" | sha256sum -c - && \
+        tar -xzf /tmp/kuna.tar.gz -C /tmp/kuna-unpack && \
+        K_SRC="$(dirname "$(find /tmp/kuna-unpack -maxdepth 2 -type f -name kuna | head -n 1)")" && \
+        sudo -n mkdir -p /opt/kuna && \
+        sudo -n install -m 0755 "$K_SRC/kuna" /opt/kuna/kuna && \
+        ([ ! -f "$K_SRC/LICENSE" ] || sudo -n install -m 0644 "$K_SRC/LICENSE" /opt/kuna/LICENSE) && \
+        ([ ! -f "$K_SRC/NOTICE" ] || sudo -n install -m 0644 "$K_SRC/NOTICE" /opt/kuna/NOTICE) && \
+        sudo -n ln -sfn /opt/kuna/kuna /usr/local/bin/kuna && \
+        rm -rf /tmp/kuna.tar.gz /tmp/kuna-unpack && \
+        rea config --set "REA_KUNA_COMMAND=/opt/kuna/kuna" && \
+        /opt/kuna/kuna --version | head -n 1; \
+      else echo "WARN: Kuna release missing sha256 digest; skipping"; fi; \
+    fi; \
     if [ "$ARCH" = "amd64" ]; then \
-      rea setup --yes --install-hopper --all-detected || echo "WARN: Hopper setup skipped/failed"; \
+      REA_PWNTOOLS_PYTHON=/opt/rea-pwntools/bin/python rea setup --yes --install-hopper --all-detected || echo "WARN: Hopper setup skipped/failed"; \
     else \
-      echo "INFO: Hopper .deb is amd64-only (arch=${ARCH}); use 'gcage rea provider-install ghidra' on demand"; \
+      echo "INFO: Hopper .deb is amd64-only (arch=${ARCH}); use 'gcage rea provider-install ghidra' or Kuna"; \
     fi; \
     rea --version; \
   else echo "INSTALL_REA=0: skipping REA"; fi

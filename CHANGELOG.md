@@ -3,6 +3,19 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
+## [0.7.8] - 2026-12-27
+
+### Added
+
+- **Kuna static `musl` decompiler wired into REA** (`scripts/rea-ctl.sh`, `.devcontainer/Dockerfile`, `.devcontainer/devcontainer.json`): dual-arch (`amd64`/`arm64`) release download over HTTPS TLS 1.2+ from `Noelo-Lab/kuna` with SHA-256 verification, Apache-2.0 `LICENSE`/`NOTICE` preserved under `/opt/kuna/`, symlink at `/usr/local/bin/kuna`, `REA_KUNA_COMMAND=/opt/kuna/kuna` auto-persistence, optional `KUNA_VERSION` pin, and on-demand `gcage rea provider-install kuna`.
+- **`skills/rea/SKILL.md`** and a 4-step **Quick Start** in `docs/references/rea.md` (with host `gcage exec rea config --set` commands for user-supplied IDA/Kuna) so both humans and agents discover REA setup and provider provisioning immediately.
+- **Persistent Devin MCP config** (`/home/vscode/.config/devin/mcp_config.json`) added to `scripts/_secret_paths.sh` so `devin`'s REA registration survives container rebuilds.
+
+### Fixed
+
+- **`REA_PWNTOOLS_PYTHON` build failure in `INSTALL_REA=1` layer** (`.devcontainer/Dockerfile`, `scripts/rea-ctl.sh`): removed the invalid `rea config --set "REA_PWNTOOLS_PYTHON=..."` call (it is an env var, not a persistable `rea config` key), exported `ENV REA_PWNTOOLS_PYTHON="/opt/rea-pwntools/bin/python"`, wrote `/etc/profile.d/rea-pwntools.sh`, verified imports at build time, and passed it to `rea setup` so MCP registrations inherit it. Also hardened the Kuna release JSON lookup under `set -euo pipefail`.
+- **Automatic MCP registration drift healing** (`scripts/rea-ctl.sh`): `cmd_ensure()` (called by `startup.d/44-rea.sh`) now detects stale or missing REA MCP registrations via `rea doctor --format json` and runs `rea setup --yes --all-detected`, and every `provider-install` refreshes MCP registrations automatically so users never hit leftover `_npx/<hash>` `config_drift` after a rebuild.
+
 ## [0.7.7] - 2026-12-26
 
 ### Added

@@ -11,6 +11,7 @@
 #   /opt/npm-global/bin/rea         global npm binary (NPM_CONFIG_PREFIX=/opt/npm-global)
 #   /opt/rea-pwntools/              Python 3.13 venv: pwntools 4.15.0, pyelftools 0.33, unicorn 2.1.2
 #   /opt/hopper/bin/Hopper          Hopper Disassembler demo (amd64 only, ~70 MB)
+#   /opt/kuna/kuna                  Kuna static musl decompiler (amd64 + arm64, Apache-2.0 LICENSE/NOTICE)
 #   /opt/ghidra/ + /opt/jdk-25/     optional, provisioned on demand via `provider-install ghidra`
 #   /opt/jadx/                      optional, provisioned on demand via `provider-install jadx`
 #   ~/.config/rea/                  user config JSON (backed up to secrets/ & scratchpad/rea/backup/)
@@ -21,6 +22,8 @@ set -uo pipefail
 BIN="/opt/npm-global/bin/rea"
 PWNTOOLS_VENV="${REA_PWNTOOLS_VENV:-/opt/rea-pwntools}"
 HOPPER_BIN="${HOPPER_LAUNCHER_PATH:-/opt/hopper/bin/Hopper}"
+KUNA_DIR="${REA_KUNA_DIR:-/opt/kuna}"
+KUNA_BIN="${REA_KUNA_COMMAND:-$KUNA_DIR/kuna}"
 GHIDRA_DIR="${GHIDRA_INSTALL_DIR:-/opt/ghidra}"
 JDK25_DIR="${REA_JDK25_DIR:-/opt/jdk-25}"
 JADX_DIR="${REA_JADX_DIR:-/opt/jadx}"
@@ -101,6 +104,34 @@ persist_rea_setting() {
   "$r" config --set "${key}=${val}" >/dev/null 2>&1 || warn "could not persist ${key}=${val} via rea config"
 }
 
+refresh_mcp_registrations() {
+  # Re-run `rea setup --yes --all-detected` so agent MCP configs carry the live
+  # global binary path and every currently configured provider env var.
+  local r
+  r="$(rea_cmd)" || return 0
+  if [ -x "$PWNTOOLS_VENV/bin/python" ]; then
+    export REA_PWNTOOLS_PYTHON="$PWNTOOLS_VENV/bin/python"
+  fi
+  "$r" setup --yes --all-detected >>"$LOG_FILE" 2>&1 || warn "rea setup returned non-zero; check $LOG_FILE"
+}
+
+mcp_registrations_drifted() {
+  # Returns 0 if any supported detected client has a stale or missing REA MCP
+  # registration (e.g. pointing at an old _npx cache after a rebuild).
+  local r
+  r="$(rea_cmd)" || return 1
+  "$r" doctor --format json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(1)
+regs = (d.get("identity") or {}).get("registrations") or []
+bad = [r for r in regs if r.get("state") in ("stale", "missing", "drift")]
+sys.exit(0 if bad else 1)
+'
+}
+
 install_pwntools() {
   info "Provisioning pwntools venv at $PWNTOOLS_VENV (Python 3.13)..."
   command -v uv >/dev/null 2>&1 || { err "uv not found on PATH"; return 1; }
@@ -119,7 +150,10 @@ install_pwntools() {
   uv pip install --python "$PWNTOOLS_VENV/bin/python" \
     "pwntools==4.15.0" "pyelftools==0.33" "unicorn==2.1.2" || return 1
   "$PWNTOOLS_VENV/bin/python" -c "import pwnlib, elftools, unicorn; print('pwntools venv OK')" || return 1
-  persist_rea_setting "REA_PWNTOOLS_PYTHON" "$PWNTOOLS_VENV/bin/python"
+  # REA_PWNTOOLS_PYTHON is an environment variable, not a persistable `rea config` key;
+  # record it for login shells and pass it to `rea setup` so MCP registrations inherit it.
+  sudo -n sh -c "printf 'export REA_PWNTOOLS_PYTHON=%s\n' '$PWNTOOLS_VENV/bin/python' > /etc/profile.d/rea-pwntools.sh && chmod 0644 /etc/profile.d/rea-pwntools.sh" 2>/dev/null || true
+  refresh_mcp_registrations
   log_line "provider-install pwntools -> $PWNTOOLS_VENV/bin/python"
   info "pwntools ready: REA_PWNTOOLS_PYTHON=$PWNTOOLS_VENV/bin/python"
 }
@@ -134,6 +168,9 @@ install_hopper() {
   local r
   r="$(rea_cmd)" || { err "rea is not installed; run: npm install -g rea-agents"; return 1; }
   info "Installing Hopper Disassembler (demo mode) via rea setup + pkexec shim..."
+  if [ -x "$PWNTOOLS_VENV/bin/python" ]; then
+    export REA_PWNTOOLS_PYTHON="$PWNTOOLS_VENV/bin/python"
+  fi
   "$r" setup --yes --install-hopper --all-detected || return 1
   if [ -x "$HOPPER_BIN" ]; then
     persist_rea_setting "HOPPER_LAUNCHER_PATH" "$HOPPER_BIN"
@@ -210,6 +247,7 @@ sys.exit(1)
   rm -rf "$tmp"
   persist_rea_setting "GHIDRA_INSTALL_DIR" "$GHIDRA_DIR"
   persist_rea_setting "JAVA_HOME" "$JDK25_DIR"
+  refresh_mcp_registrations
   log_line "provider-install ghidra -> $GHIDRA_DIR (JAVA_HOME=$JDK25_DIR)"
   info "Ghidra ready: $GHIDRA_DIR (JAVA_HOME=$JDK25_DIR)"
 }
@@ -235,8 +273,73 @@ install_jadx() {
   rm -rf "$tmp"
   persist_rea_setting "REA_JADX_MCP_JAR" "$JADX_DIR/$JADX_JAR_NAME"
   [ -x "$JDK25_DIR/bin/java" ] && persist_rea_setting "JAVA_HOME" "$JDK25_DIR"
+  refresh_mcp_registrations
   log_line "provider-install jadx -> $JADX_DIR/$JADX_JAR_NAME"
   info "JADX ready: $JADX_DIR/$JADX_JAR_NAME"
+}
+
+install_kuna() {
+  local arch k_arch api_url meta url sha tag tmp src_dir
+  arch="$(dpkg --print-architecture 2>/dev/null || uname -m)"
+  case "$arch" in
+    amd64|x86_64) k_arch="x86_64" ;;
+    arm64|aarch64) k_arch="arm64" ;;
+    *) err "unsupported architecture for Kuna static musl build: $arch"; return 1 ;;
+  esac
+  if [ -n "${KUNA_VERSION:-}" ]; then
+    api_url="https://api.github.com/repos/Noelo-Lab/kuna/releases/tags/v${KUNA_VERSION#v}"
+  else
+    api_url="https://api.github.com/repos/Noelo-Lab/kuna/releases/latest"
+  fi
+  info "Resolving Kuna static musl release (${k_arch}) from Noelo-Lab/kuna..."
+  meta="$(curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -H 'Accept: application/vnd.github+json' "$api_url")" || {
+    err "failed to query Noelo-Lab/kuna releases API ($api_url)"
+    return 1
+  }
+  read -r tag url sha < <(python3 -c '
+import json, sys
+k_arch = sys.argv[1]
+suffix = f"-linux-{k_arch}-musl.tar.gz"
+d = json.load(sys.stdin)
+for a in d.get("assets", []):
+    n = a.get("name", "")
+    if n.endswith(suffix):
+        dig = (a.get("digest") or "").removeprefix("sha256:")
+        print(d.get("tag_name", ""), a["browser_download_url"], dig)
+        sys.exit(0)
+sys.exit(1)
+' "$k_arch" <<<"$meta") || { err "could not find *linux-${k_arch}-musl.tar.gz asset in Kuna release"; return 1; }
+  if [ -z "$sha" ] && [ "${REA_ALLOW_UNVERIFIED_KUNA:-0}" != "1" ]; then
+    err "Kuna release ${tag} asset has no sha256 digest (refusing unverified download)"
+    return 1
+  fi
+  tmp="$(mktemp -d)"
+  info "Downloading ${url}..."
+  curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 2 -L "$url" -o "$tmp/kuna.tar.gz" || {
+    rm -rf "$tmp"; err "Kuna download failed"; return 1
+  }
+  if [ -n "$sha" ]; then
+    echo "${sha}  ${tmp}/kuna.tar.gz" | sha256sum -c - || {
+      rm -rf "$tmp"; err "Kuna SHA-256 verification failed"; return 1
+    }
+  fi
+  mkdir -p "$tmp/unpack"
+  tar -xzf "$tmp/kuna.tar.gz" -C "$tmp/unpack" || { rm -rf "$tmp"; err "Kuna extract failed"; return 1; }
+  src_dir="$(dirname "$(find "$tmp/unpack" -maxdepth 2 -type f -name kuna | head -n 1)")"
+  [ -n "$src_dir" ] && [ -f "$src_dir/kuna" ] || { rm -rf "$tmp"; err "unexpected Kuna archive layout"; return 1; }
+  sudo -n rm -rf "$KUNA_DIR"
+  sudo -n mkdir -p "$KUNA_DIR"
+  sudo -n install -m 0755 "$src_dir/kuna" "$KUNA_DIR/kuna"
+  for doc in LICENSE NOTICE; do
+    [ -f "$src_dir/$doc" ] && sudo -n install -m 0644 "$src_dir/$doc" "$KUNA_DIR/$doc"
+  done
+  sudo -n ln -sfn "$KUNA_DIR/kuna" /usr/local/bin/kuna
+  rm -rf "$tmp"
+  "$KUNA_DIR/kuna" --version 2>&1 | head -n 1
+  persist_rea_setting "REA_KUNA_COMMAND" "$KUNA_DIR/kuna"
+  refresh_mcp_registrations
+  log_line "provider-install kuna ${tag} -> $KUNA_DIR/kuna (sha256:${sha:-unverified})"
+  info "Kuna ${tag} ready: REA_KUNA_COMMAND=$KUNA_DIR/kuna"
 }
 
 cmd_provider_install() {
@@ -244,22 +347,17 @@ cmd_provider_install() {
   case "$target" in
     pwntools) install_pwntools ;;
     hopper)   install_hopper ;;
+    kuna)     install_kuna ;;
     ghidra)   install_ghidra ;;
     jadx)     install_jadx ;;
     ida)
       info "IDA Pro is commercial and user-supplied."
       info "Mount/copy your IDA + MCP server config, then run:"
-      info "  rea config --set REA_IDA_MCP_CONFIG=/path/to/ida-mcp.json"
-      return 0
-      ;;
-    kuna)
-      info "Kuna is user-supplied (verified with 1.1000)."
-      info "Place the kuna executable at e.g. /opt/kuna/kuna, then run:"
-      info "  rea config --set REA_KUNA_COMMAND=/opt/kuna/kuna"
+      info "  gcage exec rea config --set REA_IDA_MCP_CONFIG=/path/to/ida-mcp.json"
       return 0
       ;;
     *)
-      err "usage: rea-ctl.sh provider-install <pwntools|hopper|ghidra|jadx|ida|kuna>"
+      err "usage: rea-ctl.sh provider-install <pwntools|hopper|kuna|ghidra|jadx|ida>"
       return 1
       ;;
   esac
@@ -292,11 +390,16 @@ cmd_providers() {
     ida_val="$("$r" config --get REA_IDA_MCP_CONFIG --format json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("value") or "")' 2>/dev/null || true)"
     kuna_val="$("$r" config --get REA_KUNA_COMMAND --format json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("value") or "")' 2>/dev/null || true)"
   fi
-  local ida_status="opt-in" kuna_status="opt-in"
+  local ida_status="opt-in"
   [ -n "$ida_val" ] && ida_status="configured"
-  [ -n "$kuna_val" ] && kuna_status="configured"
   printf '%-10s %-10s %s\n' "ida" "$ida_status" "${ida_val:-user-supplied (REA_IDA_MCP_CONFIG)}"
-  printf '%-10s %-10s %s\n' "kuna" "$kuna_status" "${kuna_val:-user-supplied (REA_KUNA_COMMAND)}"
+  if [ -x "$KUNA_DIR/kuna" ]; then
+    printf '%-10s %-10s %s\n' "kuna" "installed" "$KUNA_DIR/kuna"
+  elif [ -n "$kuna_val" ]; then
+    printf '%-10s %-10s %s\n' "kuna" "configured" "$kuna_val"
+  else
+    printf '%-10s %-10s %s\n' "kuna" "missing" "provision: gcage rea provider-install kuna"
+  fi
 }
 
 # --- standard lifecycle commands --------------------------------------------
@@ -310,14 +413,22 @@ cmd_ensure() {
     return 0
   fi
   if [ -x "$PWNTOOLS_VENV/bin/python" ]; then
-    local cur
-    cur="$("$r" config --get REA_PWNTOOLS_PYTHON --format json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("value") or "")' 2>/dev/null || true)"
-    [ "$cur" = "$PWNTOOLS_VENV/bin/python" ] || persist_rea_setting "REA_PWNTOOLS_PYTHON" "$PWNTOOLS_VENV/bin/python"
+    export REA_PWNTOOLS_PYTHON="$PWNTOOLS_VENV/bin/python"
   fi
   if [ -x "$HOPPER_BIN" ]; then
     local hcur
     hcur="$("$r" config --get HOPPER_LAUNCHER_PATH --format json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("value") or "")' 2>/dev/null || true)"
     [ "$hcur" = "$HOPPER_BIN" ] || persist_rea_setting "HOPPER_LAUNCHER_PATH" "$HOPPER_BIN"
+  fi
+  if [ -x "$KUNA_DIR/kuna" ]; then
+    local kcur
+    kcur="$("$r" config --get REA_KUNA_COMMAND --format json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("value") or "")' 2>/dev/null || true)"
+    [ "$kcur" = "$KUNA_DIR/kuna" ] || persist_rea_setting "REA_KUNA_COMMAND" "$KUNA_DIR/kuna"
+  fi
+  if mcp_registrations_drifted; then
+    info "Detected stale or missing MCP registrations; refreshing via rea setup..."
+    log_line "ensure: detected stale/missing MCP registrations; running rea setup --yes --all-detected"
+    refresh_mcp_registrations
   fi
   info "ready: $("$r" --version 2>/dev/null | head -n 1 || echo unknown)"
   return 0
@@ -365,6 +476,9 @@ cmd_update() {
   local r
   r="$(rea_cmd)" || { err "rea binary missing after npm install"; return 1; }
   info "Refreshing MCP registrations across detected agents..."
+  if [ -x "$PWNTOOLS_VENV/bin/python" ]; then
+    export REA_PWNTOOLS_PYTHON="$PWNTOOLS_VENV/bin/python"
+  fi
   "$r" setup --yes --all-detected 2>&1 | tee -a "$LOG_FILE" || warn "rea setup returned non-zero; check $LOG_FILE"
   cmd_ensure >/dev/null || true
   info "Verifying with rea doctor..."
@@ -382,6 +496,9 @@ cmd_doctor() {
 cmd_setup() {
   local r
   r="$(rea_cmd)" || { err "rea is not installed globally; run: gcage rea update"; return 1; }
+  if [ -x "$PWNTOOLS_VENV/bin/python" ]; then
+    export REA_PWNTOOLS_PYTHON="$PWNTOOLS_VENV/bin/python"
+  fi
   exec "$r" setup "$@"
 }
 

@@ -73,6 +73,7 @@
       "INSTALL_OPENHACK": "${localEnv:INSTALL_OPENHACK:1}",
       "INSTALL_REA": "${localEnv:INSTALL_REA:0}",
       "REA_VERSION": "${localEnv:REA_VERSION:}",
+      "KUNA_VERSION": "${localEnv:KUNA_VERSION:}",
       "INSTALL_SENTINEL": "${localEnv:INSTALL_SENTINEL:1}"
     }
   },
