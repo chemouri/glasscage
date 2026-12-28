@@ -641,8 +641,10 @@ class OpenHackPluginTests(unittest.TestCase):
 
             with patch.object(module, '_container_state', return_value=live), \
                  patch.object(rm, '_api', side_effect=api), \
+                 patch.object(rm, 'sync_ip_redirects', return_value=[]) as sync, \
                  patch.object(module, '_run') as mock_run:
                 self.assertEqual(rm.allow_many(['t.example']), ['t.example'])
+            sync.assert_called_once()
             self.assertIn(('PUT', '/api/policy'), calls)
             self.assertFalse(any('restart' in c.args[0] for c in mock_run.call_args_list))
 
@@ -653,7 +655,8 @@ class OpenHackPluginTests(unittest.TestCase):
                 return {'valid': True} if path.endswith('/validate') else {'ok': True}
 
             with patch.object(module, '_container_state', return_value=live), \
-                 patch.object(rm, '_api', side_effect=lying_api):
+                 patch.object(rm, '_api', side_effect=lying_api), \
+                 patch.object(rm, 'sync_ip_redirects', return_value=[]):
                 with self.assertRaises(RuntimeError):
                     rm.allow_many(['t2.example'])
 
@@ -981,3 +984,19 @@ class IpEgressAndCaTests(unittest.TestCase):
             self.assertIn(f'{rt._decepticon_home() / rt.DECEPTICON_CA_BUNDLE}:{rt.DECEPTICON_CA_PATH}:ro', spec['volumes'], svc)
             for k in rt.DECEPTICON_CA_ENV:
                 self.assertEqual(spec['environment'][k], rt.DECEPTICON_CA_PATH, (svc, k))
+
+
+class NoLiveRouterSideEffectsTests(unittest.TestCase):
+    """Regression: a unit test once called the real sync_ip_redirects and wiped
+    the developer's live gcage_ipallow table. Run allow_many paths with docker
+    calls forbidden and make sure none escape the mocks."""
+
+    def test_allow_paths_never_shell_out_to_docker(self):
+        def forbid(*a, **k):
+            raise AssertionError(f'unmocked subprocess call: {a[0] if a else k}')
+        with tempfile.TemporaryDirectory() as tmp:
+            rm = module.RouterManager(pathlib.Path(tmp))
+            with patch.object(module, '_container_state', return_value=None), \
+                 patch.object(module.subprocess, 'run', side_effect=forbid):
+                self.assertEqual(rm.allow_many(['offline.example']), ['offline.example'])
+
