@@ -46,7 +46,7 @@ gcage openhack scan [dir] [--openai|--anthropic|--codex ...]   # CLI scan; args 
 gcage openhack backup | restore [--force]
 gcage openhack build-images          # patched, router-aware pentest images (prebuild)
 gcage openhack preflight             # seed the router allowlist with baseline hosts
-gcage openhack allow <host>...       # add your target / model endpoint to the router allowlist
+gcage openhack allow <host>...       # add exact target / model hosts, live (add --subdomains for *.host)
 gcage openhack update                # vendored: reports pinned vs latest only
 gcage openhack dispose --confirm     # removes both containers, keeps scratchpad state
 ```
@@ -99,7 +99,7 @@ button for a running tool.
   (`scripts/security-tools/openhack/gcage-docker-shim`): a container created or run
   with no `--network` (the engine/runner container and the egress proxy) goes on
   `gcage-sec-net` with the router as DNS and default gateway (set by a short-lived
-  `gcage-sec-helper:1` container). The agent keeps its per-job `--internal` network
+  `gcage-sec-helper:<hash>` container). The agent keeps its per-job `--internal` network
   and reaches the world only through that proxy:
   `agent -> OpenHack proxy (scope allowlist) -> gcage-sec-router (domain allowlist)`.
   The model call from the engine is routed too. It is a routing seam, not a
@@ -119,9 +119,14 @@ button for a running tool.
   (pinned, reviewed Dockerfiles; not engagement traffic) and are not routed.
 - **Preflight allowlist.** `provision` and `start` seed the router with the tool's
   baseline hosts from `router_allow` in `openhack.json` (OpenAI, Anthropic, GitHub,
-  Docker registries), with a single router restart; `gcage openhack preflight`
-  re-runs it. Hosts that depend on you (your target, your model endpoint) are
-  added with `gcage openhack allow <host>...`. Note that image pulls and builds
+  Docker registries) through the router's policy API (validated and hot-reloaded,
+  no router restart, so running scans keep their connections); `gcage openhack
+  preflight` re-runs it. Hosts that depend on you (your target, your model
+  endpoint) are added with `gcage openhack allow <host>...`. Each host is exact:
+  `allow example.org` does not cover `www.example.org`. Pass `--subdomains` to
+  also add `*.example.org` (which matches every subdomain and the bare host), or
+  list the subdomains you are authorized to test. The command reads the active
+  policy back and fails if an entry did not land. Note that image pulls and builds
   happen on the host daemon, so those registry entries matter only for anything the
   operator itself fetches.
 

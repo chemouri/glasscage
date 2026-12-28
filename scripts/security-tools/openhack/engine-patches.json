@@ -29,7 +29,7 @@
       "file": "docker/runner.Dockerfile",
       "anchor": "ENTRYPOINT [\"python3\", \"-m\", \"ph4.pentest\"]\n",
       "where": "after",
-      "text": "# --- gcage: the route to the router is set right after start; wait for it (max 30s) before the engine's first request ---\nENTRYPOINT [\"sh\", \"-c\", \"i=0; until awk '$2==\\\"00000000\\\"{f=1} END{exit !f}' /proc/net/route || [ $i -ge 300 ]; do i=$((i+1)); sleep 0.1; done; exec python3 -m ph4.pentest \\\"$@\\\"\", \"--\"]\n# --- end gcage ---\n",
+      "text": "# --- gcage: the route to the router is set right after start; wait for it (max 30s) and fail loudly if missing ---\nENTRYPOINT [\"sh\", \"-c\", \"i=0; until awk '$2==\\\"00000000\\\"{f=1} END{exit !f}' /proc/net/route || [ $i -ge 300 ]; do i=$((i+1)); sleep 0.1; done; if ! awk '$2==\\\"00000000\\\"{f=1} END{exit !f}' /proc/net/route; then echo '[gcage] ERROR: container has no default route via gcage-sec-router (10.234.0.2); run \\\"gcage openhack start\\\" and \\\"gcage openhack doctor\\\" on the host.' >&2; exit 1; fi; exec python3 -m ph4.pentest \\\"$@\\\"\", \"--\"]\n# --- end gcage ---\n",
       "uses": [
         "@shim",
         "@router-ca"

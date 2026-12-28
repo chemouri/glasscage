@@ -502,3 +502,482 @@ class OpenHackPluginTests(unittest.TestCase):
         self.assertEqual(payload['router'], fake_router)
         ids = {t['id'] for t in payload['tools']}
         self.assertTrue({'decepticon', 'openhack', 'strix'}.issubset(ids))
+
+    def test_docker_shim_fails_fast_when_helper_missing_and_entrypoint_guards_route(self):
+        shim = module.DOCKER_SHIM
+        self.assertIn('ensure_helper || exit 1', shim)
+        self.assertIn('if ! route "$cid"; then', shim)
+        self.assertIn('"$REAL" rm -f "$cid"', shim)
+        self.assertIn('gcage openhack start', shim)
+
+        patches = json.loads((ROOT / 'scripts/security-tools/openhack/engine-patches.json').read_text())
+        ep_edit = next(e for e in patches['edits'] if 'ENTRYPOINT' in e['anchor'])
+        self.assertIn('no default route via gcage-sec-router', ep_edit['text'])
+        self.assertIn('exit 1', ep_edit['text'])
+
+    def test_openhack_readiness_and_drift_surface_missing_helper_and_stale_engine(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = pathlib.Path(tmp)
+            rt = module.Runtime(ws, module.plugins()['openhack'])
+            # Missing helper + missing .gcage-patched -> actionable warnings in both
+            # _readiness_report and check_drift.
+            running_openhack = {
+                'State': {'Running': True},
+                'NetworkSettings': {'Networks': {'gcage-sec-net': {}}},
+                'Mounts': [{'Source': '/var/run/docker.sock'}],
+            }
+            fake_router = {'running': True, 'healthy': True, 'firewall_active': True}
+
+            with patch.object(module, '_image_exists', return_value=False):
+                helper_ok, engine_ok, warnings = rt._readiness_report(
+                    running=True,
+                    net_isolated=True,
+                    router_st=fake_router,
+                    ui_healthy=True,
+                    check_dashboard=False,
+                )
+            self.assertFalse(helper_ok)
+            self.assertFalse(engine_ok)
+            joined = '\n'.join(warnings)
+            self.assertIn(module.HELPER_IMAGE, joined)
+            self.assertIn('gcage openhack start', joined)
+            self.assertIn('gcage openhack build-images', joined)
+
+            # check_drift also flags missing helper image when openhack is running.
+            (rt.root / 'engine-gcage').mkdir(parents=True, exist_ok=True)
+            with patch.object(module, '_container_state', side_effect=lambda n: running_openhack if n == 'gcage-sec-openhack' else None), \
+                 patch.object(module.RouterManager, 'status', return_value=fake_router), \
+                 patch.object(module, '_image_exists', return_value=False):
+                drift = '\n'.join(module.check_drift(ws))
+            self.assertIn(module.HELPER_IMAGE, drift)
+            self.assertIn('gcage openhack start', drift)
+
+    def test_openhack_start_auto_rebuilds_when_patched_engine_missing_or_stale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rt = module.Runtime(pathlib.Path(tmp), module.plugins()['openhack'])
+            info = {
+                'Config': {'Labels': {'gcage.security-owner': rt.owner}},
+                'State': {'Running': True},
+                'Mounts': [{'Source': '/var/run/docker.sock'}],
+                'NetworkSettings': {'Networks': {'gcage-sec-net': {}}},
+            }
+            with patch.object(module, '_container_state', return_value=info), \
+                 patch.object(rt.router, 'ensure'), \
+                 patch.object(rt.router, 'status', return_value={'running': True, 'healthy': True, 'firewall_active': True, 'ui_url': 'http://127.0.0.1:8092/'}), \
+                 patch.object(rt, 'wait'), \
+                 patch.object(rt, '_isolate_to_router_network'), \
+                 patch.object(rt, 'preflight'), \
+                 patch.object(rt, '_configure_dashboard_tool'), \
+                 patch.object(rt, 'start_ui'), \
+                 patch.object(rt, '_engine_status', return_value=(False, 'missing image')), \
+                 patch.object(rt, 'build_images') as mock_build:
+                rt.command('start')
+            mock_build.assert_called_once()
+
+    def test_allow_is_exact_by_default_and_subdomains_is_opt_in(self):
+        import yaml
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(module, '_container_state', return_value=None), \
+                 patch.object(module.sys, 'argv', ['security-runtime.py', 'openhack', 'allow', 'example.org', '--workspace', tmp]):
+                self.assertEqual(module.main(), 0)
+            pol = yaml.safe_load((pathlib.Path(tmp) / 'scratchpad/security-tools/router/egress.yaml').read_text())
+            self.assertIn('example.org', pol['allowed_domains'])
+            self.assertNotIn('*.example.org', pol['allowed_domains'])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(module, '_container_state', return_value=None), \
+                 patch.object(module.sys, 'argv', ['security-runtime.py', 'openhack', 'allow', 'wide.org', '--subdomains', '--workspace', tmp]):
+                self.assertEqual(module.main(), 0)
+            pol = yaml.safe_load((pathlib.Path(tmp) / 'scratchpad/security-tools/router/egress.yaml').read_text())
+            self.assertIn('wide.org', pol['allowed_domains'])
+            self.assertIn('*.wide.org', pol['allowed_domains'])
+
+    def test_allow_host_validation_rejects_ports_schemes_and_odd_dots(self):
+        self.assertEqual(module._normalize_allow_host('Example.ORG.'), 'example.org')
+        self.assertEqual(module._normalize_allow_host('[::1]'), '::1')
+        for bad in ('a.com:443', 'https://a.com', '.x.org', 'a..b', 'a b', '*', '*.'):
+            with self.assertRaises(ValueError, msg=bad):
+                module._normalize_allow_host(bad)
+        self.assertEqual(module._expand_allow_hosts(['a.org', '1.2.3.4', '*.b.org'], subdomains=True),
+                         ['a.org', '*.a.org', '1.2.3.4', '*.b.org'])
+
+    def test_add_allowed_domains_handles_ui_rewritten_policies(self):
+        import yaml
+        cases = [
+            "version: '1.0'\nallowed_domains: []\nblocked_domains: []\n",
+            "allowed_domains: [a.com, 'b.com']\nservices: []\n",
+            "allowed_domains:\n- a.com\nblocked_domains: []\n",
+            "allowed_domains:\n  - a.com\n  # note\n  - \"*.b.com\"\n\nmode: enforce\n",
+            "mode: enforce\n",
+        ]
+        for text in cases:
+            new, added = module._add_allowed_domains(text, ['x.org', '*.x.org', 'a.com'])
+            before, after = yaml.safe_load(text), yaml.safe_load(new)
+            self.assertIn('x.org', after['allowed_domains'], text)
+            self.assertIn('*.x.org', after['allowed_domains'], text)
+            self.assertEqual(after['allowed_domains'].count('a.com'), 1, text)
+            self.assertEqual({k: v for k, v in after.items() if k != 'allowed_domains'},
+                             {k: v for k, v in before.items() if k != 'allowed_domains'}, text)
+            self.assertEqual(set(added), {'x.org', '*.x.org', 'a.com'} - set(before.get('allowed_domains') or []))
+        with self.assertRaises(ValueError):
+            module._add_allowed_domains('allowed_domains: [\n  a.com ]\n', ['x.org'])
+
+    def test_allow_many_hot_reloads_live_router_without_restart_and_verifies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rm = module.RouterManager(pathlib.Path(tmp))
+            live = {'State': {'Running': True}}
+            policy = {'yaml': 'allowed_domains: []\n'}
+            calls = []
+
+            def api(method, path, body=None, timeout=10):
+                calls.append((method, path))
+                if method == 'GET':
+                    doms = module._parse_allowed_domains(policy['yaml'])[0]
+                    return {'yaml': policy['yaml'], 'policy': {'allowed_domains': doms}}
+                if path.endswith('/validate'):
+                    return {'valid': True}
+                policy['yaml'] = body['yaml']
+                return {'ok': True}
+
+            with patch.object(module, '_container_state', return_value=live), \
+                 patch.object(rm, '_api', side_effect=api), \
+                 patch.object(module, '_run') as mock_run:
+                self.assertEqual(rm.allow_many(['t.example']), ['t.example'])
+            self.assertIn(('PUT', '/api/policy'), calls)
+            self.assertFalse(any('restart' in c.args[0] for c in mock_run.call_args_list))
+
+            # A router that accepts the PUT but does not activate the entry must fail loudly.
+            def lying_api(method, path, body=None, timeout=10):
+                if method == 'GET':
+                    return {'yaml': 'allowed_domains: []\n', 'policy': {'allowed_domains': []}}
+                return {'valid': True} if path.endswith('/validate') else {'ok': True}
+
+            with patch.object(module, '_container_state', return_value=live), \
+                 patch.object(rm, '_api', side_effect=lying_api):
+                with self.assertRaises(RuntimeError):
+                    rm.allow_many(['t2.example'])
+
+    def test_set_router_default_route_falls_back_to_helper_when_ip_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rt = module.Runtime(pathlib.Path(tmp), module.plugins()['strix'])
+            calls = []
+
+            class FakeRes:
+                returncode = 1
+
+            with patch.object(module.subprocess, 'run', return_value=FakeRes()), \
+                 patch.object(module, '_ensure_helper_image') as mock_helper, \
+                 patch.object(module, '_run', side_effect=lambda a, **k: calls.append(list(a)) or ''):
+                rt._set_router_default_route_and_dns()
+
+            mock_helper.assert_called_once()
+            self.assertTrue(any(
+                c[:4] == ['docker', 'run', '--rm', '--network']
+                and f'container:{rt.name}' in c
+                and module.HELPER_IMAGE in c
+                and module.ROUTER_IP in c
+                for c in calls
+            ))
+            self.assertTrue(any(
+                c[:4] == ['docker', 'exec', '-u', '0'] and '/etc/resolv.conf' in c[-1]
+                for c in calls
+            ))
+
+    def test_decepticon_bridge_restores_router_default_route_after_compose_connect(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rt = module.Runtime(pathlib.Path(tmp), module.plugins()['decepticon'])
+            info = {'NetworkSettings': {'Networks': {'gcage-sec-net': {}}}}
+            with patch.object(rt, '_decepticon_compose_network', return_value='decepticon_decepticon-net'), \
+                 patch.object(module, '_container_state', return_value=info), \
+                 patch.object(module, '_run') as mock_run, \
+                 patch.object(rt, '_set_router_default_route_and_dns') as mock_route, \
+                 patch.object(rt, '_ensure_decepticon_socat'), \
+                 patch.object(rt, '_loopback_forwarded', return_value=True):
+                self.assertTrue(rt._ensure_decepticon_bridge())
+            mock_run.assert_any_call(['docker', 'network', 'connect', 'decepticon_decepticon-net', rt.name], check=False)
+            mock_route.assert_called_once()
+
+
+class HardeningTests(unittest.TestCase):
+    """Regressions found reviewing 0.7.9: stale engines, helper builds,
+    pre-3.12 PermissionError, uncaught docker timeouts."""
+
+    def test_engine_marker_binds_version_patches_and_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rt = module.Runtime(pathlib.Path(tmp), module.plugins()['openhack'])
+            fp = {'engine_version': rt.plugin['version'], 'patches_sha256': 'p1', 'source_sha256': 's1'}
+            rt.patched_engine.mkdir(parents=True)
+            marker = rt.patched_engine / '.gcage-patched'
+            images = {'proxy': 'openhack-pentest-proxy:aaa'}
+            (rt.patched_engine / 'docker').mkdir()
+            (rt.patched_engine / 'docker/gcage-docker-shim').write_text(module.DOCKER_SHIM)
+            spec = json.loads((module.ROOT / rt.plugin['engine']['patches']).read_text())
+            for e in spec['edits']:
+                f = rt.patched_engine / e['file']
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text((f.read_text() if f.exists() else '') + e['anchor'] + e['text'])
+            with patch.object(rt, '_engine_fingerprint', return_value=fp), \
+                 patch.object(module, '_image_exists', return_value=True):
+                # Pre-fix marker (image map only) is stale, not current.
+                marker.write_text(json.dumps(images))
+                ok, why = rt._engine_status()
+                self.assertFalse(ok)
+                self.assertIn('build-images', why)
+                marker.write_text(json.dumps({**fp, 'images': images}))
+                self.assertEqual(rt._engine_status(), (True, None))
+                for key, val in (('engine_version', '0.0.1'), ('patches_sha256', 'old'), ('source_sha256', 'old')):
+                    marker.write_text(json.dumps({**fp, key: val, 'images': images}))
+                    ok, why = rt._engine_status()
+                    self.assertFalse(ok, key)
+                    self.assertIn('gcage openhack build-images', why)
+
+    def test_helper_tag_is_content_hash_and_rendered_into_shim(self):
+        self.assertRegex(module.HELPER_IMAGE, r'^gcage-sec-helper:[0-9a-f]{12}$')
+        self.assertIn(module.HELPER_IMAGE, module.DOCKER_SHIM)
+        self.assertNotIn('@@', module.DOCKER_SHIM)
+
+    def test_helper_build_failure_is_actionable_not_a_traceback(self):
+        class Res:
+            returncode = 1
+            stderr = 'failed to resolve source metadata for docker.io/library/ubuntu:26.04\n'
+        with patch.object(module, '_image_exists', return_value=False), \
+             patch.object(module.subprocess, 'run', return_value=Res()):
+            with self.assertRaises(module.HelperImageError) as ctx:
+                module._ensure_helper_image()
+        self.assertIn('failed to resolve source metadata', str(ctx.exception))
+        self.assertIn('nothing was started', str(ctx.exception))
+
+    def test_path_present_survives_permission_error(self):
+        class Denied:
+            def exists(self):
+                raise PermissionError(13, 'Permission denied')
+        self.assertTrue(module._path_present(Denied()))
+        self.assertFalse(module._path_present(pathlib.Path('/nonexistent/gcage')))
+
+    def test_default_gateway_check_never_raises_on_timeout(self):
+        def boom(*a, **k):
+            raise module.subprocess.TimeoutExpired(a[0], 5)
+        with patch.object(module.subprocess, 'run', side_effect=boom), \
+             patch.object(module, '_image_exists', return_value=False):
+            self.assertIsNone(module._default_gateway_is('c', '10.234.0.2'))
+
+    def test_default_gateway_requires_every_default_route_via_router(self):
+        table = ('Iface\tDestination\tGateway\tFlags\n'
+                 'eth0\t00000000\t0200EA0A\t0003\n')
+        bypass = table + 'eth1\t00000000\t010019AC\t0003\n'
+
+        class Res:
+            returncode = 0
+
+        def run_with(out):
+            r = Res()
+            r.stdout = out
+            return lambda *a, **k: r
+        with patch.object(module.subprocess, 'run', side_effect=run_with(table)):
+            self.assertTrue(module._default_gateway_is('c', '10.234.0.2'))
+        with patch.object(module.subprocess, 'run', side_effect=run_with(bypass)):
+            self.assertFalse(module._default_gateway_is('c', '10.234.0.2'))
+
+
+class DecepticonEnforcementTests(unittest.TestCase):
+    """The Decepticon Compose stack must stay behind gcage-sec-router, and a
+    new upstream release must not start until its compose file is re-reviewed."""
+
+    def setUp(self):
+        self.fx = module._decepticon_fixture()
+        self.plugin = module.plugins()['decepticon']
+
+    def test_fixture_is_bound_to_the_decepticon_pin(self):
+        self.assertEqual(self.fx['decepticon_version'], self.plugin['version'],
+                         'Decepticon pin bumped without re-reviewing compose-fixture.json')
+        self.assertRegex(self.fx['compose_sha256'], r'^[0-9a-f]{64}$')
+        import ipaddress
+        sec = ipaddress.ip_network(module.SEC_SUBNET)
+        nets = [ipaddress.ip_network(n['subnet']) for n in self.fx['networks'].values()]
+        for spec, net in zip(self.fx['networks'].values(), nets):
+            self.assertIn(ipaddress.ip_address(spec['router_ip']), net)
+            self.assertFalse(net.overlaps(sec))
+        self.assertFalse(any(a.overlaps(b) for i, a in enumerate(nets) for b in nets[i + 1:]))
+
+    def test_override_makes_every_network_external_and_sets_router_dns(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rt = module.Runtime(pathlib.Path(tmp), self.plugin)
+            ovr = rt._render_decepticon_override()
+        for key in self.fx['networks']:
+            self.assertIn(f'  {key}: !override\n    external: true\n    name: {self.fx["project"]}_{key}\n', ovr)
+        for svc in self.fx['services']:
+            self.assertIn(f'  {svc}:\n    dns: [{module.ROUTER_IP}]\n', ovr)
+
+    def test_install_refuses_when_fixture_version_differs_from_pin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plugin = dict(self.plugin, version='9.9.9')
+            rt = module.Runtime(pathlib.Path(tmp), plugin)
+            with patch.object(module, '_run') as mock_run:
+                with self.assertRaises(RuntimeError) as ctx:
+                    rt._install_decepticon_enforcement()
+            mock_run.assert_not_called()
+            self.assertIn('compose-fixture.json', str(ctx.exception))
+
+    def test_stack_violations_flag_bridge_networks_and_bypass_routes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rt = module.Runtime(pathlib.Path(tmp), self.plugin)
+            mgmt = f'{self.fx["project"]}_decepticon-net'
+            good = {'Id': 'g', 'Name': '/decepticon-postgres', 'HostConfig': {'NetworkMode': mgmt},
+                    'NetworkSettings': {'Networks': {mgmt: {}}}}
+            leaked = {'Id': 'l', 'Name': '/decepticon-web', 'HostConfig': {'NetworkMode': 'bridge'},
+                      'NetworkSettings': {'Networks': {'bridge': {}}}}
+            with patch.object(rt, '_decepticon_stack_containers', return_value=[good, leaked]), \
+                 patch.object(module, '_network_state', return_value={'Internal': False}), \
+                 patch.object(module, '_default_gateway_is', return_value=False):
+                problems = rt.decepticon_stack_violations()
+            joined = '\n'.join(problems)
+            self.assertIn('is not --internal', joined)
+            self.assertIn('decepticon-web is on bridge', joined)
+            self.assertIn('decepticon-postgres default route is not via', joined)
+            with patch.object(rt, '_decepticon_stack_containers', return_value=[good]), \
+                 patch.object(module, '_network_state', return_value={'Internal': True}), \
+                 patch.object(module, '_default_gateway_is', return_value=True):
+                self.assertEqual(rt.decepticon_stack_violations(), [])
+
+    def _run_shim(self, tmp, compose_text, args, config_nets='decepticon-net\nsandbox-net\n', config_extra=''):
+        import subprocess
+        home = pathlib.Path(tmp) / 'home'
+        home.mkdir()
+        (home / 'docker-compose.yml').write_text(compose_text)
+        (home / 'docker-compose.gcage.yml').write_text('# override\n')
+        log = pathlib.Path(tmp) / 'calls.log'
+        fake = pathlib.Path(tmp) / 'docker'
+        fake.write_text(
+            '#!/bin/bash\n'
+            f'echo "$*" >> {log}\n'
+            'case "$*" in\n'
+            f'  *"config --networks"*) printf "{config_nets}" ;;\n'
+            f'  *" config") printf "services:\\n  a:\\n{config_extra}" ;;\n'
+            'esac\n'
+            'exit 0\n')
+        fake.chmod(0o755)
+        sha = __import__('hashlib').sha256(compose_text.encode()).hexdigest() if compose_text == 'reviewed\n' else '0' * 64
+        with tempfile.TemporaryDirectory() as t2:
+            rt = module.Runtime(pathlib.Path(t2), self.plugin)
+            with patch.object(rt, '_decepticon_home', return_value=home), \
+                 patch.dict(self.fx, {'compose_sha256': sha}), \
+                 patch.object(module, '_decepticon_fixture', return_value=self.fx):
+                shim = rt._render_decepticon_shim()
+        shim = shim.replace('REAL=/usr/bin/docker', f'REAL={fake}')
+        script = pathlib.Path(tmp) / 'shim'
+        script.write_text(shim)
+        main = str(home / 'docker-compose.yml')
+        argv = [a.replace('@MAIN@', main) for a in args]
+        res = subprocess.run(['bash', str(script), *argv], capture_output=True, text=True, timeout=30)
+        return res, (log.read_text() if log.exists() else ''), str(home / 'docker-compose.gcage.yml')
+
+    def test_shim_refuses_unreviewed_compose_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            res, calls, _ = self._run_shim(tmp, 'tampered\n', ['compose', '-p', 'decepticon', '-f', '@MAIN@', 'up', '-d'])
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn('not the release gcage reviewed', res.stderr)
+        self.assertNotIn(' up ', calls)
+
+    def test_shim_layers_override_and_routes_on_reviewed_compose(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            res, calls, ovr = self._run_shim(tmp, 'reviewed\n', ['compose', '-p', 'decepticon', '-f', '@MAIN@', 'up', '-d'])
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn(f'-f {ovr} up -d', calls)
+        self.assertIn(f'image inspect {module.HELPER_IMAGE}', calls)
+        self.assertIn('ps -q --filter label=com.docker.compose.project=decepticon', calls)
+
+    def test_shim_refuses_networks_outside_fixture_and_network_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            res, _, _ = self._run_shim(tmp, 'reviewed\n', ['compose', '-p', 'decepticon', '-f', '@MAIN@', 'up', '-d'],
+                                       config_nets='decepticon-net\\nrogue-net\\n')
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("network 'rogue-net'", res.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            res, _, _ = self._run_shim(tmp, 'reviewed\n', ['compose', '-p', 'decepticon', '-f', '@MAIN@', 'up', '-d'],
+                                       config_extra='    network_mode: host\\n')
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn('network_mode', res.stderr)
+
+    def test_shim_rejects_foreign_compose_file_and_passes_read_only_calls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            res, _, _ = self._run_shim(tmp, 'reviewed\n', ['compose', '-f', '/tmp/other.yml', 'up'])
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn('unexpected file', res.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            res, calls, ovr = self._run_shim(tmp, 'tampered\n', ['compose', '-p', 'decepticon', '-f', '@MAIN@', 'ps'])
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn(f'-f {ovr} ps', calls)
+
+
+class IpEgressAndCaTests(unittest.TestCase):
+    """IP allowlisting (block_direct_ip + private-range redirect) and the
+    router CA reaching the Decepticon stack."""
+
+    BASE = "version: '1.0'\nmode: enforce\ndefault_action: block\nmitigations:\n  block_direct_ip: true\nallowed_domains:\n  - a.com\n"
+
+    def test_ip_allow_turns_off_block_direct_ip_only_with_default_block(self):
+        out = module._ip_allow_policy(self.BASE, ['172.17.0.3'])
+        self.assertIn('block_direct_ip: false', out)
+        self.assertEqual(module._ip_allow_policy(self.BASE, []), self.BASE)
+        with self.assertRaises(ValueError):
+            module._ip_allow_policy(self.BASE.replace('default_action: block', 'default_action: allow'), ['1.2.3.4'])
+        added = module._set_block_direct_ip("default_action: block\nallowed_domains: []\n", False)
+        self.assertIn('mitigations:\n  block_direct_ip: false', added)
+
+    def test_private_ip_literals_pick_only_private_ipv4(self):
+        self.assertEqual(module._private_ip_literals(['172.17.0.3', '8.8.8.8', 'a.com', '10.0.0.1', '127.0.0.1', '::1']),
+                         ['10.0.0.1', '172.17.0.3'])
+
+    def test_sync_ip_redirects_rebuilds_table_from_live_allowlist(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rm = module.RouterManager(pathlib.Path(tmp))
+            seen = {}
+
+            class Res:
+                returncode = 0
+                stderr = ''
+
+            def run(cmd, **kw):
+                seen['cmd'], seen['input'] = cmd, kw.get('input', '')
+                return Res()
+            with patch.object(rm, '_api', return_value={'policy': {'allowed_domains': ['a.com', '172.17.0.3', '8.8.8.8']}}), \
+                 patch.object(module.subprocess, 'run', side_effect=run):
+                self.assertEqual(rm.sync_ip_redirects(), ['172.17.0.3'])
+            self.assertIn('delete table ip gcage_ipallow', seen['input'])
+            self.assertIn('ip daddr { 172.17.0.3 }', seen['input'])
+            self.assertIn('redirect to :8443', seen['input'])
+            self.assertNotIn('8.8.8.8', seen['input'])
+            with patch.object(rm, '_api', return_value={'policy': {'allowed_domains': ['a.com']}}), \
+                 patch.object(module.subprocess, 'run', side_effect=run):
+                self.assertEqual(rm.sync_ip_redirects(), [])
+            self.assertNotIn('add rule', seen['input'])
+
+    def test_allow_ip_live_disables_block_direct_ip_and_syncs_redirect(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rm = module.RouterManager(pathlib.Path(tmp))
+            policy = {'yaml': self.BASE}
+
+            def api(method, path, body=None, timeout=10):
+                if method == 'GET':
+                    return {'yaml': policy['yaml'], 'policy': {'allowed_domains': module._parse_allowed_domains(policy['yaml'])[0]}}
+                if path.endswith('/validate'):
+                    return {'valid': True}
+                policy['yaml'] = body['yaml']
+                return {'ok': True}
+            with patch.object(module, '_container_state', return_value={'State': {'Running': True}}), \
+                 patch.object(rm, '_api', side_effect=api), \
+                 patch.object(rm, 'sync_ip_redirects') as sync:
+                self.assertEqual(rm.allow_many(['172.17.0.3']), ['172.17.0.3'])
+            self.assertIn('block_direct_ip: false', policy['yaml'])
+            sync.assert_called()
+
+    def test_decepticon_override_mounts_router_ca_bundle_for_every_service(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rt = module.Runtime(pathlib.Path(tmp), module.plugins()['decepticon'])
+            ovr = rt._render_decepticon_override()
+        import yaml
+        doc = yaml.safe_load(ovr.replace('!override', ''))
+        for svc, spec in doc['services'].items():
+            self.assertIn(f'{rt._decepticon_home() / rt.DECEPTICON_CA_BUNDLE}:{rt.DECEPTICON_CA_PATH}:ro', spec['volumes'], svc)
+            for k in rt.DECEPTICON_CA_ENV:
+                self.assertEqual(spec['environment'][k], rt.DECEPTICON_CA_PATH, (svc, k))

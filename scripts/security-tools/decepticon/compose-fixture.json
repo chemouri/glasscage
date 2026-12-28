@@ -1,0 +1,15 @@
+{
+  "decepticon_version": "2.2.2",
+  "compose_file": "docker-compose.yml",
+  "compose_sha256": "37c9cf130b37dba4af6fccf8443a8985c51b85e566fff3f79cce466e89ebc394",
+  "project": "decepticon",
+  "networks": {
+    "decepticon-net": {"subnet": "10.234.11.0/24", "router_ip": "10.234.11.2"},
+    "sandbox-net": {"subnet": "10.234.12.0/24", "router_ip": "10.234.12.2"}
+  },
+  "services": [
+    "bhce", "bhce-neo4j", "bhce-postgres-init", "c2-sliver", "cli", "langgraph",
+    "litellm", "neo4j", "postgres", "rea-mcp", "sandbox", "skillogy", "web"
+  ],
+  "note": "Reviewed for Decepticon v2.2.2. gcage pre-creates every network above as --internal, attaches gcage-sec-router at router_ip, and layers docker-compose.gcage.yml over the upstream compose file (networks become external, DNS points at the router). The operator's docker shim refuses to run compose against a compose file whose sha256 differs from compose_sha256, so a new upstream version cannot start its stack outside the router until this fixture is re-reviewed."
+}

@@ -5,7 +5,7 @@ Topology:
   - Isolated internal Docker network `gcage-sec-net` (10.234.0.0/24, --internal,
     zero host NAT and zero direct internet route).
   - `gcage-sec-router` attached to `gcage-sec-net` (10.234.0.2) and `bridge`.
-    Runs Glassgate v0.5.5 in transparent container-interception mode with
+    Runs Glassgate v0.5.6 in transparent container-interception mode with
     nftables prerouting + dnsmasq on 10.234.0.2:53 + DROP on raw FORWARD.
     Publishes its Glassgate Web UI on host loopback 127.0.0.1:8092 (default).
   - Dedicated CLI containers (`gcage-sec-strix`, `gcage-sec-decepticon`) run
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 import pathlib
@@ -33,6 +34,7 @@ import tarfile
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -51,13 +53,27 @@ allowed_domains:
 blocked_domains: []
 services: []
 """
-HELPER_IMAGE = 'gcage-sec-helper:1'
+# The helper is a throwaway NET_ADMIN container that sets a default route in
+# another container's namespace. Its tag is a hash of its Dockerfile, so a
+# change to the recipe gives a new tag and existing installs rebuild it.
+HELPER_BASE = 'ubuntu:26.04'
+HELPER_DOCKERFILE = (
+    f'FROM {HELPER_BASE}\nRUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive '
+    'apt-get install -y -qq --no-install-recommends iproute2 >/dev/null && '
+    'rm -rf /var/lib/apt/lists/*\n'
+)
+HELPER_IMAGE = 'gcage-sec-helper:' + hashlib.sha256(HELPER_DOCKERFILE.encode()).hexdigest()[:12]
 # The `docker` wrapper installed in dashboard-tool operator containers (and, via
-# the engine patch, in OpenHack's runner image): scripts/security-tools/openhack/
-# gcage-docker-shim. Containers started without an explicit --network land on
-# gcage-sec-net behind the router.
+# the engine patch, in OpenHack's runner image). Containers started without an
+# explicit --network land on gcage-sec-net behind the router.
 SHIM_FILE = ROOT / 'scripts/security-tools/openhack/gcage-docker-shim'
-DOCKER_SHIM = SHIM_FILE.read_text()
+# The helper tag is rendered in, so the shim (and the patched runner image that
+# embeds it) changes whenever the helper does.
+DOCKER_SHIM = SHIM_FILE.read_text().replace('@@HELPER@@', HELPER_IMAGE)
+# Decepticon's own Compose stack is enforced through a reviewed fixture: see
+# scripts/security-tools/decepticon/compose-fixture.json.
+DECEPTICON_FIXTURE_FILE = ROOT / 'scripts/security-tools/decepticon/compose-fixture.json'
+DECEPTICON_SHIM_FILE = ROOT / 'scripts/security-tools/decepticon/gcage-docker-shim'
 DEFAULT_ROUTER_CONFIG = """proxy_bind: 0.0.0.0
 ui_bind: 0.0.0.0
 ui_port: 8090
@@ -105,6 +121,228 @@ def _container_state(name: str) -> dict | None:
         return None
 
 
+def _image_exists(image: str) -> bool:
+    return subprocess.run(
+        ['docker', 'image', 'inspect', image],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    ).returncode == 0
+
+
+class HelperImageError(RuntimeError):
+    """The routing helper image is missing and could not be built."""
+
+
+def _ensure_helper_image() -> None:
+    """Build the routing helper if missing. Raises HelperImageError with a
+    remediation hint instead of a raw CalledProcessError (offline host,
+    registry rate limit, apt mirror down)."""
+    if _image_exists(HELPER_IMAGE):
+        return
+    print(f'[security-tool] Building {HELPER_IMAGE} (iproute2 for routing containers via {ROUTER_NAME})...', flush=True)
+    try:
+        res = subprocess.run(
+            ['docker', 'build', '-q', '-t', HELPER_IMAGE, '-'],
+            text=True, timeout=300, input=HELPER_DOCKERFILE,
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        )
+    except subprocess.TimeoutExpired:
+        res = None
+    if res is None or res.returncode != 0:
+        detail = ((res.stderr or '').strip().splitlines() or ['timed out after 300s'])[-1] if res else 'timed out after 300s'
+        raise HelperImageError(
+            f'could not build routing helper image {HELPER_IMAGE} from {HELPER_BASE} ({detail}). '
+            f'Containers cannot be routed via {ROUTER_NAME} without it, so nothing was started. '
+            f'Check the host can pull {HELPER_BASE} and reach the Ubuntu apt mirrors, then retry.'
+        )
+
+
+def _router_route_hex() -> str:
+    """Convert ROUTER_IP (e.g. 10.234.0.2) to /proc/net/route little-endian hex."""
+    parts = [int(p) for p in ROUTER_IP.split('.')]
+    return ''.join(f'{b:02X}' for b in reversed(parts))
+
+
+def _route_hex(ip: str) -> str:
+    return ''.join(f'{int(b):02X}' for b in reversed(ip.split('.')))
+
+
+def _default_gateway_is(container: str, gateway: str) -> bool | None:
+    """True/False for whether `container`'s IPv4 default route is via
+    `gateway`; None when the container cannot be inspected (stopped, no awk,
+    docker slow). Never raises: callers are status and list paths."""
+    def table(cmd: list[str]) -> str | None:
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=5)
+        except (subprocess.TimeoutExpired, OSError):
+            return None
+        return res.stdout if res.returncode == 0 else None
+
+    out = table(['docker', 'exec', container, 'cat', '/proc/net/route'])
+    if out is None and _image_exists(HELPER_IMAGE):
+        # Distroless images (no cat/awk): read the table from a helper that
+        # shares the container's network namespace.
+        out = table(['docker', 'run', '--rm', '--network', f'container:{container}',
+                     '--entrypoint', 'cat', HELPER_IMAGE, '/proc/net/route'])
+    if out is None:
+        return None
+    gws = [cols[2] for cols in (ln.split() for ln in out.splitlines()[1:]) if len(cols) > 2 and cols[1] == '00000000']
+    return bool(gws) and all(g == _route_hex(gateway) for g in gws)
+
+
+def _path_present(path: pathlib.Path) -> bool:
+    """Path.exists() that treats an unreadable parent as 'present'. Before
+    Python 3.12, exists() raises PermissionError under root-owned 0700
+    directories (Decepticon's state dir); 3.12+ returns False, which would
+    silently skip checks."""
+    try:
+        return path.exists()
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _is_ip_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host.strip('[]'))
+        return True
+    except ValueError:
+        return False
+
+
+_DOMAIN_RE = re.compile(r'(\*\.)?[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*')
+
+
+def _normalize_allow_host(raw: str) -> str:
+    """Validate one allowlist entry: a hostname, '*.' + hostname, or an IP
+    literal. Ports, paths, schemes and stray dots are rejected because
+    Glassgate matches allowed_domains on the bare host."""
+    host = raw.strip().lower().rstrip('.')
+    if _is_ip_literal(host):
+        return host.strip('[]')
+    if not host or not _DOMAIN_RE.fullmatch(host) or len(host) > 253:
+        raise ValueError(f'Invalid host: {raw!r} (use a bare hostname like example.org, '
+                         f'*.example.org for subdomains, or an IP; no scheme, port or path)')
+    return host
+
+
+def _expand_allow_hosts(hosts: list[str], *, subdomains: bool) -> list[str]:
+    """Normalize hosts and, when asked, add '*.host' for each plain hostname."""
+    out: list[str] = []
+    for h in hosts:
+        n = _normalize_allow_host(h)
+        if n not in out:
+            out.append(n)
+        if subdomains and not n.startswith('*.') and not _is_ip_literal(n) and '.' in n:
+            w = '*.' + n
+            if w not in out:
+                out.append(w)
+    return out
+
+
+def _yaml_domain_line(domain: str) -> str:
+    """Format a domain/wildcard entry safely for YAML (leading '*' must be quoted)."""
+    return f'  - "{domain}"\n' if domain.startswith('*') else f'  - {domain}\n'
+
+
+def _parse_allowed_domains(text: str) -> tuple[list[str], tuple[int, int] | None]:
+    """Return (entries, (start, end)) of the top-level allowed_domains key.
+    Understands block style and single-line flow style (`[]`, `[a, "b"]`).
+    Raises ValueError for anything else so callers never guess."""
+    m = re.search(r'^allowed_domains:[ \t]*(.*)$', text, re.M)
+    if not m:
+        return [], None
+    rest = m.group(1).split(' #', 1)[0].strip()
+    end = m.end() + 1 if m.end() < len(text) else m.end()
+    unq = lambda v: v.strip().strip('"').strip("'").strip()
+    if rest.startswith('['):
+        if not rest.endswith(']'):
+            raise ValueError('allowed_domains uses multi-line flow style; edit it in the router UI instead')
+        items = [unq(v) for v in rest[1:-1].split(',') if unq(v)]
+        return items, (m.start(), end)
+    if rest:
+        raise ValueError(f'allowed_domains has an unexpected value ({rest!r}); edit it in the router UI instead')
+    items: list[str] = []
+    pos = end
+    for line in text[end:].splitlines(keepends=True):
+        body = line.strip()
+        if not body or body.startswith('#'):
+            pos += len(line)
+            continue
+        lm = re.match(r'^[ \t]*-[ \t]+(.*?)[ \t]*$', line.rstrip('\n'))
+        if not lm:
+            break
+        items.append(unq(lm.group(1).split(' #', 1)[0]))
+        pos += len(line)
+    return items, (m.start(), pos)
+
+
+def _add_allowed_domains(text: str, domains: list[str]) -> tuple[str, list[str]]:
+    """Return (new_text, added) with `domains` appended to the top-level
+    allowed_domains list (block or flow style, or a missing key). The result is
+    re-parsed and must contain every entry, otherwise ValueError: never report
+    success for an edit that did not land."""
+    current, span = _parse_allowed_domains(text)
+    existing = {d.lower() for d in current}
+    added = [d for d in domains if d.lower() not in existing]
+    if not added:
+        return text, []
+    entries = current + added
+    block = 'allowed_domains:\n' + ''.join(_yaml_domain_line(d) for d in entries)
+    if span:
+        new = text[:span[0]] + block + text[span[1]:]
+    else:
+        new = text.rstrip('\n') + '\n' + block
+    after, _ = _parse_allowed_domains(new)
+    if after != entries or new.replace(block, '', 1) != (text[:span[0]] + text[span[1]:] if span else text.rstrip('\n') + '\n'):
+        raise ValueError('could not update allowed_domains in egress.yaml safely; edit it in the router UI instead')
+    return new, added
+
+
+def _set_block_direct_ip(text: str, value: bool) -> str:
+    """Set mitigations.block_direct_ip in egress.yaml text (adds the key or the
+    mitigations block when absent). Glassgate defaults it to true."""
+    val = 'true' if value else 'false'
+    if re.search(r'^[ \t]+block_direct_ip:', text, re.M):
+        return re.sub(r'^([ \t]+block_direct_ip:[ \t]*)\S+', lambda m: m.group(1) + val, text, count=1, flags=re.M)
+    if re.search(r'^mitigations:[ \t]*$', text, re.M):
+        return re.sub(r'^mitigations:[ \t]*\n', f'mitigations:\n  block_direct_ip: {val}\n', text, count=1, flags=re.M)
+    return text.rstrip('\n') + f'\nmitigations:\n  block_direct_ip: {val}\n'
+
+
+def _ip_allow_policy(text: str, ips: list[str]) -> str:
+    """Glassgate's block_direct_ip refuses every IP literal, allowlisted or
+    not. With default_action: block, turning it off keeps non-allowlisted IPs
+    blocked (default_block), so allowlisted IPs become reachable and nothing
+    else. Refuse when the policy does not default to block."""
+    if not ips:
+        return text
+    m = re.search(r'^default_action:[ \t]*["\']?(\w+)', text, re.M)
+    if not m or m.group(1) != 'block':
+        raise ValueError('allowing IP destinations needs default_action: block in egress.yaml; '
+                         'otherwise disabling block_direct_ip would open every IP')
+    return _set_block_direct_ip(text, False)
+
+
+def _ip_allow_note(targets: list[str]) -> str | None:
+    ips = [t for t in targets if _is_ip_literal(t)]
+    if not ips:
+        return None
+    return (f'IP destinations allowed: {", ".join(ips)} (all ports). Glassgate\'s block_direct_ip is now off; '
+            'IPs that are not in allowed_domains stay blocked by default_action: block. '
+            'Prefer a hostname when you have one: an IP entry cannot be checked against TLS SNI.')
+
+
+def _private_ip_literals(domains: list[str]) -> list[str]:
+    out = []
+    for d in domains:
+        if _is_ip_literal(d):
+            ip = ipaddress.ip_address(d.strip('[]'))
+            if ip.version == 4 and ip.is_private and not ip.is_loopback:
+                out.append(str(ip))
+    return sorted(set(out))
+
+
 def _step(msg: str) -> None:
     print(f'[security-tool] {msg}', flush=True)
 
@@ -144,6 +382,19 @@ def _sha256_of(path: pathlib.Path) -> str:
         for chunk in iter(lambda: f.read(1 << 20), b''):
             h.update(chunk)
     return h.hexdigest()
+
+
+def _decepticon_fixture() -> dict:
+    return json.loads(DECEPTICON_FIXTURE_FILE.read_text())
+
+
+def _network_state(name: str) -> dict | None:
+    out = _run(['docker', 'network', 'inspect', name], capture=True, check=False)
+    try:
+        items = json.loads(out) if out else []
+    except json.JSONDecodeError:
+        return None
+    return items[0] if items else None
 
 
 def _ensure_sec_network() -> None:
@@ -235,6 +486,10 @@ class RouterManager:
                             # Enforce fail-closed raw FORWARD drop so nothing bypasses Glassgate
                             _run(['docker', 'exec', ROUTER_NAME, 'nft', 'add', 'chain', 'inet', 'glassgate',
                                   'sec_forward_drop', '{ type filter hook forward priority 10; policy drop; }'], check=False)
+                            try:
+                                self.sync_ip_redirects()
+                            except RuntimeError as exc:
+                                print(f'[security-router] WARNING: {exc}', file=sys.stderr)
                             return
                 except Exception:
                     pass
@@ -291,27 +546,100 @@ class RouterManager:
             'recent_flows': flows_count,
         }
 
+    def _api(self, method: str, path: str, body: dict | None = None, timeout: int = 10) -> dict:
+        tok = self.token()
+        if not tok:
+            raise RuntimeError(f'{ROUTER_NAME} API token unavailable')
+        req = urllib.request.Request(
+            f'http://127.0.0.1:{self.status_port()}{path}', method=method,
+            data=json.dumps(body).encode() if body is not None else None,
+            headers={'Authorization': f'Bearer {tok}', 'Content-Type': 'application/json'},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode() or '{}')
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f'{ROUTER_NAME} {method} {path} -> HTTP {exc.code}: '
+                               f'{exc.read().decode(errors="replace")[:300]}') from None
+
+    def status_port(self) -> int:
+        info = _container_state(ROUTER_NAME) or {}
+        pb = (info.get('HostConfig', {}).get('PortBindings') or {}).get('8090/tcp') or []
+        return int(pb[0]['HostPort']) if pb and pb[0].get('HostPort') else ROUTER_UI_PORT
+
     def allow_many(self, domains: list[str]) -> list[str]:
-        """Add several domains to the router allowlist with ONE router restart.
-        Returns the domains that were newly added."""
+        """Add hosts to the router allowlist and return the ones newly added.
+
+        With the router running, the policy is submitted through Glassgate's
+        policy API (validated, backed up and hot-reloaded: no router restart,
+        so running scans and the flow history survive). With the router down
+        the file is edited and picked up on next start. Either way the result
+        is read back, and anything that did not land raises instead of
+        printing a false "Allowed"."""
+        wanted = [_normalize_allow_host(d) for d in domains]
+        wanted = list(dict.fromkeys(wanted))
         self._ensure_configs()
         pol = self.root / 'egress.yaml'
-        txt = pol.read_text()
-        added = []
-        for domain in domains:
-            domain = domain.strip()
-            if not re.fullmatch(r'[A-Za-z0-9.*_:-]+', domain):
-                raise ValueError(f'Invalid domain: {domain}')
-            if f'  - {domain}\n' in txt or domain in added:
-                continue
-            added.append(domain)
-        if added:
-            block = ''.join(f'  - {d}\n' for d in added)
-            pol.write_text(txt.replace('allowed_domains:\n', 'allowed_domains:\n' + block, 1))
-            if _container_state(ROUTER_NAME):
-                _run(['docker', 'restart', ROUTER_NAME], capture=True)
-                self.wait_ready()
+        info = _container_state(ROUTER_NAME)
+        live = bool(info and info['State'].get('Running'))
+        ips = [d for d in wanted if _is_ip_literal(d)]
+        if live:
+            current = self._api('GET', '/api/policy').get('yaml', '')
+            new, added = _add_allowed_domains(current, wanted)
+            new = _ip_allow_policy(new, ips)
+            if new == current:
+                self.sync_ip_redirects()
+                return []
+            check = self._api('POST', '/api/policy/validate', {'yaml': new})
+            if not check.get('valid'):
+                raise RuntimeError(f'router rejected the updated policy: {check.get("errors")}')
+            res = self._api('PUT', '/api/policy', {'yaml': new})
+            if not res.get('ok'):
+                raise RuntimeError(f'router did not apply the policy: {res}')
+            active = {str(d).lower() for d in (self._api('GET', '/api/policy').get('policy') or {}).get('allowed_domains') or []}
+        else:
+            current = pol.read_text()
+            new, added = _add_allowed_domains(current, wanted)
+            new = _ip_allow_policy(new, ips)
+            if new == current:
+                return []
+            tmp = pol.with_suffix('.yaml.tmp')
+            tmp.write_text(new)
+            tmp.replace(pol)
+            active = {d.lower() for d in _parse_allowed_domains(pol.read_text())[0]}
+        missing = [d for d in wanted if d.lower() not in active]
+        if missing:
+            raise RuntimeError(f'allowlist update did not take effect for: {", ".join(missing)}')
+        if live:
+            self.sync_ip_redirects()
         return added
+
+    IP_REDIRECT_TABLE = 'gcage_ipallow'
+
+    def sync_ip_redirects(self) -> list[str]:
+        """Glassgate's transparent rules return early for private ranges
+        (10/8, 172.16/12, 192.168/16), so traffic to an allowlisted private IP
+        such as a gateway on the Docker bridge never reaches the proxy and is
+        dropped by sec_forward_drop. Redirect exactly those IPs (from the live
+        allowed_domains) into the transparent listener, where the policy still
+        decides. Rebuilt from the policy on every call, so removing an IP from
+        the allowlist removes its redirect on the next sync."""
+        try:
+            doms = (self._api('GET', '/api/policy').get('policy') or {}).get('allowed_domains') or []
+        except RuntimeError:
+            return []
+        ips = _private_ip_literals([str(d) for d in doms])
+        t = self.IP_REDIRECT_TABLE
+        script = [f'add table ip {t}', f'delete table ip {t}', f'add table ip {t}',
+                  f'add chain ip {t} pre {{ type nat hook prerouting priority -110; policy accept; }}']
+        if ips:
+            script.append(f'add rule ip {t} pre iifname != "lo" ip daddr {{ {", ".join(ips)} }} '
+                          'meta l4proto tcp redirect to :8443')
+        res = subprocess.run(['docker', 'exec', '-i', ROUTER_NAME, 'nft', '-f', '-'], input='\n'.join(script) + '\n',
+                             text=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        if res.returncode != 0:
+            raise RuntimeError(f'could not install private-IP redirect on {ROUTER_NAME}: {res.stderr.strip()}')
+        return ips
 
     def command(self, action: str, extra: list[str]) -> None:
         if action == 'status':
@@ -349,21 +677,15 @@ class RouterManager:
             for f in flows:
                 print(f"{f.get('verdict','?'):8s} {str(f.get('status_code','')):>4s}  {f.get('method',''):6s} {f.get('host','')}{f.get('path','')}")
         elif action == 'allow':
-            if not extra:
-                raise ValueError('Usage: router allow <domain>')
-            domain = extra[0].strip()
-            if not re.fullmatch(r'[A-Za-z0-9.*_:-]+', domain):
-                raise ValueError(f'Invalid domain: {domain}')
-            pol = self.root / 'egress.yaml'
-            self._ensure_configs()
-            txt = pol.read_text()
-            if f'  - {domain}' not in txt:
-                txt = txt.replace('allowed_domains:\n', f'allowed_domains:\n  - {domain}\n', 1)
-                pol.write_text(txt)
-                if _container_state(ROUTER_NAME):
-                    _run(['docker', 'restart', ROUTER_NAME], capture=True)
-                    self.wait_ready()
-            print(f'[security-router] Allowed domain: {domain}')
+            usage = 'Usage: router allow <host> [host...] [--subdomains]'
+            raw_domains = [a for a in extra if not a.startswith('--')]
+            if not raw_domains:
+                raise ValueError(usage)
+            targets = _expand_allow_hosts(raw_domains, subdomains='--subdomains' in extra)
+            added = self.allow_many(targets)
+            print('[security-router] Allowed (live, no restart): ' + (', '.join(added) or 'already allowed'))
+            if _ip_allow_note(targets):
+                print('[security-router] ' + _ip_allow_note(targets))
         elif action == 'dispose':
             _run(['docker', 'rm', '-f', ROUTER_NAME], check=False)
             print(f'[security-router] Removed {ROUTER_NAME}.')
@@ -504,12 +826,15 @@ class Runtime:
 
         if self.plugin['id'] == 'decepticon':
             self._ensure_decepticon_env()
+            self._install_decepticon_enforcement()
 
         if self.plugin.get('router_allow'):
             self.preflight()
         if self.plugin.get('ui'):
             self._configure_dashboard_tool()
             self.start_ui()
+            if self.plugin.get('engine'):
+                self.build_images()
         self.command('version')
         print(f'[security-tool] Provisioned {self.name}. Router UI: http://127.0.0.1:{ROUTER_UI_PORT}/', flush=True)
         if self.plugin.get('ui'):
@@ -523,17 +848,32 @@ class Runtime:
             _run(['docker', 'network', 'connect', SEC_NETWORK, self.name], check=False)
         if 'bridge' in nets:
             _run(['docker', 'network', 'disconnect', 'bridge', self.name], check=False)
-        _run([
-            'docker', 'exec', '-u', '0', self.name, 'sh', '-c',
-            f'(command -v ip >/dev/null 2>&1 && ip route replace default via {ROUTER_IP} || true) && '
-            f'printf "nameserver {ROUTER_IP}\\n" > /etc/resolv.conf',
-        ], check=False)
+        self._set_router_default_route_and_dns()
         ca = _run(['docker', 'exec', ROUTER_NAME, 'sh', '-c',
                    'cat /gateway/config/creds/ca/ca.crt 2>/dev/null || true'], capture=True, check=False)
         if ca and 'BEGIN CERTIFICATE' in ca:
             _run(['docker', 'exec', '-u', '0', '-e', f'CA_PEM={ca}', self.name, 'sh', '-c',
                   'printf "%s\\n" "$CA_PEM" > /usr/local/share/ca-certificates/glassgate-sec-router.crt && '
                   'update-ca-certificates >/dev/null 2>&1 || true'], check=False)
+
+    def _set_router_default_route_and_dns(self) -> None:
+        """Point container's default route + DNS at ROUTER_IP (using helper image if iproute2 is absent)."""
+        res = subprocess.run(
+            ['docker', 'exec', '-u', '0', self.name, 'sh', '-c',
+             f'ip route replace default via {ROUTER_IP} && printf "nameserver {ROUTER_IP}\\n" > /etc/resolv.conf'],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        if res.returncode != 0:
+            _ensure_helper_image()
+            _run([
+                'docker', 'run', '--rm', '--network', f'container:{self.name}',
+                '--cap-add', 'NET_ADMIN', '--entrypoint', 'ip', HELPER_IMAGE,
+                'route', 'replace', 'default', 'via', ROUTER_IP,
+            ], capture=True)
+            _run([
+                'docker', 'exec', '-u', '0', self.name, 'sh', '-c',
+                f'printf "nameserver {ROUTER_IP}\\n" > /etc/resolv.conf',
+            ], capture=True)
 
     @staticmethod
     def _boundary_posture(info: dict | None) -> tuple[bool, bool]:
@@ -634,11 +974,210 @@ class Runtime:
     DECEPTICON_LOOPBACK_FORWARDS = {'7474': 'neo4j:7474', '2024': 'langgraph:2024'}
 
     def _decepticon_compose_network(self) -> str | None:
+        """The fixture's management network, once gcage has created it."""
+        fx = _decepticon_fixture()
+        name = f'{fx["project"]}_decepticon-net'
         out = _run(['docker', 'network', 'ls', '--format', '{{.Name}}'], capture=True, check=False)
-        for name in out.splitlines():
-            if name.endswith('_decepticon-net'):
-                return name
+        return name if name in out.split() else None
+
+    # ---- Decepticon Compose stack: router enforcement via a reviewed fixture ----
+
+    def _decepticon_env_file(self) -> pathlib.Path:
+        return self._decepticon_home() / '.env'
+
+    def _decepticon_real_compose(self, *args: str, check: bool = True, timeout: int = 300) -> str:
+        """Run compose with the upstream file only, through the operator's real
+        docker binary (the state dir is not readable from the host)."""
+        fx = _decepticon_fixture()
+        home = self._decepticon_home()
+        return _run(['docker', 'exec', '-u', 'securitytool', self.name, '/usr/bin/docker', 'compose',
+                     '-p', fx['project'], '-f', str(home / fx['compose_file']),
+                     '--env-file', str(self._decepticon_env_file()), *args],
+                    capture=True, check=check, timeout=timeout)
+
+    def _decepticon_compose_sha(self) -> str | None:
+        fx = _decepticon_fixture()
+        out = _run(['docker', 'exec', '-u', 'securitytool', self.name, 'sha256sum',
+                    str(self._decepticon_home() / fx['compose_file'])], capture=True, check=False)
+        return out.split()[0] if out else None
+
+    def _ensure_decepticon_networks(self) -> None:
+        """Create every fixture network as --internal with gcage-sec-router
+        attached as its gateway. A pre-existing upstream network (ordinary NAT
+        bridge from an earlier release) is replaced: its stack is stopped with
+        `compose down` (volumes and data kept) and recreated on the next start."""
+        fx = _decepticon_fixture()
+        replaced = False
+        for key, spec in fx['networks'].items():
+            name = f'{fx["project"]}_{key}'
+            info = _network_state(name)
+            if info and not (info.get('Internal') and (info.get('Labels') or {}).get('gcage.enforced') == '1'):
+                if not replaced:
+                    _step(f'Decepticon stack network {name} routes around {ROUTER_NAME}; stopping the stack '
+                          '(compose down, volumes kept) to recreate it behind the router...')
+                    self._decepticon_real_compose('down', check=False)
+                    replaced = True
+                info = _network_state(name) or {}
+                for c in (info.get('Containers') or {}).values():
+                    _run(['docker', 'network', 'disconnect', '-f', name, c.get('Name', '')], capture=True, check=False)
+                _run(['docker', 'network', 'rm', name], capture=True, check=False)
+                info = _network_state(name)
+                if info:
+                    raise RuntimeError(f'could not remove {name}; stop whatever still uses it and retry')
+            if not info:
+                res = subprocess.run(
+                    ['docker', 'network', 'create', '--internal', '--subnet', spec['subnet'],
+                     '--label', 'gcage.enforced=1', '--label', f'gcage.security-owner={self.owner}', name],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                )
+                if res.returncode != 0:
+                    raise RuntimeError(f'could not create {name} ({spec["subnet"]}): {res.stderr.strip()}. '
+                                       'Another Docker network probably overlaps that subnet.')
+                info = _network_state(name) or {}
+            attached = {c.get('Name') for c in (info.get('Containers') or {}).values()}
+            if ROUTER_NAME not in attached:
+                _run(['docker', 'network', 'connect', '--ip', spec['router_ip'], name, ROUTER_NAME])
+
+    DECEPTICON_CA_BUNDLE = 'gcage-ca-bundle.crt'
+    DECEPTICON_CA_PATH = '/etc/gcage/ca-bundle.crt'
+    DECEPTICON_CA_ENV = ('SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE', 'NODE_EXTRA_CA_CERTS', 'GIT_SSL_CAINFO')
+
+    def _write_decepticon_ca_bundle(self) -> None:
+        """System roots plus the router CA (the operator's bundle already holds
+        both after _isolate_to_router_network). Rewritten on every start so a
+        router CA rotation reaches the stack."""
+        bundle = self._decepticon_home() / self.DECEPTICON_CA_BUNDLE
+        _run(['docker', 'exec', '-u', 'securitytool', '-e', f'B={bundle}', self.name, 'bash', '-c',
+              'grep -q "BEGIN CERTIFICATE" /etc/ssl/certs/ca-certificates.crt && '
+              'cp /etc/ssl/certs/ca-certificates.crt "$B.new" && chmod 0644 "$B.new" && mv "$B.new" "$B"'])
+
+    def _render_decepticon_override(self) -> str:
+        fx = _decepticon_fixture()
+        lines = ['# Generated by gcage (scripts/security-runtime.py). Do not edit: rewritten on every start.',
+                 '# Moves every Decepticon service onto gcage-managed --internal networks whose only',
+                 f'# way out is {ROUTER_NAME}, with the router as DNS.', 'services:']
+        bundle = self._decepticon_home() / self.DECEPTICON_CA_BUNDLE
+        for svc in fx['services']:
+            lines += [f'  {svc}:', f'    dns: [{ROUTER_IP}]',
+                      # The router decrypts TLS with its own CA; without it every
+                      # HTTPS call from the stack (LiteLLM to model providers,
+                      # LangGraph, the sandbox) fails verification.
+                      '    environment:']
+            lines += [f'      {k}: {self.DECEPTICON_CA_PATH}' for k in self.DECEPTICON_CA_ENV]
+            lines += ['    volumes:', f'      - {bundle}:{self.DECEPTICON_CA_PATH}:ro']
+        lines.append('networks:')
+        for key in fx['networks']:
+            lines += [f'  {key}: !override', '    external: true', f'    name: {fx["project"]}_{key}']
+        return '\n'.join(lines) + '\n'
+
+    def _render_decepticon_shim(self) -> str:
+        fx = _decepticon_fixture()
+        routes = ' '.join(f'{fx["project"]}_{k}={v["router_ip"]}' for k, v in fx['networks'].items())
+        return (DECEPTICON_SHIM_FILE.read_text()
+                .replace('@@HOME@@', str(self._decepticon_home()))
+                .replace('@@COMPOSE_SHA@@', fx['compose_sha256'])
+                .replace('@@HELPER@@', HELPER_IMAGE)
+                .replace('@@NET_KEYS@@', ' '.join(fx['networks']))
+                .replace('@@ROUTES@@', routes))
+
+    def _install_decepticon_enforcement(self) -> None:
+        """Install the compose override and the docker shim in the operator,
+        then make sure the networks exist behind the router."""
+        fx = _decepticon_fixture()
+        if fx['decepticon_version'] != self.plugin['version']:
+            raise RuntimeError(
+                f'compose fixture is for Decepticon {fx["decepticon_version"]}, pin is {self.plugin["version"]}: '
+                'review the new docker-compose.yml and update scripts/security-tools/decepticon/compose-fixture.json')
+        _ensure_helper_image()
+        home = self._decepticon_home()
+        self._write_decepticon_ca_bundle()
+        _run(['docker', 'exec', '-u', 'securitytool', '-e', f'OVR={self._render_decepticon_override()}',
+              '-e', f'H={home}', self.name, 'bash', '-c',
+              'mkdir -p "$H" && printf "%s" "$OVR" > "$H/docker-compose.gcage.yml.new" && '
+              'mv "$H/docker-compose.gcage.yml.new" "$H/docker-compose.gcage.yml"'])
+        _run(['docker', 'exec', '-u', '0', '-e', f'SHIM={self._render_decepticon_shim()}', self.name, 'bash', '-c',
+              'printf "%s" "$SHIM" > /usr/local/bin/docker.new && chmod 0755 /usr/local/bin/docker.new && '
+              'mv /usr/local/bin/docker.new /usr/local/bin/docker'])
+        sha = self._decepticon_compose_sha()
+        if sha and sha != fx['compose_sha256']:
+            print(f'[security-tool] WARNING: {home / fx["compose_file"]} does not match the reviewed fixture '
+                  f'(sha256 {sha}). The stack will refuse to start until it does; see '
+                  'scripts/security-tools/decepticon/compose-fixture.json.', file=sys.stderr, flush=True)
+        self._ensure_decepticon_networks()
+        self._route_decepticon_stack()
+
+    def _route_decepticon_stack(self) -> None:
+        """Point already-running stack containers at the router (they lose the
+        route when restarted outside the launcher, e.g. by Docker's restart policy)."""
+        fx = _decepticon_fixture()
+        for c in self._decepticon_stack_containers():
+            gw = self._decepticon_expected_gateway(c, fx)
+            if gw and _default_gateway_is(c['Id'], gw) is not True:
+                _run(['docker', 'run', '--rm', '--network', f'container:{c["Id"]}', '--cap-add', 'NET_ADMIN',
+                      '--entrypoint', 'ip', HELPER_IMAGE, 'route', 'replace', 'default', 'via', gw],
+                     capture=True, check=False)
+
+    def _decepticon_stack_containers(self) -> list[dict]:
+        fx = _decepticon_fixture()
+        ids = _run(['docker', 'ps', '-q', '--filter', f'label=com.docker.compose.project={fx["project"]}'],
+                   capture=True, check=False).split()
+        out = []
+        for cid in ids:
+            info = _container_state(cid)
+            if info:
+                out.append(info)
+        return out
+
+    @staticmethod
+    def _decepticon_expected_gateway(info: dict, fx: dict) -> str | None:
+        nets = (info.get('NetworkSettings') or {}).get('Networks') or {}
+        for key, spec in fx['networks'].items():
+            if f'{fx["project"]}_{key}' in nets:
+                return spec['router_ip']
         return None
+
+    def _decepticon_enforcement_report(self) -> list[tuple[bool, str, str]]:
+        """(ok, check, detail) rows shared by doctor, status/list and check-drift."""
+        fx = _decepticon_fixture()
+        rows: list[tuple[bool, str, str]] = []
+        cur = self._exec(['cat', '/usr/local/bin/docker'], capture=True, check=False)
+        shim_ok = cur.strip() == self._render_decepticon_shim().strip()
+        rows.append((shim_ok, 'decepticon compose shim', 'current' if shim_ok else 'missing or outdated — run: gcage decepticon start'))
+        sha = self._decepticon_compose_sha()
+        if sha is not None:
+            ok = sha == fx['compose_sha256']
+            rows.append((ok, f'decepticon compose file matches reviewed fixture (v{fx["decepticon_version"]})',
+                         'match' if ok else f'sha256 {sha[:12]}… differs; the stack will not start until '
+                         'scripts/security-tools/decepticon/compose-fixture.json is re-reviewed'))
+        problems = self.decepticon_stack_violations()
+        rows.append((not problems, f'decepticon stack routed via {ROUTER_NAME}',
+                     'all containers on --internal networks, default route via router' if not problems
+                     else '; '.join(problems) + ' — run: gcage decepticon start'))
+        return rows
+
+    def decepticon_stack_violations(self) -> list[str]:
+        """Every running Decepticon stack container must sit only on fixture
+        networks that are --internal, and default-route via the router."""
+        fx = _decepticon_fixture()
+        allowed = {f'{fx["project"]}_{k}' for k in fx['networks']}
+        problems = []
+        for net in sorted(allowed):
+            info = _network_state(net)
+            if info and not info.get('Internal'):
+                problems.append(f'network {net} is not --internal (it has a NAT route around {ROUTER_NAME})')
+        for c in self._decepticon_stack_containers():
+            name = c.get('Name', '').lstrip('/')
+            nets = set(((c.get('NetworkSettings') or {}).get('Networks') or {}).keys())
+            mode = (c.get('HostConfig') or {}).get('NetworkMode', '')
+            extra = nets - allowed
+            if extra or mode in ('host',) or mode.startswith('container:'):
+                problems.append(f'{name} is on {", ".join(sorted(extra)) or mode}, outside the router-enforced networks')
+                continue
+            gw = self._decepticon_expected_gateway(c, fx)
+            ok = _default_gateway_is(c['Id'], gw) if gw else False
+            if ok is False:
+                problems.append(f'{name} default route is not via {ROUTER_NAME} ({gw})')
+        return problems
 
     def _ensure_decepticon_socat(self) -> None:
         have = _run(['docker', 'exec', self.name, 'bash', '-c', 'command -v socat || true'],
@@ -668,6 +1207,9 @@ class Runtime:
         attached = (info.get('NetworkSettings', {}).get('Networks', {}) or {})
         if network not in attached:
             _run(['docker', 'network', 'connect', network, self.name], check=False)
+        # Attaching a non-internal Compose bridge sets its gateway as the
+        # container's default route; restore default routing via gcage-sec-router.
+        self._set_router_default_route_and_dns()
         self._ensure_decepticon_socat()
         for port, target in self.DECEPTICON_LOOPBACK_FORWARDS.items():
             if self._loopback_forwarded(port):
@@ -713,7 +1255,21 @@ class Runtime:
                          f'ip route replace default via {ROUTER_IP} && printf "nameserver {ROUTER_IP}\\n" > /etc/resolv.conf'],
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     )
-                    if res.returncode == 0:
+                    if res.returncode != 0 and _image_exists(HELPER_IMAGE):
+                        hres = subprocess.run(
+                            ['docker', 'run', '--rm', '--network', f'container:{cid}',
+                             '--cap-add', 'NET_ADMIN', '--entrypoint', 'ip', HELPER_IMAGE,
+                             'route', 'replace', 'default', 'via', ROUTER_IP],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        )
+                        if hres.returncode == 0:
+                            subprocess.run(
+                                ['docker', 'exec', '-u', '0', cid, 'sh', '-c',
+                                 f'printf "nameserver {ROUTER_IP}\\n" > /etc/resolv.conf'],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            )
+                            configured.add(cid)
+                    elif res.returncode == 0:
                         configured.add(cid)
                 stop_event.wait(0.8)
 
@@ -821,16 +1377,146 @@ class Runtime:
                 _run(['docker', 'cp', str(deb), f'{self.name}:/tmp/docker-buildx.deb'])
             _run(['docker', 'exec', '-u', '0', self.name, 'bash', '-c',
                   'dpkg -i /tmp/docker-buildx.deb >/dev/null && rm -f /tmp/docker-buildx.deb'])
-        if subprocess.run(['docker', 'image', 'inspect', HELPER_IMAGE],
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
-            print(f'[security-tool] Building {HELPER_IMAGE} (iproute2 for routing pentest containers)...', flush=True)
-            subprocess.run(['docker', 'build', '-q', '-t', HELPER_IMAGE, '-'], check=True, text=True, timeout=300,
-                           input='FROM ubuntu:26.04\nRUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive '
-                                 'apt-get install -y -qq --no-install-recommends iproute2 >/dev/null && '
-                                 'rm -rf /var/lib/apt/lists/*\n', stdout=subprocess.DEVNULL)
+        _ensure_helper_image()
         _run(['docker', 'exec', '-u', '0', '-e', f'SHIM={DOCKER_SHIM}', self.name, 'bash', '-c',
               'printf "%s" "$SHIM" > /usr/local/bin/docker.new && chmod 0755 /usr/local/bin/docker.new && '
               'mv /usr/local/bin/docker.new /usr/local/bin/docker'])
+
+    def _default_gateway_via_router(self) -> bool | None:
+        """Return True if container's default route points at ROUTER_IP, False if missing/other, None if uninspectable."""
+        return _default_gateway_is(self.name, ROUTER_IP)
+
+    def _dashboard_uses_patched_engine(self) -> bool:
+        pid = self._exec(
+            ['sh', '-c', 'pid=$(pgrep -f "openhack dashboard" | head -1); '
+             'tr "\\0" "\\n" < /proc/$pid/environ 2>/dev/null | grep -c ^OPENHACK_PENTEST_ENGINE='],
+            capture=True, check=False,
+        ).strip()
+        return pid == '1'
+
+    def _read_engine_marker(self) -> dict | None:
+        """None when absent, {} when unreadable. Pre-0.7.9 markers held only the
+        image map; they read as images with no fingerprint, which _engine_status
+        treats as stale."""
+        marker = self.patched_engine / '.gcage-patched'
+        try:
+            if not marker.is_file():
+                return None
+            data = json.loads(marker.read_text())
+        except PermissionError:
+            return {}
+        except (OSError, json.JSONDecodeError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        if 'images' not in data:
+            return {'images': data}
+        return data
+
+    def _engine_fingerprint(self) -> dict:
+        """What a built engine must match: the pinned version, the vendored
+        patch spec, and the unpacked upstream source it was patched from."""
+        spec_path = ROOT / self.plugin['engine']['patches']
+        src = self.state_dir / 'pentest' / f'engine-{self.plugin["version"]}'
+        h = hashlib.sha256()
+        try:
+            if (src / '.complete').is_file():
+                for f in self._engine_files(src, '.'):
+                    h.update(f.encode() + b'\x00' + (src / f).read_bytes() + b'\x00')
+                source = h.hexdigest()[:16]
+            else:
+                source = None
+        except OSError:
+            source = None
+        return {
+            'engine_version': self.plugin['version'],
+            'patches_sha256': hashlib.sha256(spec_path.read_bytes()).hexdigest()[:16],
+            'source_sha256': source,
+        }
+
+    def _engine_status(self, *, running: bool = False, router_running: bool = False,
+                       check_dashboard: bool = False) -> tuple[bool | None, str | None]:
+        """Return (ok, reason) for tools with vendored engine patches."""
+        if not self.plugin.get('engine'):
+            return None, None
+        marker = self._read_engine_marker()
+        if marker is None:
+            return False, 'patched pentest images not built — run: gcage openhack build-images'
+        if not marker:
+            return False, 'patched engine metadata unreadable — run: gcage openhack build-images'
+        expect = self._engine_fingerprint()
+        for key, label in (('engine_version', f'OpenHack {self.plugin["version"]}'),
+                           ('patches_sha256', 'the current engine patches'),
+                           ('source_sha256', 'the unpacked engine source')):
+            if marker.get(key) != expect.get(key):
+                return False, (f'patched engine was built for {marker.get(key) or "an older release"}, '
+                               f'not {label} — run: gcage openhack build-images') if key == 'engine_version' else \
+                              f'patched engine is stale against {label} — run: gcage openhack build-images'
+        tags = marker.get('images') or {}
+        if not tags:
+            return False, 'patched engine metadata lists no images — run: gcage openhack build-images'
+        for _name, tag in tags.items():
+            if not _image_exists(tag):
+                return False, f'missing pentest image {tag} — run: gcage openhack build-images'
+        shim_copy = self.patched_engine / 'docker/gcage-docker-shim'
+        if not shim_copy.exists() or shim_copy.read_text() != DOCKER_SHIM:
+            return False, 'patched engine docker shim is out of date — run: gcage openhack build-images'
+        spec_path = ROOT / self.plugin['engine']['patches']
+        try:
+            spec = json.loads(spec_path.read_text())
+            for edit in spec.get('edits', []):
+                target = self.patched_engine / edit['file']
+                if not target.exists() or edit['text'] not in target.read_text():
+                    return False, 'engine patches updated — run: gcage openhack build-images'
+        except (OSError, json.JSONDecodeError):
+            pass
+        if router_running:
+            ca_copy = self.patched_engine / 'docker/gcage-router-ca.crt'
+            try:
+                live_ca = self._router_ca().strip()
+                if not ca_copy.exists() or ca_copy.read_text().strip() != live_ca:
+                    return False, 'router CA changed since images were built — run: gcage openhack build-images'
+            except RuntimeError:
+                pass
+        if check_dashboard and running and self.plugin.get('ui'):
+            if self._tcp_open_in_operator('127.0.0.1', self.ui_port()) and not self._dashboard_uses_patched_engine():
+                return False, 'dashboard is running without OPENHACK_PENTEST_ENGINE — run: gcage openhack restart'
+        return True, None
+
+    def _readiness_report(self, *, running: bool, net_isolated: bool, router_st: dict,
+                          ui_healthy: bool | None = None, check_dashboard: bool = False) -> tuple[bool, bool | None, list[str]]:
+        """Compute helper image readiness, engine readiness, and actionable warnings."""
+        helper_ok = _image_exists(HELPER_IMAGE)
+        engine_ok, engine_reason = self._engine_status(
+            running=running,
+            router_running=bool(router_st.get('running')),
+            check_dashboard=check_dashboard,
+        )
+        warnings: list[str] = []
+        if not running:
+            return helper_ok, engine_ok, warnings
+        tid = self.plugin['id']
+        if not (router_st.get('healthy') and router_st.get('firewall_active')):
+            warnings.append(f'egress router {ROUTER_NAME} is not healthy — run: gcage {tid} start')
+        if not net_isolated:
+            warnings.append(f'{self.name} is not isolated on {SEC_NETWORK} — run: gcage {tid} start')
+        route_ok = self._default_gateway_via_router()
+        if route_ok is False:
+            warnings.append(
+                f'{self.name} default route is not via {ROUTER_NAME} ({ROUTER_IP}) — run: gcage {tid} start'
+            )
+        if not helper_ok:
+            warnings.append(
+                f'routing helper image {HELPER_IMAGE} is missing (worker/pentest containers cannot route via {ROUTER_NAME}) — '
+                f'run: gcage {tid} start'
+            )
+        if engine_ok is False and engine_reason:
+            warnings.append(engine_reason)
+        if self.plugin.get('ui') and ui_healthy is False:
+            warnings.append(f'{self.plugin["label"]} dashboard is not responding — run: gcage {tid} start')
+        if tid == 'decepticon':
+            warnings += [f'{name}: {detail}' for ok, name, detail in self._decepticon_enforcement_report() if not ok]
+        return helper_ok, engine_ok, warnings
 
     def _operator_sec_ip(self) -> str:
         info = _container_state(self.name) or {}
@@ -988,18 +1674,38 @@ class Runtime:
             return 1
         running = bool(info['State'].get('Running'))
         row(running, 'operator container', f'{self.name} {"running" if running else "stopped"}')
+        tid = self.plugin['id']
         net_isolated, has_sock = self._boundary_posture(info)
         row(net_isolated, 'network isolation', f'{SEC_NETWORK} only, no bridge/host')
-        row(has_sock, 'docker socket (required for pentests)', 'mounted' if has_sock else 'missing')
+        row(has_sock, 'docker socket (required for sandboxes/pentests)', 'mounted' if has_sock else 'missing')
         rt = self.router.status()
         row(rt['healthy'] and rt['firewall_active'], 'egress router', f'{ROUTER_NAME} healthy={rt["healthy"]} firewall={rt["firewall_active"]}')
         if not running:
             return failures or 1
+        route_ok = self._default_gateway_via_router()
+        if route_ok is not None:
+            row(route_ok, f'default route via {ROUTER_NAME} ({ROUTER_IP})', 'active' if route_ok else f'missing/bypassed — run: gcage {tid} start')
+        helper_ok = _image_exists(HELPER_IMAGE)
+        row(helper_ok, f'routing helper image ({HELPER_IMAGE})', 'present' if helper_ok else f'missing — run: gcage {tid} start')
         try:
-            ver = self._exec([self.plugin['guest_binary'], 'version'], capture=True, timeout=30)
-            row(ver.strip().endswith(self.plugin['version']), 'version pin', f'{ver.strip()} (pin {self.plugin["version"]})')
+            ver_flag = 'version' if self.plugin.get('ui') else '--version'
+            ver = self._exec([self.plugin['guest_binary'], ver_flag], capture=True, timeout=30)
+            row(self.plugin['version'] in ver, 'version pin', f'{ver.strip()} (pin {self.plugin["version"]})')
         except Exception as exc:
             row(False, 'version pin', str(exc))
+        if tid == 'decepticon':
+            env_ok = subprocess.run(
+                ['docker', 'exec', '-u', 'securitytool', self.name, 'test', '-s', str(self._decepticon_home() / '.env')],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            ).returncode == 0
+            row(env_ok, 'decepticon launcher config (.env)', 'present' if env_ok else 'missing — run: gcage decepticon start')
+            for line in self._decepticon_enforcement_report():
+                row(*line)
+            if self._decepticon_compose_network():
+                fwd_ok = all(self._loopback_forwarded(p) for p in self.DECEPTICON_LOOPBACK_FORWARDS)
+                row(fwd_ok, 'decepticon loopback forwards (7474/2024)', 'active' if fwd_ok else 'inactive — run: gcage decepticon start')
+        if not self.plugin.get('ui') and not self.plugin.get('engine'):
+            return failures
         try:
             dk = self._exec([self.plugin['guest_binary'], 'docker', 'status'], capture=True, timeout=30)
             row('can run' in dk, 'docker for pentests (from operator)', dk.strip())
@@ -1011,18 +1717,21 @@ class Runtime:
         shim = subprocess.run(['docker', 'exec', self.name, 'grep', '-q', 'gcage-sec-net', '/usr/local/bin/docker'],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
         row(shim, 'pentest containers routed via router (docker shim)')
+        shim_current = self._exec(['cat', '/usr/local/bin/docker'], capture=True, check=False) == DOCKER_SHIM.rstrip('\n')
+        if not shim_current:
+            shim_current = self._exec(['sh', '-c', 'cat /usr/local/bin/docker'], capture=True, check=False) == DOCKER_SHIM.strip()
+        row(shim_current, 'docker shim up to date', 'current' if shim_current else f'outdated — run: gcage {tid} start')
         if self.plugin.get('engine'):
-            marker = self.patched_engine / '.gcage-patched'
-            row(marker.exists(), 'patched engine (router-aware images)', str(self.patched_engine) if marker.exists() else 'run: gcage openhack build-images')
-            if marker.exists():
-                for name, tag in json.loads(marker.read_text()).items():
-                    ok = subprocess.run(['docker', 'image', 'inspect', tag], stdout=subprocess.DEVNULL,
-                                        stderr=subprocess.DEVNULL).returncode == 0
-                    row(ok, f'image {name}', tag)
-                pid = self._exec(['sh', '-c', 'pid=$(pgrep -f "openhack dashboard" | head -1); '
-                                  'tr "\\0" "\\n" < /proc/$pid/environ 2>/dev/null | grep -c ^OPENHACK_PENTEST_ENGINE='],
-                                 capture=True, check=False).strip()
-                row(pid == '1', 'dashboard runs with the patched engine')
+            marker = self._read_engine_marker()
+            row(bool(marker), 'patched engine (router-aware images)', str(self.patched_engine) if marker else 'run: gcage openhack build-images')
+            if marker:
+                for name, tag in (marker.get('images') or {}).items():
+                    ok = _image_exists(tag)
+                    row(ok, f'image {name}', tag if ok else f'{tag} missing — run: gcage openhack build-images')
+                engine_ok, engine_reason = self._engine_status(running=running, router_running=bool(rt.get('running')))
+                if engine_ok is not None:
+                    row(bool(engine_ok), 'patched engine up to date', 'current' if engine_ok else (engine_reason or 'run: gcage openhack build-images'))
+                row(self._dashboard_uses_patched_engine(), 'dashboard runs with the patched engine')
         try:
             cfg = json.loads(self._exec([self.plugin['guest_binary'], 'config', '--json'], capture=True, timeout=30) or '{}')
             row(cfg.get('port') == self.ui_port(), 'saved port matches published port', str(cfg.get('port')))
@@ -1133,22 +1842,26 @@ class Runtime:
         daemon at install time (pinned, reviewed Dockerfiles, not engagement traffic)."""
         self.require_running()
         self.router.ensure()
+        if self.plugin.get('ui'):
+            self._ensure_pentest_docker()
         root = self.prepare_engine()
         names = self.image_names(root)
         for name, dockerfile, context, _inputs in self.IMAGE_SPECS:
             tag = names[name]
-            if subprocess.run(['docker', 'image', 'inspect', tag], stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL).returncode == 0:
+            if _image_exists(tag):
                 print(f'[security-tool] {tag} already built')
                 continue
             print(f'[security-tool] Building {tag} (can take several minutes)...', flush=True)
             _run(['docker', 'build', '-q', '-t', tag, '-f', str(root / dockerfile), str(root / context)], timeout=3600)
-        (root / '.gcage-patched').write_text(json.dumps(names, indent=2) + '\n')
+        marker = {**self._engine_fingerprint(), 'images': names}
+        (root / '.gcage-patched').write_text(json.dumps(marker, indent=2) + '\n')
         print('[security-tool] Images ready: ' + ', '.join(names.values()))
         self.restart_dashboard()
 
     def restart_dashboard(self, force: bool = False) -> None:
         """Restart the dashboard so it picks up OPENHACK_PENTEST_ENGINE. Refused while a scan or pentest is running."""
+        if self.plugin.get('ui'):
+            self._ensure_pentest_docker()
         data = _http_json(f'http://127.0.0.1:{self.ui_port()}/api/health', timeout=3) or {}
         if int(data.get('activeScans', 0) or 0) > 0:
             _step('A scan or pentest is running: leaving the dashboard alone. The patched engine is used after the '
@@ -1159,8 +1872,7 @@ class Runtime:
         self.start_ui()
 
     def engine_env(self) -> list[str]:
-        marker = self.patched_engine / '.gcage-patched'
-        return [f'OPENHACK_PENTEST_ENGINE={self.patched_engine}'] if marker.exists() else []
+        return [f'OPENHACK_PENTEST_ENGINE={self.patched_engine}'] if self._read_engine_marker() else []
 
     ROUTER_PREFLIGHT_NOTE = ('the router blocks everything by default; these hosts are the tool\'s own baseline '
                              '(model providers, GitHub releases, Docker registries). Per-engagement hosts '
@@ -1268,15 +1980,24 @@ class Runtime:
         router_st = self.router.status()
         if action == 'status':
             ui_status = {}
+            ui_healthy_val = None
             if self.plugin.get('ui'):
                 sidecar = _container_state(self.ui_name)
+                ui_healthy_val = self.ui_healthy() if running else False
                 ui_status = {
                     'ui_port': self.ui_port(),
                     'ui_url': self.ui_url(),
                     'ui_relay_running': bool(sidecar and sidecar['State'].get('Running')),
-                    'ui_healthy': self.ui_healthy() if running else False,
+                    'ui_healthy': ui_healthy_val,
                     'ui_auth': 'none upstream; published on host loopback only',
                 }
+            helper_ok, engine_ok, warnings = self._readiness_report(
+                running=running,
+                net_isolated=net_isolated,
+                router_st=router_st,
+                ui_healthy=ui_healthy_val,
+                check_dashboard=running,
+            )
             print(json.dumps({
                 'tool': self.plugin['id'],
                 'instance': self.name,
@@ -1289,6 +2010,9 @@ class Runtime:
                 'router_healthy': router_st['healthy'],
                 'router_firewall_active': router_st['firewall_active'],
                 'router_ui': router_st['ui_url'],
+                'helper_image_ready': helper_ok,
+                'engine_ready': engine_ok,
+                'warnings': warnings,
                 'scan_ready': (
                     running and net_isolated and (not has_host_sock)
                     and router_st['healthy'] and router_st['firewall_active']
@@ -1297,16 +2021,31 @@ class Runtime:
             }, indent=2))
         elif action == 'start':
             self.router.ensure()
+            _ensure_helper_image()
             if not running:
                 _run(['docker', 'start', self.name], capture=True)
             self.wait()
             self._isolate_to_router_network()
+            if self.plugin['id'] == 'decepticon':
+                self._ensure_decepticon_env()
+                self._install_decepticon_enforcement()
+                self._ensure_decepticon_bridge()
             if self.plugin.get('router_allow'):
                 self.preflight()
             if self.plugin.get('ui'):
                 self._configure_dashboard_tool()
                 self.start_ui()
+                if self.plugin.get('engine'):
+                    engine_ok, _engine_reason = self._engine_status(running=True, router_running=True, check_dashboard=False)
+                    if engine_ok is False:
+                        _step('Patched pentest images are missing or out of date; rebuilding...')
+                        self.build_images()
+                    elif not self._dashboard_uses_patched_engine():
+                        _step('Dashboard was running without the patched engine; restarting it...')
+                        self.restart_dashboard()
                 print(f'[security-tool] {self.plugin["label"]} dashboard: {self.ui_url()}')
+            else:
+                print(f'[security-tool] {self.plugin["label"]} ready (router UI: {router_st["ui_url"]})')
         elif action == 'stop':
             if running:
                 self.stop_ui()
@@ -1331,6 +2070,7 @@ class Runtime:
                   self.plugin['guest_binary'], '--version' if action == 'version' else '--help'])
         elif action == 'scan':
             self.router.ensure()
+            _ensure_helper_image()
             if not running:
                 _run(['docker', 'start', self.name], capture=True)
                 self.wait()
@@ -1341,6 +2081,10 @@ class Runtime:
                 # launcher drops into the onboard wizard (huh light ramp on a
                 # dark terminal) and doctor's config/auth checks fail.
                 self._ensure_decepticon_env()
+                # Router enforcement for the launcher's own Compose stack: the
+                # operator's docker shim refuses an unreviewed compose file and
+                # keeps every service on --internal networks behind the router.
+                self._install_decepticon_enforcement()
                 # Bridge the launcher's loopback probes (Neo4j rotation,
                 # LangGraph readiness) to the DinD sibling stack; the watcher
                 # below retries once the Compose network appears mid-boot.
@@ -1404,9 +2148,12 @@ class Runtime:
 
 
 def check_drift(workspace: pathlib.Path) -> list[str]:
-    """Read-only check for pre-hardening sibling security-tool containers."""
+    """Read-only check for pre-hardening or broken sibling security-tool containers."""
     warnings: list[str] = []
     any_running = False
+    router_st = RouterManager(workspace).status()
+    helper_checked = False
+    helper_ok = True
     for p in plugins().values():
         rt = Runtime(workspace, p)
         info = _container_state(rt.name)
@@ -1421,6 +2168,28 @@ def check_drift(workspace: pathlib.Path) -> list[str]:
                     f'{rt.name} is attached to bridge/host (bypassing {ROUTER_NAME}); '
                     f're-isolate with: gcage {p["id"]} start'
                 )
+            if rt._default_gateway_via_router() is False:
+                warnings.append(
+                    f'{rt.name} default route is not via {ROUTER_NAME} ({ROUTER_IP}); '
+                    f'repair with: gcage {p["id"]} start'
+                )
+            if not helper_checked and any(_path_present(x) for x in (rt.state_dir, rt.root / 'state.json', rt.patched_engine, rt.root / 'payload')):
+                helper_checked = True
+                helper_ok = _image_exists(HELPER_IMAGE)
+                if not helper_ok:
+                    warnings.append(
+                        f'{HELPER_IMAGE} is missing (worker/pentest containers cannot route via {ROUTER_NAME}); '
+                        f'repair with: gcage {p["id"]} start'
+                    )
+            if p.get('engine') and (_path_present(rt.state_dir) or _path_present(rt.patched_engine)):
+                engine_ok, engine_reason = rt._engine_status(
+                    running=True,
+                    router_running=bool(router_st.get('running')),
+                )
+                if engine_ok is False and engine_reason:
+                    warnings.append(f'{rt.name}: {engine_reason}')
+            if p['id'] == 'decepticon':
+                warnings += [f'{rt.name} {name}: {detail}' for ok, name, detail in rt._decepticon_enforcement_report() if not ok]
         if p.get('ui'):
             ui_info = _container_state(rt.ui_name)
             if ui_info and (ui_info.get('State') or {}).get('Running'):
@@ -1430,27 +2199,30 @@ def check_drift(workspace: pathlib.Path) -> list[str]:
                         f'{rt.ui_name} relay lacks bridge-gateway range= restriction; '
                         f'recreate with: gcage {p["id"]} start'
                     )
-    if any_running:
-        router_st = RouterManager(workspace).status()
-        if not router_st.get('running'):
-            warnings.append(
-                f'{ROUTER_NAME} is not running while security-tool container(s) are up; '
-                f'start with: python3 scripts/security-runtime.py router start'
-            )
+    if any_running and not router_st.get('running'):
+        warnings.append(
+            f'{ROUTER_NAME} is not running while security-tool container(s) are up; '
+            f'start with: python3 scripts/security-runtime.py router start'
+        )
     return warnings
 
 
 def main() -> int:
-    raw_args = sys.argv[1:]
+    raw_args = []
+    argv = sys.argv[1:]
+    workspace = ROOT
+    i = 0
+    while i < len(argv):
+        if argv[i] == '--workspace' and i + 1 < len(argv):
+            workspace = pathlib.Path(argv[i + 1])
+            i += 2
+            continue
+        raw_args.append(argv[i])
+        i += 1
     if not raw_args:
         print('Usage: security-runtime.py <tool|router|check-drift> <action|args...>', file=sys.stderr)
         return 1
     tool = raw_args[0]
-    workspace = ROOT
-    for i, a in enumerate(raw_args):
-        if a == '--workspace' and i + 1 < len(raw_args):
-            workspace = pathlib.Path(raw_args[i + 1])
-            break
 
     if tool == 'check-drift':
         if not shutil.which('docker'):
@@ -1480,15 +2252,27 @@ def main() -> int:
             info = _container_state(rt.name)
             running = bool(info and info['State'].get('Running'))
             net_isolated, has_host_sock = rt._boundary_posture(info)
+            ui_healthy_val = rt.ui_healthy() if (p.get('ui') and running) else None
+            helper_ok, engine_ok, warnings = rt._readiness_report(
+                running=running,
+                net_isolated=net_isolated,
+                router_st=router_st,
+                ui_healthy=ui_healthy_val,
+                check_dashboard=False,
+            )
             items.append({
                 'id': p['id'],
                 'version': p['version'],
                 'runtime': 'docker-router',
                 'label': p.get('label', p['id']),
                 'ui_url': rt.ui_url() if (p.get('ui') and running) else None,
+                'ui_healthy': ui_healthy_val,
                 'status': 'Running' if running else ('Stopped' if info else 'Not created'),
                 'network_isolated': net_isolated,
                 'host_docker_socket': has_host_sock,
+                'helper_image_ready': helper_ok,
+                'engine_ready': engine_ok,
+                'warnings': warnings,
                 'scan_ready': (
                     running and net_isolated and (not has_host_sock)
                     and router_st['healthy'] and router_st['firewall_active']
@@ -1534,7 +2318,7 @@ def main() -> int:
             print(runtime.ui_url())
         elif action == 'logs' and registry[tool].get('ui'):
             runtime.logs()
-        elif action == 'doctor' and registry[tool].get('ui'):
+        elif action == 'doctor':
             return 1 if runtime.doctor() else 0
         elif action == 'backup' and registry[tool].get('ui'):
             runtime.backup()
@@ -1551,10 +2335,19 @@ def main() -> int:
         elif action == 'preflight' and registry[tool].get('router_allow'):
             runtime.preflight()
         elif action == 'allow' and registry[tool].get('router_allow'):
-            if len(raw_args) < 3:
-                raise ValueError('Usage: allow <host> [host...]')
-            added = runtime.router.allow_many([a for a in raw_args[2:] if not a.startswith('--')])
-            print('[security-tool] Allowed: ' + (', '.join(added) or 'nothing new'))
+            # Exact hosts by default: widening a pentest scope must be explicit.
+            hosts = [a for a in raw_args[2:] if not a.startswith('--')]
+            if not hosts:
+                raise ValueError('Usage: allow <host> [host...] [--subdomains]   (exact host unless --subdomains adds *.host)')
+            subs = '--subdomains' in raw_args
+            targets = _expand_allow_hosts(hosts, subdomains=subs)
+            added = runtime.router.allow_many(targets)
+            print('[security-tool] Allowed (live, no router restart): ' + (', '.join(added) or 'nothing new'))
+            if _ip_allow_note(targets):
+                print('[security-tool] ' + _ip_allow_note(targets))
+            if not subs and any(not _is_ip_literal(h) and not h.startswith('*.') for h in targets):
+                print('[security-tool] Exact hosts only. Subdomains such as www.<host> stay blocked; '
+                      'add them with --subdomains (adds *.<host>) or list them explicitly.')
         elif action == 'update' and registry[tool].get('release_repo'):
             runtime.update(confirm=confirm)
         else:
