@@ -19,7 +19,7 @@ else
 fi
 NET="${GCAGE_SEC_NET:-gcage-sec-net}"
 ROUTER="${GCAGE_SEC_ROUTER:-10.234.0.2}"
-HELPER="${GCAGE_SEC_HELPER:-gcage-sec-helper:1}"
+HELPER="${GCAGE_SEC_HELPER:-@@HELPER@@}"
 
 has_net() {
   local a
@@ -40,10 +40,20 @@ is_detached() {
 # Point a running container's default route at the router from a short-lived
 # NET_ADMIN container sharing its network namespace (the tool's own containers
 # drop all capabilities, so it cannot do this from inside).
+ensure_helper() {
+  if ! "$REAL" image inspect "$HELPER" >/dev/null 2>&1; then
+    echo "[gcage] ERROR: missing routing helper image '$HELPER' (needed to route containers via $ROUTER); run 'gcage openhack start' or 'gcage openhack doctor' on the host." >&2
+    return 1
+  fi
+}
+
 route() {
-  "$REAL" run --rm --network "container:$1" --cap-add NET_ADMIN --entrypoint ip "$HELPER" \
-    route replace default via "$ROUTER" >/dev/null 2>&1 \
-    || echo "[gcage] warning: could not point $1 at the router" >&2
+  local err
+  if ! err=$("$REAL" run --rm --network "container:$1" --cap-add NET_ADMIN --entrypoint ip "$HELPER" \
+    route replace default via "$ROUTER" 2>&1 >/dev/null); then
+    echo "[gcage] ERROR: could not point $1 at router $ROUTER (${err:-route failed}); run 'gcage openhack doctor' on the host." >&2
+    return 1
+  fi
 }
 
 # Route a container from a background watcher once it is running (foreground
@@ -52,11 +62,13 @@ route_when_running() {
   (
     for _ in $(seq 1 50); do
       if [ "$("$REAL" inspect --format '{{.State.Running}}' "$1" 2>/dev/null)" = true ]; then
-        route "$1"; exit 0
+        route "$1"; exit $?
       fi
       sleep 0.2
     done
-  ) >/dev/null 2>&1 &
+    echo "[gcage] ERROR: timed out waiting for $1 to start before routing via $ROUTER" >&2
+    exit 1
+  ) >/dev/null &
 }
 
 name_of() {
@@ -76,6 +88,7 @@ case "${1:-}" in
   run)
     shift
     if has_net "$@"; then exec "$REAL" run "$@"; fi
+    ensure_helper || exit 1
     if ! is_detached "$@"; then
       n="$(name_of "$@")"
       if [ -z "$n" ]; then
@@ -86,7 +99,10 @@ case "${1:-}" in
       exec "$REAL" run --network "$NET" --dns "$ROUTER" --label gcage.routed=1 "$@"
     fi
     cid="$("$REAL" run --network "$NET" --dns "$ROUTER" --label gcage.routed=1 "$@")" || exit $?
-    route "$cid"
+    if ! route "$cid"; then
+      "$REAL" rm -f "$cid" >/dev/null 2>&1 || true
+      exit 1
+    fi
     echo "$cid"
     ;;
   create)
@@ -97,10 +113,21 @@ case "${1:-}" in
   start)
     # `docker start -a` blocks until exit, so set the route from a background
     # watcher that waits for the container to be running.
+    need_helper=0
     for c in "${@:2}"; do
       case "$c" in -*) continue ;; esac
-      routed_label "$c" && route_when_running "$c"
+      if routed_label "$c"; then
+        need_helper=1
+        break
+      fi
     done
+    if [ "$need_helper" -eq 1 ]; then
+      ensure_helper || exit 1
+      for c in "${@:2}"; do
+        case "$c" in -*) continue ;; esac
+        routed_label "$c" && route_when_running "$c"
+      done
+    fi
     exec "$REAL" "$@"
     ;;
   *)

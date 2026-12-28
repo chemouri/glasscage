@@ -742,27 +742,40 @@ Steps:
                 : `<button class="btn btn-sm btn-good" data-sec-tool="router" data-sec-act="start">Start Router</button>`}
             </div>
           </div>
-          ${secTools.map((st) => `
+          ${secTools.map((st) => {
+            const warnings = Array.isArray(st.warnings) ? st.warnings : [];
+            const isRunning = st.status === 'Running';
+            const healthyReady = isRunning && warnings.length === 0 && st.network_isolated && secRouter.healthy && secRouter.firewall_active;
+            const dotClass = healthyReady ? 'dot-good' : (isRunning ? 'dot-warn' : '');
+            const badgeClass = healthyReady ? 'badge-good' : (warnings.length || st.status === 'Not created' ? 'badge-warn' : '');
+            const badgeText = healthyReady ? 'Ready' : (warnings.length ? 'Needs repair' : esc(st.status));
+            const desc = warnings.length
+              ? `<span style="color:var(--warn)">${warnings.map((w) => esc(w)).join(' · ')}</span>`
+              : `Dedicated Docker CLI container · workers route strictly through ${esc(secRouter.name)}`;
+            const canOpenUi = st.ui_url && st.ui_healthy !== false && /^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(st.ui_url);
+            return `
           <div class="row-item">
             <div class="row-main">
-              <span class="dot ${st.scan_ready ? 'dot-good' : (st.status === 'Running' ? 'dot-warn' : '')}"></span>
+              <span class="dot ${dotClass}"></span>
               <div class="row-text">
                 <div class="row-title">${esc(st.id)}
                   <span class="badge mono">v${esc(st.version)}</span>
-                  <span class="badge ${st.scan_ready ? 'badge-good' : (st.status === 'Not created' ? 'badge-warn' : '')}">${st.scan_ready ? 'Scan ready' : (st.status === 'Running' ? 'Router needed' : esc(st.status))}</span>
+                  <span class="badge ${badgeClass}">${badgeText}</span>
                 </div>
-                <div class="row-desc">Dedicated Docker CLI container · workers route strictly through ${esc(secRouter.name)}</div>
+                <div class="row-desc">${desc}</div>
               </div>
             </div>
             <div class="row-actions">
-              ${st.ui_url && /^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(st.ui_url) ? `<a class="btn btn-sm btn-primary" href="${esc(st.ui_url)}" target="_blank" rel="noopener noreferrer">Open dashboard ${ICONS.external}</a>` : ''}
+              ${canOpenUi ? `<a class="btn btn-sm btn-primary" href="${esc(st.ui_url)}" target="_blank" rel="noopener noreferrer">Open dashboard ${ICONS.external}</a>` : ''}
+              ${isRunning && warnings.length ? `<button class="btn btn-sm btn-good" data-sec-tool="${esc(st.id)}" data-sec-act="start">Repair</button>` : ''}
               ${st.status === 'Not created'
                 ? `<button class="btn btn-sm btn-primary" data-sec-tool="${esc(st.id)}" data-sec-act="provision" data-sec-confirm="true">Provision</button>`
-                : (st.status === 'Running'
+                : (isRunning
                   ? `<button class="btn btn-sm btn-crit" data-sec-tool="${esc(st.id)}" data-sec-act="stop">Stop</button>`
                   : `<button class="btn btn-sm btn-good" data-sec-tool="${esc(st.id)}" data-sec-act="start">Start</button>`)}
             </div>
-          </div>`).join('')}
+          </div>`;
+          }).join('')}
         </div>
       </section>` : '';
 

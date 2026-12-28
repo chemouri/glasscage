@@ -1,0 +1,139 @@
+#!/bin/bash
+# gcage docker shim for the Decepticon operator container (gcage-sec-decepticon).
+#
+# Decepticon's launcher runs `docker compose -p <project> -f <home>/docker-compose.yml ...`
+# against the host daemon. Upstream's networks are ordinary Docker bridges with a
+# NAT default route, which would bypass gcage-sec-router. gcage pre-creates those
+# networks as --internal (no route out) with the router attached, and this shim:
+#   1. refuses to bring the stack up unless the main compose file is the reviewed
+#      fixture (sha256 pinned per Decepticon release in compose-fixture.json),
+#   2. layers docker-compose.gcage.yml over it (fixture networks become the
+#      external internal ones, DNS points at the router),
+#   3. checks the effective config (including any overlay the launcher adds)
+#      uses no network outside the fixture and no network_mode, and
+#   4. points every project container's default route at the router, while
+#      `compose up` runs and once more when it returns.
+#
+# Values marked @@...@@ are rendered by scripts/security-runtime.py at install.
+# This is a routing seam, not a security boundary: the docker socket the tool
+# holds is still host-root equivalent.
+REAL=/usr/bin/docker
+HOME_DIR='@@HOME@@'
+COMPOSE_SHA='@@COMPOSE_SHA@@'
+HELPER='@@HELPER@@'
+# Compose network keys allowed in the effective config, space separated.
+NET_KEYS=' @@NET_KEYS@@ '
+# docker-network-name=router-ip pairs, in preference order.
+ROUTES='@@ROUTES@@'
+OVERRIDE="$HOME_DIR/docker-compose.gcage.yml"
+MAIN="$HOME_DIR/docker-compose.yml"
+
+fail() {
+  echo "[gcage] ERROR: $*" >&2
+  exit 1
+}
+
+router_for() {
+  # Router IP on the first fixture network container $1 is attached to.
+  local nets pair
+  nets=" $("$REAL" inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$1" 2>/dev/null) "
+  for pair in $ROUTES; do
+    case "$nets" in *" ${pair%%=*} "*) echo "${pair#*=}"; return 0 ;; esac
+  done
+  return 1
+}
+
+# DNS is the router (docker-compose.gcage.yml sets dns:), but Docker keeps
+# 127.0.0.11 in resolv.conf for compose service discovery and forwards external
+# names to that dns: entry from the container's namespace, so external names
+# resolve only once the default route below is in place.
+
+# Route each running project container once per start (keyed by id + StartedAt:
+# a restarted container gets a fresh namespace and must be routed again).
+declare -A ROUTED=()
+route_project() {
+  local cid started ip
+  for cid in $("$REAL" ps -q --filter "label=com.docker.compose.project=$1"); do
+    started="$("$REAL" inspect -f '{{.State.StartedAt}}' "$cid" 2>/dev/null)" || continue
+    [ -n "${ROUTED[$cid$started]:-}" ] && continue
+    ip="$(router_for "$cid")" || continue
+    if "$REAL" run --rm --network "container:$cid" --cap-add NET_ADMIN --entrypoint ip "$HELPER" \
+        route replace default via "$ip" >/dev/null 2>&1; then
+      ROUTED[$cid$started]=1
+    fi
+  done
+}
+
+if [ "${1:-}" != compose ]; then
+  exec "$REAL" "$@"
+fi
+
+project=""
+files=()
+sub=""
+args=("$@")
+for ((i = 1; i < ${#args[@]}; i++)); do
+  case "${args[i]}" in
+    -p|--project-name) project="${args[i+1]}"; i=$((i + 1)) ;;
+    -f|--file) files+=("${args[i+1]}"); i=$((i + 1)) ;;
+    --env-file|--profile|--project-directory|--ansi|--progress|--parallel) i=$((i + 1)) ;;
+    -*) ;;
+    *) sub="${args[i]}"; break ;;
+  esac
+done
+
+case "$sub" in
+  version|ls|"") exec "$REAL" "$@" ;;
+esac
+
+[ "${files[0]:-}" = "$MAIN" ] \
+  || fail "Decepticon ran compose with an unexpected file (${files[0]:-none}); gcage only routes $MAIN through gcage-sec-router. Run 'gcage decepticon doctor' on the host."
+[ -f "$OVERRIDE" ] || fail "missing $OVERRIDE; run 'gcage decepticon start' on the host."
+[ -n "$project" ] || project=decepticon
+
+# Insert the gcage override right after the main compose file.
+out=()
+inserted=0
+for ((i = 0; i < ${#args[@]}; i++)); do
+  out+=("${args[i]}")
+  if [ "$inserted" -eq 0 ] && { [ "${args[i]}" = -f ] || [ "${args[i]}" = --file ]; }; then
+    i=$((i + 1)); out+=("${args[i]}" -f "$OVERRIDE"); inserted=1
+  fi
+done
+
+case "$sub" in
+  up|start|restart|run|create) ;;
+  *) exec "$REAL" "${out[@]}" ;;
+esac
+
+actual="$(sha256sum "$MAIN" 2>/dev/null | cut -d' ' -f1)"
+[ "$actual" = "$COMPOSE_SHA" ] \
+  || fail "Decepticon's compose file is not the release gcage reviewed (sha256 ${actual:-unreadable}, expected ${COMPOSE_SHA}). Refusing to start a stack whose routing through gcage-sec-router is unverified. A new Decepticon version needs a new scripts/security-tools/decepticon/compose-fixture.json; 'gcage decepticon start' reinstalls the pinned files."
+"$REAL" image inspect "$HELPER" >/dev/null 2>&1 \
+  || fail "missing routing helper image '$HELPER'; run 'gcage decepticon start' on the host."
+
+# Effective-config check: catches overlays the launcher adds at runtime.
+cfg_args=()
+for ((i = 0; i < ${#out[@]}; i++)); do
+  [ "${out[i]}" = "$sub" ] && break
+  cfg_args+=("${out[i]}")
+done
+cfg_err="$(mktemp)"
+nets="$("$REAL" "${cfg_args[@]}" --profile '*' config --networks 2>"$cfg_err")" \
+  || { msg="$(tail -n 3 "$cfg_err")"; rm -f "$cfg_err"; fail "compose config failed: $msg"; }
+rm -f "$cfg_err"
+for n in $nets; do
+  case "$NET_KEYS" in *" $n "*) ;; *) fail "compose config uses network '$n', which is not in the reviewed fixture; it would bypass gcage-sec-router." ;; esac
+done
+if "$REAL" "${cfg_args[@]}" --profile '*' config 2>/dev/null | grep -qE '^[[:space:]]+network_mode:'; then
+  fail "compose config sets network_mode, which would bypass gcage-sec-router."
+fi
+
+( while :; do route_project "$project"; sleep 1; done ) &
+watcher=$!
+"$REAL" "${out[@]}"
+rc=$?
+kill "$watcher" 2>/dev/null
+wait "$watcher" 2>/dev/null
+route_project "$project"
+exit "$rc"

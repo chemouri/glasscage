@@ -628,20 +628,21 @@ cmd_rebuild() {
 
   if [[ "${DEVC_NO_PRUNE:-0}" == "1" ]]; then
     log_info "DEVC_NO_PRUNE=1: leaving ${before} dangling image(s) in place"
-    return 0
+  else
+    # Images only. Deliberately NOT volumes: the named volumes hold the multica
+    # and Antigravity credentials (and the glassgate CA), and `docker volume
+    # prune` would delete them the moment the container is down - which is
+    # exactly when someone is most likely to run a cleanup. Use
+    # `gcage destroy` if you really want this project's volumes gone.
+    log_info "Pruning dangling images (untagged and unreferenced only)..."
+    docker image prune -f >/dev/null 2>&1 || true
+
+    local after
+    after=$(docker image ls -f dangling=true -q | wc -l | tr -d ' ')
+    log_success "Dangling images: was ${before}, now ${after}"
   fi
 
-  # Images only. Deliberately NOT volumes: the named volumes hold the multica
-  # and Antigravity credentials (and the glassgate CA), and `docker volume
-  # prune` would delete them the moment the container is down - which is
-  # exactly when someone is most likely to run a cleanup. Use
-  # `gcage destroy` if you really want this project's volumes gone.
-  log_info "Pruning dangling images (untagged and unreferenced only)..."
-  docker image prune -f >/dev/null 2>&1 || true
-
-  local after
-  after=$(docker image ls -f dangling=true -q | wc -l | tr -d ' ')
-  log_success "Dangling images: was ${before}, now ${after}"
+  python3 "$SCRIPT_DIR/security-runtime.py" check-drift --workspace "$workspace_folder" || true
 }
 
 cmd_down() {
@@ -1763,8 +1764,8 @@ cmd_complete() {
     done
     printf '%s\n' ensure start stop restart status login open run logs backup restore update version home
     ;;
-  strix)     printf '%s\n' ensure login status logs backup restore update version home ;;
-  decepticon) printf '%s\n' ensure login status logs backup restore update version home ;;
+  strix)     printf '%s\n' provision start stop status doctor version scan dispose ;;
+  decepticon) printf '%s\n' provision start stop status doctor version scan dispose ;;
   openhack)  printf '%s\n' provision start stop restart status url ui logs doctor backup restore update version home add-project scan build-images preflight allow dispose ;;
   rea)
     case "$sub" in
