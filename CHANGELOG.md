@@ -3,6 +3,12 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
+## [0.7.11] - 2026-12-29
+
+### Changed
+
+- **Re-pinned vendored Glassgate Linux amd64/arm64 binaries and runtime pins to `Correlens/glassgate v0.5.8`** (`.devcontainer/sentinel/bin/`, `metadata.json` `sentinel` 0.5.8, commit `c1ac1fc`, verified release SHA256 checksums): exact allowlisted IPv4/IPv6 literals now work with `mitigations.block_direct_ip: true` while `blocked_domains` continues to win, allowing a domain on a service auto-clears conflicting exact global/wildcard blocks, one-click **Allow / Block** on ephemeral `net:*` / `bridge:*` container labels defaults to `global` scope instead of creating a narrow per-container-IP shadow service, and blocklist-only services (`allowed_domains: []`) stay fail-closed under `default_action: block`.
+
 ## [0.7.10] - 2026-12-29
 
 ### Changed
