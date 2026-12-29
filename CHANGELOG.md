@@ -3,6 +3,16 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
+## [0.7.10] - 2026-12-29
+
+### Changed
+
+- **Re-pinned vendored Glassgate Linux amd64/arm64 binaries and runtime pins to `Correlens/glassgate v0.5.7`** (`.devcontainer/sentinel/bin/`, `metadata.json` `sentinel` 0.5.7, commit `d04fb4d`, verified release SHA256 checksums): fixes Glassgate's updater `SO_MARK` exemption so **About & Updates -> Check Now** and `ggate update --check` no longer hit self-MITM `tls handshake` failures inside transparent routers (`gcage-sec-router`) or Transparent Host mode, adds SHA-256-verified direct GitHub Release upgrades (`ggate update` / Web UI, guarded against mutating running containers), and adds installed-version detection and interactive update prompts to `install.sh` and `ggate install`.
+
+### Fixed
+
+- **CI test dependencies and live-router isolation** (`.github/workflows/ci.yml`, `scripts/tests/test_security_runtime.py`): installs `PyYAML` in CI for YAML fixture tests and stops runtime unit tests from touching the live `gcage-sec-router` container.
+
 ## [0.7.9] - 2026-12-28
 
 ### Security
