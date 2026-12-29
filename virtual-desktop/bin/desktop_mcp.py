@@ -1422,6 +1422,8 @@ def handle_discovery_doc(handler: Any, path: str, gate: Any) -> None:
             "- Generate .mcp.json: `gcage display mcp`\n"
             "- Generate CDP snippet: `gcage display mcp --cdp <app>`\n"
             f"- Skill runbook: http://127.0.0.1:{port}/skill.md\n"
+            "- Other Glasscage MCPs (separate auth & ports): `gcage gflow mcp` (Google Flow, :8008+)\n"
+            "- Repo-wide agent index: `llms.txt`\n"
         )
         handler._send(200, body.encode("utf-8"), content_type="text/plain; charset=utf-8", cache="no-cache")
         return
@@ -1431,7 +1433,10 @@ def handle_discovery_doc(handler: Any, path: str, gate: Any) -> None:
         "Run `gcage display mcp` to print a ready-to-paste `.mcp.json` snippet.\n\n"
         "## Drive Electron App DOMs Directly (`/cdp/<app>`)\n\n"
         "Run `gcage display mcp --cdp qoder-ide` (or `trae-ide`, `openwork`, `t3-code`).\n"
-        "Every request requires `Authorization: Bearer <token>` from `gcage display token`.\n"
+        "Every request requires `Authorization: Bearer <token>` from `gcage display token`.\n\n"
+        "## Related Glasscage MCP & Discovery Surfaces\n\n"
+        "- Google Flow MCP & OpenAI image API (`:8008+`): run `gcage gflow mcp` (separate bearer token via `gcage gflow key`).\n"
+        "- Full repository index for agents: `llms.txt`.\n"
     )
     handler._send(200, body.encode("utf-8"), content_type="text/markdown; charset=utf-8", cache="no-cache")
 

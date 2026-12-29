@@ -133,6 +133,11 @@ Tooling in this sandbox:
                         container: start|stop|restart|status|key|password|url|
                         rotate|update|version|backup|restore|accounts|refresh|logs
                         (host UI: http://127.0.0.1:8007)
+    gflow <args>        Control the gflow-cli Google Flow MCP & OpenAI image
+                        gateway in the container: start|stop|restart|status|url|
+                        port|key|rotate|update|version|backup|restore|logs|home|
+                        login|doctor|credits|mcp|cli
+                        (host API/MCP: http://127.0.0.1:8008+, auto-probed)
     display <args>      Virtual X11 desktop (TigerVNC + dynamic resize + noVNC)
                         in the container: start|stop|restart|status|url|token|mcp|
                         logs|browser|screenshot|record|geometry|mouse-pos|move|
@@ -282,6 +287,8 @@ Examples (use primary 'gcage'; compatibility aliases 'glasscage', 'devc'):
     gcage aistudio2api apikey   # Print its client API key (LLM bearer token)
     gcage aistudio2api accounts # List imported Google AI Studio accounts
     gcage aistudio2api refresh  # Refresh model catalog from Google AI Studio live
+    gcage gflow status          # gflow-cli gateway: state, bound port, browser
+    gcage gflow mcp             # Print MCP HTTP config snippet (/mcp)
     gcage kimi status           # Kimi Code: version, paths, model, login state
     gcage kimi logs tail        # Follow Kimi's log on the host
     gcage grok status           # Grok CLI: version, paths, login state
@@ -529,6 +536,57 @@ PY
   fi
 }
 
+# Pick an available host loopback port for gflow-cli (container port 8008).
+# Defaults to 8008 on a fresh host; if 8008 is already bound by another host
+# process, probes 8009..8040 automatically. Reuses this workspace container's
+# existing binding when running or rebuilding so the URL stays stable.
+pick_gflow_host_port() {
+  local workspace_folder="$1"
+  local mode="${2:-up}"
+
+  if [[ -n "${GFLOW_HOST_PORT:-}" && "${GFLOW_HOST_PORT}" =~ ^[0-9]+$ ]]; then
+    export GFLOW_HOST_PORT
+    return 0
+  fi
+
+  local cid own_port="" running_cid=""
+  running_cid="$(docker ps -q --filter "label=devcontainer.local_folder=$workspace_folder" 2>/dev/null | head -1)"
+  cid="${running_cid:-$(docker ps -aq --filter "label=devcontainer.local_folder=$workspace_folder" 2>/dev/null | head -1)}"
+  if [[ -n "$cid" ]]; then
+    own_port="$(docker inspect -f '{{with (index .HostConfig.PortBindings "8008/tcp")}}{{(index . 0).HostPort}}{{end}}' "$cid" 2>/dev/null || true)"
+  fi
+
+  if [[ "$mode" == "up" && -n "$running_cid" && -n "$own_port" ]]; then
+    export GFLOW_HOST_PORT="$own_port"
+    return 0
+  fi
+
+  local picked
+  picked="$(python3 - "$own_port" <<'PY'
+import socket, sys
+own = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else None
+def is_free(p: int) -> bool:
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", p))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+for p in range(8008, 8041):
+    if (own is not None and p == own) or is_free(p):
+        print(p)
+        sys.exit(0)
+print(8008)
+PY
+)"
+  export GFLOW_HOST_PORT="${picked:-8008}"
+  if [[ "$GFLOW_HOST_PORT" != "8008" ]]; then
+    log_info "Host port 8008 is busy; binding gflow-cli to 127.0.0.1:${GFLOW_HOST_PORT} -> :8008"
+  fi
+}
+
 check_docker_ready() {
   if ! command -v docker >/dev/null 2>&1; then
     log_error "Docker was not found. Install Docker and start it before building the container."
@@ -596,6 +654,7 @@ cmd_up() {
     "$SCRIPT_DIR/forward-port.sh" prestart || true
   fi
   pick_cliproxy_host_port "$workspace_folder" up
+  pick_gflow_host_port "$workspace_folder" up
   log_info "Starting devcontainer in $workspace_folder..."
 
   devcontainer up --workspace-folder "$workspace_folder"
@@ -619,6 +678,7 @@ cmd_rebuild() {
   # Build and preflight first; the rollout helper retains the old container
   # and cold named-volume snapshots until the candidate passes readiness.
   pick_cliproxy_host_port "$workspace_folder" up
+  pick_gflow_host_port "$workspace_folder" up
   python3 "$SCRIPT_DIR/rebuild-rollout.py" "$workspace_folder"
   sync_host_sentinel_ca "$workspace_folder"
   log_success "Devcontainer rollout complete"
@@ -671,6 +731,7 @@ cmd_down() {
         [ -f "$HOME/.omniroute/.env" ] && /workspace/scripts/omniroute-ctl.sh backup >/dev/null 2>&1 || true
         [ -f "$HOME/.aistudio2api/.env" ] && /workspace/scripts/aistudio2api-ctl.sh backup >/dev/null 2>&1 || true
         [ -f "$HOME/.geminiweb/.env" ] && /workspace/scripts/geminiweb-ctl.sh backup >/dev/null 2>&1 || true
+        [ -f "$HOME/.gflow/.env" ] && /workspace/scripts/gflow-ctl.sh backup >/dev/null 2>&1 || true
         for s in kimi-ctl.sh grok-ctl.sh kiro-ctl.sh vibe-ctl.sh cursor-ctl.sh; do
           [ -x "/workspace/scripts/$s" ] && "/workspace/scripts/$s" backup >/dev/null 2>&1 || true
         done
@@ -903,6 +964,15 @@ cmd_upgrade() {
       || { log_warn "AIStudio2API upgrade failed"; failed+=("aistudio2api"); }
   fi
 
+  if ! tool_enabled gflow "$tools_file"; then
+    skipped+=(gflow)
+  else
+    log_info "Upgrading gflow-cli (Google Flow MCP & Image Gateway)..."
+    devcontainer exec --workspace-folder "$workspace_folder" \
+      /workspace/scripts/gflow-ctl.sh update \
+      || { log_warn "gflow-cli upgrade failed"; failed+=("gflow"); }
+  fi
+
   if [[ ${#skipped[@]} -gt 0 ]]; then
     log_info "Skipped (switched off in tools.env): ${skipped[*]}"
   fi
@@ -1113,6 +1183,15 @@ cmd_geminiweb() {
   check_devcontainer_cli
   devcontainer exec --workspace-folder "$workspace_folder" \
     /workspace/scripts/geminiweb-ctl.sh "$@"
+}
+
+cmd_gflow() {
+  local workspace_folder
+  workspace_folder="$(checked_workspace_folder)" || return 1
+
+  check_devcontainer_cli
+  devcontainer exec --workspace-folder "$workspace_folder" \
+    /workspace/scripts/gflow-ctl.sh "$@"
 }
 
 cmd_display() {
@@ -1705,7 +1784,7 @@ cmd_cp() {
 #   gcage vpn switch <TAB>   -> "vpn switch" -> the provider's locations
 # Filtering the partial word is the shell's job, not ours.
 DEVC_COMMANDS="panel ui up status rebuild down shell exec destroy upgrade pin-claude tools sentinel egress \
-cliproxy omniroute aistudio2api aistudio geminiweb display kimi grok kiro vibe cursor qoder-cli qoder-ide trae-ide openwork t3-code desktop security-tool strix decepticon openhack rea profile devin vpn inspect wireshark autostart prune host-port \
+cliproxy omniroute aistudio2api aistudio geminiweb gflow display kimi grok kiro vibe cursor qoder-cli qoder-ide trae-ide openwork t3-code desktop security-tool strix decepticon openhack rea profile devin vpn inspect wireshark autostart prune host-port \
 forward sync-skills link backup-secrets restore-secrets mount sync cp \
 self-install update banner help"
 
@@ -1736,6 +1815,7 @@ cmd_complete() {
   omniroute) printf '%s\n' start stop restart status url password apikey rotate update version logs logging backup restore ml-pack kimi-host claude-setup doctor ;;
   aistudio2api|aistudio) printf '%s\n' start stop restart status key password url rotate update version backup restore accounts refresh logs ;;
   geminiweb) printf '%s\n' start stop restart status key password url rotate update version backup restore accounts refresh logs ;;
+  gflow) printf '%s\n' start stop restart status url port key apikey rotate update version backup restore logs home login doctor credits mcp cli ;;
   display)
     case "$sub" in
       record)    printf '%s\n' start stop status ;;
@@ -2231,6 +2311,9 @@ main() {
     ;;
   geminiweb)
     cmd_geminiweb "$@"
+    ;;
+  gflow)
+    cmd_gflow "$@"
     ;;
   display)
     cmd_display "$@"

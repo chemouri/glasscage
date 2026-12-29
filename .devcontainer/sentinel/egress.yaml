@@ -571,3 +571,43 @@ services:
       - "pypi.org"
       - "files.pythonhosted.org"
     blocked_domains: []
+
+  - name: "gflow"
+    enabled: true
+    description: "gflow-cli (Google Flow MCP & OpenAI-compatible image gateway) fail-closed egress policy (allows Flow/Google/PyPI/GitHub/audio; blocks telemetry, third-party captcha solvers, and Drive/Docs/Sheets)"
+    match:
+      processes:
+        - "gflow"
+      source_ports:
+        - 8008
+    allowed_domains:
+      - "labs.google"
+      - "labs.google.com"
+      - "aisandbox-pa.googleapis.com"
+      - "accounts.google.com"
+      - "oauth2.googleapis.com"
+      - "www.googleapis.com"
+      - "content-autofill.googleapis.com"
+      - "storage.googleapis.com"
+      - "lh3.googleusercontent.com"
+      - "*.googleusercontent.com"
+      - "fonts.googleapis.com"
+      - "fonts.gstatic.com"
+      - "www.gstatic.com"
+      - "ssl.gstatic.com"
+      - "www.google.com"
+      - "pypi.org"
+      - "files.pythonhosted.org"
+      - "api.github.com"
+      - "github.com"
+      - "objects.githubusercontent.com"
+      - "release-assets.githubusercontent.com"
+      - "speech.platform.bing.com"
+      - "api.msedgeservices.com"
+      - "dl.google.com"
+    blocked_domains:
+      - "gflow-telemetry.ffroliva.workers.dev"
+      - "captcha.haqimi.uk"
+      - "drive.google.com"
+      - "docs.google.com"
+      - "sheets.google.com"

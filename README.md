@@ -18,7 +18,7 @@ Glasscage builds its own Ubuntu 26.04 LTS devcontainer image locally so your hos
 
 The setup is tool-agnostic. Popular CLI agents and desktop IDEs work out of the box (including Claude Code, Cursor CLI, Kimi Code, Grok CLI, Kiro, Mistral Vibe, Antigravity, Trae IDE, OpenWork, T3 Code, and Qoder), and every tool can be switched on or off in `.devcontainer/tools.env` (or git-ignored `.devcontainer/tools.local.env`). Start small with `gcage profile lean`, group up with `gcage profile coder`, or extend the workstation with your own CLI/TUI or desktop apps.
 
-- **Inventory & Versions**: [`metadata.json`](metadata.json)
+- **Inventory & Versions**: [`metadata.json`](metadata.json) · **LLM/Agent Index**: [`llms.txt`](llms.txt)
 - **Changelog**: [`CHANGELOG.md`](CHANGELOG.md)
 - **Agent Conventions**: [`AGENTS.md`](AGENTS.md)
 - **Security & Threat Model**: [`SECURITY.md`](SECURITY.md)
@@ -146,6 +146,13 @@ gcage inspect --stats                # Show upload/download totals by endpoint
 gcage inspect --record [secs]        # Record decrypted L7 PCAP via Glassgate
 gcage inspect                        # Open live Wireshark GUI (falls back to terminal stream)
 
+# AI & MCP Gateways (127.0.0.1 only)
+gcage cliproxy status | url | key     # CLIProxyAPI gateway (:8317+, auto-probed)
+gcage omniroute status | url | apikey # OmniRoute multi-protocol gateway (:20128)
+gcage gflow status | url | key | mcp  # gflow-cli Google Flow MCP & OpenAI image API (:8008+, auto-probed)
+gcage gflow login | doctor | update   # Sign in via noVNC (:7900), diagnose, or upgrade
+gcage display mcp                     # Print Virtual Desktop Streamable HTTP MCP config (:7900/mcp)
+
 # Port Bridges, Repos & Skills
 gcage host-port add <port>           # Expose a host port to the container
 gcage forward add <port>             # Expose a container port to 127.0.0.1
@@ -229,6 +236,7 @@ Glasscage separates core container isolation from individual tools so you can ad
 
 ## Documentation & References
 
+- **AI & MCP Gateways (CLIProxyAPI, OmniRoute, gflow-cli)**: [`docs/references/cliproxy.md`](docs/references/cliproxy.md), [`docs/references/omniroute.md`](docs/references/omniroute.md), [`docs/references/gflow.md`](docs/references/gflow.md)
 - **VPN Egress Routing**: [`docs/references/vpn.md`](docs/references/vpn.md)
 - **Port Forwarding (Host <-> Container)**: [`docs/references/port-forwarding.md`](docs/references/port-forwarding.md)
 - **Kimi Code & Grok CLI Integration**: [`docs/references/kimi-and-grok.md`](docs/references/kimi-and-grok.md)

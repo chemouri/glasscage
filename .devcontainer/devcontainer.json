@@ -56,6 +56,8 @@
       "INSTALL_CLIPROXY": "${localEnv:INSTALL_CLIPROXY:1}",
       "INSTALL_OMNIROUTE": "${localEnv:INSTALL_OMNIROUTE:1}",
       "INSTALL_AISTUDIO2API": "${localEnv:INSTALL_AISTUDIO2API:1}",
+      "INSTALL_GFLOW": "${localEnv:INSTALL_GFLOW:1}",
+      "GFLOW_VERSION": "${localEnv:GFLOW_VERSION:0.124.0}",
       "INSTALL_KIMI": "${localEnv:INSTALL_KIMI:1}",
       "INSTALL_GROK": "${localEnv:INSTALL_GROK:1}",
       "INSTALL_KIRO": "${localEnv:INSTALL_KIRO:1}",
@@ -144,6 +146,7 @@
     "127.0.0.1:2048:2048",
     "127.0.0.1:2050:2050",
     "127.0.0.1:8007:8007",
+    "127.0.0.1:${localEnv:GFLOW_HOST_PORT:8008}:8008",
     "127.0.0.1:58628:58627",
     "127.0.0.1:7900:7900",
     "127.0.0.1:8090:8090"
@@ -195,6 +198,7 @@
     "source=devc-${localWorkspaceFolderBasename}-omniroute-${devcontainerId},target=/home/vscode/.omniroute,type=volume",
     "source=devc-${localWorkspaceFolderBasename}-aistudio2api-${devcontainerId},target=/home/vscode/.aistudio2api,type=volume",
     "source=devc-${localWorkspaceFolderBasename}-geminiweb-${devcontainerId},target=/home/vscode/.geminiweb,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-gflow-${devcontainerId},target=/home/vscode/.gflow,type=volume",
     "source=devc-${localWorkspaceFolderBasename}-kimi-${devcontainerId},target=/home/vscode/.kimi-code,type=volume",
     "source=devc-${localWorkspaceFolderBasename}-grok-${devcontainerId},target=/home/vscode/.grok,type=volume",
     "source=devc-${localWorkspaceFolderBasename}-kiro-${devcontainerId},target=/home/vscode/.kiro,type=volume",
@@ -335,6 +339,7 @@
     // Host-side published port for the AIStudio2API gateway (see "appPort" above).
     "AISTUDIO2API_HOST_PORT": "2048",
     "GEMINIWEB_HOST_PORT": "8007",
+    "GFLOW_HOST_PORT": "${localEnv:GFLOW_HOST_PORT:8008}",
     "SENTINEL_UI_HOST_PORT": "8090",
     // Default virtual X11 display provided by scripts/display-ctl.sh (Xvfb + noVNC).
     "DISPLAY": ":99"
@@ -343,7 +348,7 @@
     "CLAUDE_CODE_OAUTH_TOKEN": "${localEnv:CLAUDE_CODE_OAUTH_TOKEN:}",
     "ANTHROPIC_API_KEY": "${localEnv:ANTHROPIC_API_KEY:}"
   },
-  "initializeCommand": "test -f \"$HOME/.gitconfig\" || touch \"$HOME/.gitconfig\"; mkdir -p \"${localWorkspaceFolder}/secrets\" \"${localWorkspaceFolder}/shared/captures\" \"${localWorkspaceFolder}/shared/logs\" \"${localWorkspaceFolder}/scratchpad/claude\" \"${localWorkspaceFolder}/scratchpad/agy\" \"${localWorkspaceFolder}/scratchpad/common\" \"${localWorkspaceFolder}/scratchpad/multica\" \"${localWorkspaceFolder}/scratchpad/cliproxy/logs\" \"${localWorkspaceFolder}/scratchpad/cliproxy/backup\" \"${localWorkspaceFolder}/scratchpad/omniroute/logs\" \"${localWorkspaceFolder}/scratchpad/omniroute/backup\" \"${localWorkspaceFolder}/scratchpad/aistudio2api/logs\" \"${localWorkspaceFolder}/scratchpad/aistudio2api/backup\" \"${localWorkspaceFolder}/scratchpad/geminiweb/logs\" \"${localWorkspaceFolder}/scratchpad/geminiweb/backup\" \"${localWorkspaceFolder}/scratchpad/kimi/logs\" \"${localWorkspaceFolder}/scratchpad/kimi/backup\" \"${localWorkspaceFolder}/scratchpad/grok/logs\" \"${localWorkspaceFolder}/scratchpad/grok/backup\" \"${localWorkspaceFolder}/scratchpad/kiro/logs\" \"${localWorkspaceFolder}/scratchpad/kiro/backup\" \"${localWorkspaceFolder}/scratchpad/vibe/logs\" \"${localWorkspaceFolder}/scratchpad/vibe/backup\" \"${localWorkspaceFolder}/scratchpad/cursor/logs\" \"${localWorkspaceFolder}/scratchpad/cursor/backup\" \"${localWorkspaceFolder}/scratchpad/qoder-cli/logs\" \"${localWorkspaceFolder}/scratchpad/qoder-cli/backup\" \"${localWorkspaceFolder}/scratchpad/qoder-ide/logs\" \"${localWorkspaceFolder}/scratchpad/qoder-ide/backup\" \"${localWorkspaceFolder}/scratchpad/trae/logs\" \"${localWorkspaceFolder}/scratchpad/trae/backup\" \"${localWorkspaceFolder}/scratchpad/openwork/logs\" \"${localWorkspaceFolder}/scratchpad/openwork/backup\" \"${localWorkspaceFolder}/scratchpad/t3-code/logs\" \"${localWorkspaceFolder}/scratchpad/t3-code/backup\" \"${localWorkspaceFolder}/scratchpad/strix/logs\" \"${localWorkspaceFolder}/scratchpad/strix/backup\" \"${localWorkspaceFolder}/scratchpad/decepticon/logs\" \"${localWorkspaceFolder}/scratchpad/decepticon/backup\" \"${localWorkspaceFolder}/scratchpad/vpn/logs\" \"${localWorkspaceFolder}/scratchpad/vpn/backup\" \"${localWorkspaceFolder}/links\" \"${localWorkspaceFolder}/startup.d\"",
+  "initializeCommand": "test -f \"$HOME/.gitconfig\" || touch \"$HOME/.gitconfig\"; mkdir -p \"${localWorkspaceFolder}/secrets\" \"${localWorkspaceFolder}/shared/captures\" \"${localWorkspaceFolder}/shared/logs\" \"${localWorkspaceFolder}/scratchpad/claude\" \"${localWorkspaceFolder}/scratchpad/agy\" \"${localWorkspaceFolder}/scratchpad/common\" \"${localWorkspaceFolder}/scratchpad/multica\" \"${localWorkspaceFolder}/scratchpad/cliproxy/logs\" \"${localWorkspaceFolder}/scratchpad/cliproxy/backup\" \"${localWorkspaceFolder}/scratchpad/omniroute/logs\" \"${localWorkspaceFolder}/scratchpad/omniroute/backup\" \"${localWorkspaceFolder}/scratchpad/aistudio2api/logs\" \"${localWorkspaceFolder}/scratchpad/aistudio2api/backup\" \"${localWorkspaceFolder}/scratchpad/geminiweb/logs\" \"${localWorkspaceFolder}/scratchpad/geminiweb/backup\" \"${localWorkspaceFolder}/scratchpad/gflow/logs\" \"${localWorkspaceFolder}/scratchpad/gflow/backup\" \"${localWorkspaceFolder}/scratchpad/gflow/output\" \"${localWorkspaceFolder}/scratchpad/kimi/logs\" \"${localWorkspaceFolder}/scratchpad/kimi/backup\" \"${localWorkspaceFolder}/scratchpad/grok/logs\" \"${localWorkspaceFolder}/scratchpad/grok/backup\" \"${localWorkspaceFolder}/scratchpad/kiro/logs\" \"${localWorkspaceFolder}/scratchpad/kiro/backup\" \"${localWorkspaceFolder}/scratchpad/vibe/logs\" \"${localWorkspaceFolder}/scratchpad/vibe/backup\" \"${localWorkspaceFolder}/scratchpad/cursor/logs\" \"${localWorkspaceFolder}/scratchpad/cursor/backup\" \"${localWorkspaceFolder}/scratchpad/qoder-cli/logs\" \"${localWorkspaceFolder}/scratchpad/qoder-cli/backup\" \"${localWorkspaceFolder}/scratchpad/qoder-ide/logs\" \"${localWorkspaceFolder}/scratchpad/qoder-ide/backup\" \"${localWorkspaceFolder}/scratchpad/trae/logs\" \"${localWorkspaceFolder}/scratchpad/trae/backup\" \"${localWorkspaceFolder}/scratchpad/openwork/logs\" \"${localWorkspaceFolder}/scratchpad/openwork/backup\" \"${localWorkspaceFolder}/scratchpad/t3-code/logs\" \"${localWorkspaceFolder}/scratchpad/t3-code/backup\" \"${localWorkspaceFolder}/scratchpad/strix/logs\" \"${localWorkspaceFolder}/scratchpad/strix/backup\" \"${localWorkspaceFolder}/scratchpad/decepticon/logs\" \"${localWorkspaceFolder}/scratchpad/decepticon/backup\" \"${localWorkspaceFolder}/scratchpad/vpn/logs\" \"${localWorkspaceFolder}/scratchpad/vpn/backup\" \"${localWorkspaceFolder}/links\" \"${localWorkspaceFolder}/startup.d\"",
   "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind,consistency=delegated",
   "workspaceFolder": "/workspace",
   "postCreateCommand": "uv run --no-project /opt/post_install.py",
