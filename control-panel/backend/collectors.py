@@ -29,6 +29,7 @@ TOOL_DEFS: list[dict[str, Any]] = [
     {"id": "cliproxy", "key": "INSTALL_CLIPROXY", "label": "CLIProxyAPI", "category": "gateways", "desc": "AI Gateway + WebUI (:8317+, auto-probed)", "bin": "cli-proxy-api", "port": 8317},
     {"id": "omniroute", "key": "INSTALL_OMNIROUTE", "label": "OmniRoute", "category": "gateways", "desc": "Multi-protocol AI Gateway (~3 GB, :20128)", "bin": "omniroute", "port": 20128},
     {"id": "aistudio2api", "key": "INSTALL_AISTUDIO2API", "label": "AIStudio2API", "category": "gateways", "desc": "Google AI Studio Gateway (:2048)", "bin": "aistudio2api", "port": 2048},
+    {"id": "gflow", "key": "INSTALL_GFLOW", "label": "gflow-cli", "category": "gateways", "desc": "Google Flow MCP & Image Gateway (:8008+, auto-probed)", "bin": "gflow", "port": 8008},
     {"id": "kimi", "key": "INSTALL_KIMI", "label": "Kimi Code", "category": "agents", "desc": "Kimi Code CLI & WebUI (:58628)", "bin": "kimi", "port": 58628},
     {"id": "grok", "key": "INSTALL_GROK", "label": "Grok CLI", "category": "agents", "desc": "xAI Grok terminal agent", "bin": "grok"},
     {"id": "kiro", "key": "INSTALL_KIRO", "label": "Kiro CLI", "category": "agents", "desc": "AWS Kiro CLI (device-flow login)", "bin": "kiro-cli"},
@@ -562,6 +563,11 @@ gateways = {
         "installed": pathlib.Path("/opt/gemini-web2api").exists() or bool(shutil.which("gemini-web2api")),
         "port": 8007,
     },
+    "gflow": {
+        "running": bool(pid_alive("/shared/logs/gflow.pid", "gflow")) or tcp_open(8008),
+        "installed": pathlib.Path("/opt/gflow/bin/gflow").exists() or bool(shutil.which("gflow")),
+        "port": 8008,
+    },
     "kimi-web": {
         "running": tcp_open(58627),
         "installed": bool(shutil.which("kimi")),
@@ -628,6 +634,7 @@ bin_checks = {
     "cliproxy": gateways["cliproxy"]["installed"],
     "omniroute": gateways["omniroute"]["installed"],
     "aistudio2api": gateways["aistudio2api"]["installed"],
+    "gflow": gateways["gflow"]["installed"],
     "kimi": bool(shutil.which("kimi")),
     "grok": bool(shutil.which("grok")),
     "kiro": bool(shutil.which("kiro-cli")) or bool(shutil.which("kiro")),
@@ -967,6 +974,15 @@ PY
                 "kind": "gateway",
             },
             {
+                "id": "gflow",
+                "label": "gflow-cli",
+                "sub": "Google Flow · :8008",
+                "url": "http://127.0.0.1:8008",
+                "port": 8008,
+                "up": bool(((snap.get("gateways") or {}).get("gflow") or {}).get("running")) if snap else _probe_tcp(8008),
+                "kind": "gateway",
+            },
+            {
                 "id": "kimi-web",
                 "label": "Kimi Web",
                 "sub": "Kimi Code UI · :58628",
@@ -1069,12 +1085,14 @@ PY
         live_bindings = container.get("port_bindings") or {}
         app_ports = parse_app_ports(self.workspace, live_bindings=live_bindings)
         cliproxy_port = live_bindings.get(8317) or next((p["host_port"] for p in app_ports if p["container_port"] == 8317), 8317)
+        gflow_port = live_bindings.get(8008) or next((p["host_port"] for p in app_ports if p["container_port"] == 8008), 8008)
         gw_live = snap.get("gateways") or {}
         gateways = [
             {"id": "cliproxy", "label": "CLIProxyAPI", "port": cliproxy_port, "url": f"http://127.0.0.1:{cliproxy_port}/management.html", "controllable": True, "tool": "cliproxy"},
             {"id": "omniroute", "label": "OmniRoute", "port": 20128, "url": "http://127.0.0.1:20128", "controllable": True, "tool": "omniroute"},
             {"id": "aistudio2api", "label": "AIStudio2API", "port": 2048, "url": "http://127.0.0.1:2048", "controllable": True, "tool": "aistudio2api"},
             {"id": "geminiweb", "label": "Gemini-Web2API", "port": 8007, "url": "http://127.0.0.1:8007", "controllable": True, "tool": None},
+            {"id": "gflow", "label": "gflow-cli", "port": gflow_port, "url": f"http://127.0.0.1:{gflow_port}", "controllable": True, "tool": "gflow"},
             {"id": "kimi-web", "label": "Kimi Code Web", "port": 58628, "url": "http://127.0.0.1:58628", "controllable": False, "tool": "kimi"},
         ]
         for gw in gateways:

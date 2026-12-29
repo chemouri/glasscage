@@ -22,7 +22,7 @@ if [ -z "$CONTAINER" ]; then
 fi
 echo "[*] Using container: $CONTAINER"
 
-mkdir -p "$SECRETS_DIR"/{claude,multica,antigravity,cliproxy,omniroute,aistudio2api,geminiweb,kimi,grok,kiro,vibe,cursor,trae-ide,openwork,qoder-cli,qoder-ide,t3-code,strix,decepticon,openhack,rea,vpn,devin,sentinel}
+mkdir -p "$SECRETS_DIR"/{claude,multica,antigravity,cliproxy,omniroute,aistudio2api,geminiweb,gflow,kimi,grok,kiro,vibe,cursor,trae-ide,openwork,qoder-cli,qoder-ide,t3-code,strix,decepticon,openhack,rea,vpn,devin,sentinel}
 
 docker_exec_for_path() {
   local p="$1"; shift

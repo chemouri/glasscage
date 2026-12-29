@@ -58,6 +58,7 @@ CORE_MOUNTS = [
     "source=devc-${localWorkspaceFolderBasename}-omniroute-${devcontainerId},target=/home/vscode/.omniroute,type=volume",
     "source=devc-${localWorkspaceFolderBasename}-aistudio2api-${devcontainerId},target=/home/vscode/.aistudio2api,type=volume",
     "source=devc-${localWorkspaceFolderBasename}-geminiweb-${devcontainerId},target=/home/vscode/.geminiweb,type=volume",
+    "source=devc-${localWorkspaceFolderBasename}-gflow-${devcontainerId},target=/home/vscode/.gflow,type=volume",
     "source=devc-${localWorkspaceFolderBasename}-kimi-${devcontainerId},target=/home/vscode/.kimi-code,type=volume",
     "source=devc-${localWorkspaceFolderBasename}-grok-${devcontainerId},target=/home/vscode/.grok,type=volume",
     "source=devc-${localWorkspaceFolderBasename}-kiro-${devcontainerId},target=/home/vscode/.kiro,type=volume",

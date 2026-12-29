@@ -912,5 +912,44 @@ RUN if [ "${INSTALL_REA:-0}" = 1 ]; then \
     rea --version; \
   else echo "INSTALL_REA=0: skipping REA"; fi
 
+# Install gflow-cli (Google Flow MCP & OpenAI-compatible image gateway on :8008+).
+# Camoufox in the container is Firefox/Gecko (Marionette) and cannot be used by
+# gflow-cli, which requires Chromium. On amd64 we install real google-chrome-stable
+# at /opt/google/chrome/chrome (unpinned, matching upstream docker/Dockerfile);
+# on arm64 we fall back to Playwright's bundled Chromium. ARG GFLOW_VERSION sits
+# AFTER the Chrome apt layer so gflow-cli version bumps keep Chrome cached.
+ARG INSTALL_GFLOW=1
+RUN if [ "${INSTALL_GFLOW:-1}" = 1 ]; then \
+    set -euo pipefail; \
+    ARCH="$(dpkg --print-architecture)"; \
+    if [ "$ARCH" = "amd64" ]; then \
+      curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors --retry-delay 2 https://dl.google.com/linux/linux_signing_key.pub \
+        | sudo -n gpg --dearmor --yes -o /usr/share/keyrings/google-chrome.gpg && \
+      echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" \
+        | sudo -n tee /etc/apt/sources.list.d/google-chrome.list >/dev/null && \
+      sudo -n apt-get update && \
+      sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends google-chrome-stable && \
+      sudo -n rm -rf /var/lib/apt/lists/*; \
+    else \
+      echo "INFO: google-chrome-stable is amd64-only (arch=${ARCH}); will install Playwright Chromium fallback"; \
+    fi; \
+  else echo "INSTALL_GFLOW=0: skipping gflow Chrome layer"; fi
+
+ARG GFLOW_VERSION="0.124.0"
+RUN if [ "${INSTALL_GFLOW:-1}" = 1 ]; then \
+    set -euo pipefail; \
+    ARCH="$(dpkg --print-architecture)"; \
+    sudo -n mkdir -p /opt/gflow && sudo -n chown vscode:vscode /opt/gflow; \
+    uv venv --python 3.13 /opt/gflow; \
+    uv pip install --python /opt/gflow/bin/python "gflow-cli[chain,tts]==${GFLOW_VERSION}"; \
+    if [ "$ARCH" != "amd64" ]; then \
+      /opt/gflow/bin/playwright install chromium && \
+      (sudo -n /opt/gflow/bin/playwright install-deps chromium || true); \
+    fi; \
+    sudo -n ln -sfn /opt/gflow/bin/gflow /usr/local/bin/gflow; \
+    mkdir -p /home/vscode/.gflow && chmod 700 /home/vscode/.gflow; \
+    gflow --version; \
+  else echo "INSTALL_GFLOW=0: skipping gflow-cli"; fi
+
 # Copy post_install script
 COPY --chown=vscode:vscode .devcontainer/post_install.py /opt/post_install.py

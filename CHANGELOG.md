@@ -3,6 +3,17 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
+## [0.7.12] - 2026-12-29
+
+### Changed
+
+- **Re-pinned vendored Glassgate Linux amd64/arm64 binaries and runtime pins to `Correlens/glassgate v0.5.9`** (`.devcontainer/sentinel/bin/`, `metadata.json` `sentinel` 0.5.9, commit `22df33c`, verified release SHA256 checksums, synced `skills/glassgate/SKILL.md`): adds the cross-platform fail-closed File Vault daemon/VFS/CLI/Web inspector tab (`ggate vault`, `:8091` vault UI port exemption, opaque-UID picker, `vault_tainted` flow metadata), service exit checks, Windows CFAPI denial/delete fixes, and cross-user uninstall guard.
+
+### Added
+
+- **Integrated `ffroliva/gflow-cli` (`v0.124.0`, extras `[chain,tts]`) as the opt-out `gflow` Google Flow MCP & OpenAI-compatible image gateway** (`INSTALL_GFLOW=1`, `/opt/gflow` venv outside `$HOME`, `google-chrome-stable` on `amd64` with Playwright Chromium fallback on `arm64`, `scripts/gflow-ctl.sh`, `startup.d/29-gflow.sh`, `docs/references/gflow.md`, `skills/gflow/SKILL.md`): exposes Streamable HTTP MCP at `/mcp` and OpenAI-compatible `/v1/models`, `/v1/images/generations`, and `/v1/images/edits` on default port `8008` with dynamic port probing (`8008..8040`) on both host (`pick_gflow_host_port` in `scripts/gcage`) and container (`/shared/logs/gflow.port`), enforces `GFLOW_CLI_DAEMON_TOKEN` on `0.0.0.0`, disables telemetry (`GFLOW_CLI_TELEMETRY=0`, `GFLOW_CLI_UPDATE_CHECK=false`) with Glassgate egress blocks on `gflow-telemetry.ffroliva.workers.dev`, `captcha.haqimi.uk`, and Drive/Docs/Sheets, backs up WAL-safe `gflow.db` plus cache-pruned `profile_*/` auth dirs via a 60s sync loop, and registers `gflow` in `scripts/backup-secrets.sh` / `scripts/restore-secrets.sh` and Control Panel version/PyPI update checking (`control-panel/backend/versions.py`).
+- **Added repo-wide `llms.txt`, updated `README.md` and Virtual Desktop MCP discovery (`/llms.txt`, `/skill.md` in `virtual-desktop/bin/desktop_mcp.py`), and expanded `skills/tool-integration/`** to require browser-engine checks, dynamic port seams on both sides, backup/restore inventory updates, Control Panel `RELEASES`/`PROBE` wiring, `.env`/stdout hygiene, isolated sibling-container seam tests, and full docs/`llms.txt`/MCP discovery checks.
+
 ## [0.7.11] - 2026-12-29
 
 ### Changed

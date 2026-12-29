@@ -173,7 +173,7 @@ class JobManager:
 class ActionDispatcher:
     """Validated allowlisted command router driving `scripts/gcage` and repo helpers."""
 
-    ALLOWLISTED_SERVICES = frozenset({"sentinel", "display", "cliproxy", "omniroute", "aistudio2api", "geminiweb"})
+    ALLOWLISTED_SERVICES = frozenset({"sentinel", "display", "cliproxy", "omniroute", "aistudio2api", "geminiweb", "gflow"})
     UPDATE_TOOLS = UI_UPDATE_TOOLS
     PINNED_UPDATES = PINNED_UPDATE_TOOLS
     SERVICE_ACTIONS = frozenset({"start", "stop", "restart"})

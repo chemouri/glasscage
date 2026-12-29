@@ -56,6 +56,13 @@ SECRET_PATHS=(
   "/home/vscode/.aistudio2api/.env:aistudio2api/.env"
   "/home/vscode/.aistudio2api/auth/:aistudio2api/auth/"
   "/home/vscode/.geminiweb/:geminiweb/"
+  # gflow-cli (Google Flow MCP & OpenAI-compatible image gateway). Only config,
+  # token env, and DB ride here — never /opt/gflow, Chrome binaries, or bulky
+  # profile_*/ Chromium caches (gflow-ctl.sh's 60s sync loop keeps WAL-safe
+  # gflow.db and cache-pruned profile_*/ auth dirs in scratchpad/gflow/backup/).
+  "/home/vscode/.gflow/.env:gflow/.env"
+  "/home/vscode/.gflow/config.toml:gflow/config.toml"
+  "/home/vscode/.gflow/gflow.db:gflow/gflow.db"
   # Kimi Code. Listed file by file rather than as a directory on purpose: the
   # data dir also holds a 0-byte-to-hundreds-of-MB sessions/ store, a query-store
   # cache and telemetry spool, none of which belong in secrets/. The two that

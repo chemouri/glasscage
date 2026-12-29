@@ -7,7 +7,7 @@ import subprocess
 import urllib.request
 
 # Only reviewed, public release endpoints; no user-controlled URLs or tokens.
-UI_UPDATE_TOOLS = frozenset({'claude', 'cliproxy', 'omniroute', 'aistudio2api', 'kimi', 'grok', 'kiro', 'vibe', 'cursor', 'qoder-cli', 'strix', 'decepticon', 'rea', 'trae-ide', 'openwork', 'qoder-ide'})
+UI_UPDATE_TOOLS = frozenset({'claude', 'cliproxy', 'omniroute', 'aistudio2api', 'gflow', 'kimi', 'grok', 'kiro', 'vibe', 'cursor', 'qoder-cli', 'strix', 'decepticon', 'rea', 'trae-ide', 'openwork', 'qoder-ide'})
 PINNED_UPDATE_TOOLS = frozenset({'trae-ide', 'openwork', 'qoder-ide', 'qoder-cli'})
 
 RELEASES = {
@@ -18,6 +18,7 @@ RELEASES = {
     'omniroute': ('npm', 'omniroute'),
     'rea': ('npm', 'rea-agents'),
     'qoder-cli': ('qoder', ''),
+    'gflow': ('pypi', 'gflow-cli'),
 }
 
 
@@ -27,20 +28,23 @@ def release(tool):
         url = f'https://api.github.com/repos/{name}/releases/latest'
     elif kind == 'npm':
         url = 'https://registry.npmjs.org/' + name.replace('/', '%2f') + '/latest'
+    elif kind == 'pypi':
+        url = f'https://pypi.org/pypi/{name}/json'
     else:
         url = 'https://qoder-ide.oss-accelerate.aliyuncs.com/qodercli/channels/manifest.json'
     req = urllib.request.Request(url, headers={'User-Agent': 'Glasscage-version-check', 'Accept': 'application/json'})
     try:
         with urllib.request.urlopen(req, timeout=4) as response:
             data = json.loads(response.read(1024 * 1024))
-        version = data.get('tag_name') or data.get('version') or data.get('latest')
+        info = data.get('info') if isinstance(data.get('info'), dict) else {}
+        version = data.get('tag_name') or data.get('version') or data.get('latest') or info.get('version')
         return {'latest': version, 'status': 'checked'}
     except Exception:
         return {'latest': None, 'status': 'unavailable'}
 
 
 def check_releases():
-    with concurrent.futures.ThreadPoolExecutor(max_workers=7) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(RELEASES))) as pool:
         return dict(zip(RELEASES, pool.map(release, RELEASES)))
 
 
@@ -104,6 +108,18 @@ if not out.get('cliproxy'):
   r=subprocess.run(['cli-proxy-api','--version'],text=True,capture_output=True,timeout=1)
   m=re.search(r'Version:\s*v?(\d+\.\d+(?:\.\d+)?)',r.stdout+'\n'+r.stderr,re.I)
   if m:out['cliproxy']=m.group(1)
+ except Exception:pass
+try:
+ files=list(pathlib.Path('/opt/gflow/lib').glob('python*/site-packages/gflow_cli-*.dist-info/METADATA'))
+ if files:
+  m=re.search(r'^Version:\s*(\S+)',files[0].read_text(),re.M)
+  if m:out['gflow']=m.group(1)
+except Exception:pass
+if not out.get('gflow'):
+ try:
+  r=subprocess.run(['gflow','--version'],text=True,capture_output=True,timeout=2)
+  m=re.search(r'\b\d+\.\d+(?:\.\d+)?',r.stdout+'\n'+r.stderr)
+  if m:out['gflow']=m.group(0)
  except Exception:pass
 print(json.dumps(out))
 '''
