@@ -79,6 +79,14 @@ load_env() {
   export GFLOW_CLI_TELEMETRY="${GFLOW_CLI_TELEMETRY:-0}"
   export GFLOW_CLI_UPDATE_CHECK="${GFLOW_CLI_UPDATE_CHECK:-false}"
   export GFLOW_CLI_BROWSER_VISIBILITY="${GFLOW_CLI_BROWSER_VISIBILITY:-auto}"
+  if [ -z "${CHROME_BINARY:-}" ]; then
+    local script_dir wrapper
+    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    wrapper="$script_dir/gflow-chrome-wrapper.sh"
+    if [ -x "$wrapper" ]; then
+      export CHROME_BINARY="$wrapper"
+    fi
+  fi
 }
 
 pick_container_port() {
@@ -265,6 +273,8 @@ do_backup() {
   if [ -f "$CONFIG_FILE" ]; then
     cp -f "$CONFIG_FILE" "$BACKUP_DIR/config.toml"
     chmod 600 "$BACKUP_DIR/config.toml" 2>/dev/null || true
+  elif [ -f "$ENV_FILE" ]; then
+    rm -f "$BACKUP_DIR/config.toml"
   fi
   if [ -f "$DB_FILE" ]; then
     sqlite_backup "$DB_FILE" "$BACKUP_DIR/gflow.db"
@@ -274,6 +284,14 @@ do_backup() {
     [ -d "$prof" ] || continue
     copy_pruned_profile "$prof" "$BACKUP_DIR/$(basename "$prof")"
   done
+  if [ -f "$ENV_FILE" ]; then
+    for prof in "$BACKUP_DIR"/profile_*; do
+      [ -d "$prof" ] || continue
+      if [ ! -d "$GFLOW_STATE_DIR/$(basename "$prof")" ]; then
+        rm -rf "$prof"
+      fi
+    done
+  fi
   return 0
 }
 
@@ -441,6 +459,7 @@ cmd_stop() {
 
 cmd_status() {
   ensure_config
+  load_env
   local p hp state="stopped" pid="-" token_set="no"
   p="$(active_port)"
   hp="$(host_port)"
@@ -480,6 +499,84 @@ cmd_key() {
   fi
   [ -n "$val" ] || { error "no token configured in $ENV_FILE"; return 1; }
   printf '%s\n' "$val"
+}
+
+ensure_desktop_login_prompt() {
+  local display_ctl="${GFLOW_DISPLAY_CTL:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/display-ctl.sh}"
+  local display_state="unavailable" desktop_url="" status_out=""
+
+  if [ -x "$display_ctl" ]; then
+    status_out="$("$display_ctl" status 2>/dev/null || true)"
+    if ! printf '%s\n' "$status_out" | grep -q 'running' || ! printf '%s\n' "$status_out" | grep -q 'noVNC Web UI : http'; then
+      info "virtual desktop is not running; starting display service..."
+      if ! "$display_ctl" start >/dev/null 2>&1; then
+        warn "could not start virtual desktop; run 'gcage display start' and 'gcage display logs'"
+      fi
+      status_out="$("$display_ctl" status 2>/dev/null || true)"
+    fi
+    if printf '%s\n' "$status_out" | grep -q 'running'; then
+      display_state="running"
+    else
+      display_state="stopped"
+    fi
+    desktop_url="$("$display_ctl" url 2>/dev/null | tail -n 1 || true)"
+  else
+    warn "display controller not found at $display_ctl"
+  fi
+
+  printf '\n'
+  printf '  Glasscage Virtual Desktop  [gflow login]\n'
+  printf '  ──────────────────────────────────────────────────────────\n'
+  if [ -n "$desktop_url" ]; then
+    printf '  Open URL   : %s\n' "$desktop_url"
+  else
+    printf '  Open URL   : unavailable (run: gcage display start && gcage display url)\n'
+  fi
+  printf '  Desktop    : %s (DISPLAY=%s, noVNC token-auth)\n' "$display_state" "${DISPLAY:-:99}"
+  printf '  Next step  : Open the URL above in your browser to sign in to Google Flow.\n'
+  printf '  Upload OK  : For local image/video uploads, accept Flow'\''s one-time upload-terms dialog\n'
+  printf '               (or run '\''gcage gflow cli auth accept-upload-terms'\'' once as the owner).\n'
+  printf '  Switch     : Run '\''gcage gflow logout'\'' first to switch Google accounts (or pass --profile <name>).\n'
+  printf '\n'
+}
+
+cmd_login() {
+  local arg rc=0
+  for arg in "$@"; do
+    case "$arg" in
+      -h|--help)
+        ensure_config
+        load_env
+        exec "$GFLOW_BIN" auth login "$@"
+        ;;
+    esac
+  done
+  ensure_config
+  load_env
+  export DISPLAY="${DISPLAY:-:99}"
+  ensure_desktop_login_prompt
+  info "browser: $(browser_status)"
+  "$GFLOW_BIN" auth login "$@" || rc=$?
+  do_backup >/dev/null 2>&1 || true
+  return "$rc"
+}
+
+cmd_logout() {
+  local arg rc=0
+  for arg in "$@"; do
+    case "$arg" in
+      -h|--help)
+        ensure_config
+        load_env
+        exec "$GFLOW_BIN" auth logout "$@"
+        ;;
+    esac
+  done
+  ensure_config
+  load_env
+  "$GFLOW_BIN" auth logout "$@" || rc=$?
+  do_backup >/dev/null 2>&1 || true
+  return "$rc"
 }
 
 cmd_rotate() {
@@ -578,6 +675,7 @@ Commands:
   logs [tail|-f]           Show or follow gflow logs
   home                     Print GFLOW_CLI_HOME (~/.gflow)
   login [args...]          Open interactive Google Flow sign-in on DISPLAY=:99
+  logout [args...]         Remove a saved Google Flow session (to switch accounts)
   doctor [args...]         Run gflow doctor + browser availability check
   credits [args...]        Show Google Flow credits
   mcp                      Print MCP HTTP server JSON config snippet
@@ -611,13 +709,8 @@ case "$action" in
     ;;
   logs)     cmd_logs "${1:-}" ;;
   home)     printf '%s\n' "$GFLOW_STATE_DIR" ;;
-  login)
-    ensure_config
-    load_env
-    export DISPLAY="${DISPLAY:-:99}"
-    info "browser: $(browser_status)"
-    exec "$GFLOW_BIN" auth login "$@"
-    ;;
+  login)    cmd_login "$@" ;;
+  logout)   cmd_logout "$@" ;;
   doctor)
     ensure_config
     load_env
@@ -627,6 +720,9 @@ case "$action" in
   credits)
     ensure_config
     load_env
+    if [ $# -eq 0 ]; then
+      exec "$GFLOW_BIN" credits list
+    fi
     exec "$GFLOW_BIN" credits "$@"
     ;;
   mcp)      cmd_mcp ;;

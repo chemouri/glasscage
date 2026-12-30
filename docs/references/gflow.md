@@ -41,6 +41,8 @@ gcage gflow key         # Print GFLOW_CLI_DAEMON_TOKEN
 gcage gflow rotate      # Rotate bearer token and restart if running
 gcage gflow mcp         # Print MCP HTTP server config snippet
 gcage gflow login       # Sign in to Google Flow via noVNC (:7900 / DISPLAY=:99)
+gcage gflow logout      # Remove saved session (run before login to switch accounts)
+gcage gflow cli auth accept-upload-terms  # Owner-only one-time upload consent (for local uploads)
 gcage gflow doctor      # Run gflow doctor and browser check
 gcage gflow credits     # Check Google Flow credits
 gcage gflow cli <args>  # Run any gflow subcommand with env loaded

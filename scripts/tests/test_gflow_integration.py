@@ -100,6 +100,9 @@ class GflowIntegrationTests(unittest.TestCase):
         self.assertTrue(rule.get("enabled"))
         self.assertIn("gflow", rule["match"]["processes"])
         self.assertIn(8008, rule["match"]["source_ports"])
+        allowed = set(rule.get("allowed_domains", []))
+        for host in ("flow.google.com", "myaccount.google.com", "labs.google"):
+            self.assertIn(host, allowed)
         blocked = set(rule.get("blocked_domains", []))
         for host in (
             "gflow-telemetry.ffroliva.workers.dev",
@@ -116,6 +119,7 @@ class GflowIntegrationTests(unittest.TestCase):
             self.assertIn(token, gcage)
         self.assertRegex(gcage, r'DEVC_COMMANDS="[^"]*\bgflow\b[^"]*"')
         self.assertRegex(gcage, r"\n\s+gflow\) printf '%s\\n' start stop restart")
+        self.assertIn(" logout ", gcage)
 
         # Real socket busy test for pick_gflow_host_port
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -192,6 +196,12 @@ class GflowIntegrationTests(unittest.TestCase):
             self.assertTrue((scratch / "backup" / "profile_default" / "Cookies").is_file())
             self.assertFalse((scratch / "backup" / "profile_default" / "Cache").exists())
 
+            # Simulate gflow auth login renaming profile_default -> profile_user
+            prof.rename(state / "profile_user")
+            subprocess.check_call([str(ctl), "backup"], env=env, stdout=subprocess.DEVNULL)
+            self.assertTrue((scratch / "backup" / "profile_user" / "Cookies").is_file())
+            self.assertFalse((scratch / "backup" / "profile_default").exists())
+
             key2 = subprocess.check_output([str(ctl), "rotate"], env=env, text=True).strip()
             self.assertNotEqual(key1, key2)
             self.assertEqual(subprocess.check_output([str(ctl), "key"], env=env, text=True).strip(), key2)
@@ -199,7 +209,108 @@ class GflowIntegrationTests(unittest.TestCase):
             shutil.rmtree(state)
             subprocess.check_call([str(ctl), "restore"], env=env, stdout=subprocess.DEVNULL)
             self.assertTrue((state / ".env").is_file())
-            self.assertTrue((state / "profile_default" / "Cookies").is_file())
+            self.assertTrue((state / "profile_user" / "Cookies").is_file())
+            self.assertFalse((state / "profile_default").exists())
+
+    def test_chrome_wrapper_and_ctl_wiring(self):
+        wrapper = ROOT / "scripts" / "gflow-chrome-wrapper.sh"
+        self.assertTrue(wrapper.is_file())
+        self.assertTrue(wrapper.stat().st_mode & stat.S_IXUSR)
+        wtext = wrapper.read_text(encoding="utf-8")
+        self.assertIn("--no-sandbox", wtext)
+        self.assertIn("--disable-dev-shm-usage", wtext)
+        ctl = (ROOT / "scripts" / "gflow-ctl.sh").read_text(encoding="utf-8")
+        self.assertIn("gflow-chrome-wrapper.sh", ctl)
+        self.assertIn("export CHROME_BINARY=", ctl)
+        self.assertIn('credits list', ctl)
+
+    def test_login_ensures_virtual_desktop_and_prints_tokenized_url(self):
+        ctl = ROOT / "scripts" / "gflow-ctl.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            state = tmp_path / "state"
+            logs = tmp_path / "logs"
+            scratch = tmp_path / "scratch"
+            disp_log = tmp_path / "display.log"
+            gflow_log = tmp_path / "gflow.log"
+            disp_state = tmp_path / "disp_running"
+
+            disp_stub = tmp_path / "display-ctl.sh"
+            disp_stub.write_text(
+                "#!/bin/bash\n"
+                f'echo "$1" >> "{disp_log}"\n'
+                'case "$1" in\n'
+                f'  status) if [ -f "{disp_state}" ]; then\n'
+                '      echo "[display] running (Xtigervnc pid 123) on DISPLAY=:99"\n'
+                '      echo "[display] noVNC Web UI : http://127.0.0.1:7900/ (gateway pid 456)"\n'
+                '    else\n'
+                '      echo "[display] stopped"\n'
+                '    fi ;;\n'
+                f'  start) touch "{disp_state}" ;;\n'
+                '  url) echo "http://127.0.0.1:7900/open?token=testtoken123" ;;\n'
+                'esac\n',
+                encoding="utf-8",
+            )
+            disp_stub.chmod(0o755)
+
+            gflow_stub = tmp_path / "gflow"
+            gflow_stub.write_text(
+                "#!/bin/sh\n"
+                f'printf "%s|%s|%s\\n" "$*" "$DISPLAY" "$CHROME_BINARY" >> "{gflow_log}"\n',
+                encoding="utf-8",
+            )
+            gflow_stub.chmod(0o755)
+
+            env = os.environ.copy()
+            env.pop("CHROME_BINARY", None)
+            env.pop("DISPLAY", None)
+            env.update({
+                "GFLOW_STATE_DIR": str(state),
+                "GFLOW_LOG_DIR": str(logs),
+                "GFLOW_SCRATCH_DIR": str(scratch),
+                "GFLOW_BIN": str(gflow_stub),
+                "GFLOW_DISPLAY_CTL": str(disp_stub),
+            })
+
+            # 1. Stopped desktop -> auto-starts display, prints Open URL, runs gflow auth login
+            out1 = subprocess.check_output([str(ctl), "login"], env=env, text=True)
+            self.assertIn("Open URL   : http://127.0.0.1:7900/open?token=testtoken123", out1)
+            self.assertIn("Desktop    : running (DISPLAY=:99, noVNC token-auth)", out1)
+            self.assertIn("accept-upload-terms", out1)
+            self.assertEqual(disp_log.read_text(encoding="utf-8").splitlines(), ["status", "start", "status", "url"])
+
+            # 2. Already running -> skips start, prints Open URL
+            disp_log.unlink()
+            out2 = subprocess.check_output([str(ctl), "login"], env=env, text=True)
+            self.assertIn("Open URL   : http://127.0.0.1:7900/open?token=testtoken123", out2)
+            self.assertEqual(disp_log.read_text(encoding="utf-8").splitlines(), ["status", "url"])
+
+            # 3. --help -> skips desktop prompt and forwards straight to gflow auth login --help
+            disp_log.unlink()
+            out3 = subprocess.check_output([str(ctl), "login", "--help"], env=env, text=True)
+            self.assertNotIn("Open URL", out3)
+            self.assertFalse(disp_log.exists())
+
+            gflow_calls = gflow_log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(gflow_calls), 3)
+            self.assertTrue(gflow_calls[0].startswith("auth login|:99|"))
+            self.assertIn("gflow-chrome-wrapper.sh", gflow_calls[0])
+            self.assertTrue(gflow_calls[2].startswith("auth login --help|"))
+
+            # 4. logout forwards to gflow auth logout and prunes stale profile backup
+            (state / "profile_demo").mkdir()
+            (state / "profile_demo" / "Cookies").write_text("c", encoding="utf-8")
+            subprocess.check_call([str(ctl), "backup"], env=env, stdout=subprocess.DEVNULL)
+            self.assertTrue((scratch / "backup" / "profile_demo").is_dir())
+            gflow_stub.write_text(
+                "#!/bin/sh\n"
+                f'printf "%s\\n" "$*" >> "{gflow_log}"\n'
+                f'rm -rf "{state}/profile_demo"\n',
+                encoding="utf-8",
+            )
+            subprocess.check_call([str(ctl), "logout", "--yes"], env=env, stdout=subprocess.DEVNULL)
+            self.assertFalse((scratch / "backup" / "profile_demo").exists())
+            self.assertEqual(gflow_log.read_text(encoding="utf-8").splitlines()[-1], "auth logout --yes")
 
     def test_docs_and_skill_exist(self):
         doc = (ROOT / "docs" / "references" / "gflow.md").read_text(encoding="utf-8")
