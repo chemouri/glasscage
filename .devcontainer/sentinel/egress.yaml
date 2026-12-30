@@ -581,12 +581,15 @@ services:
       source_ports:
         - 8008
     allowed_domains:
+      - "flow.google.com"
       - "labs.google"
       - "labs.google.com"
       - "aisandbox-pa.googleapis.com"
       - "accounts.google.com"
+      - "myaccount.google.com"
       - "oauth2.googleapis.com"
       - "www.googleapis.com"
+      - "generativelanguage.googleapis.com"
       - "content-autofill.googleapis.com"
       - "storage.googleapis.com"
       - "lh3.googleusercontent.com"
@@ -596,6 +599,8 @@ services:
       - "www.gstatic.com"
       - "ssl.gstatic.com"
       - "www.google.com"
+      - "api.openverse.org"
+      - "api.elevenlabs.io"
       - "pypi.org"
       - "files.pythonhosted.org"
       - "api.github.com"

@@ -3,6 +3,21 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
+## [0.7.13] - 2026-12-30
+
+### Added
+
+- **`gcage gflow login` now ensures the virtual desktop is running and prints the tokenized noVNC URL, and `gcage gflow logout` clears saved sessions cleanly**: `scripts/gflow-ctl.sh` `cmd_login` checks `display-ctl.sh status` (auto-starting the display stack if stopped) and prints the tokenized `Open URL : http://127.0.0.1:7900/open?token=...` banner before launching Google Chrome on `DISPLAY=:99`; `gcage gflow logout` (registered in `scripts/gcage`, `scripts/gflow-ctl.sh`, `docs/references/gflow.md`, and `skills/gflow/SKILL.md`) delegates to `gflow auth logout` and immediately syncs/prunes `/scratchpad/gflow/backup/` so switching Google accounts (`logout` -> `login`) never resurrects stale profiles.
+
+### Fixed
+
+- **Fixed `gcage gflow login` (and `gflow` browser launches) failing immediately inside the devcontainer with `TargetClosedError` / Chrome sandbox exit code 82**: added `scripts/gflow-chrome-wrapper.sh` (`--no-sandbox --disable-dev-shm-usage`) and exported it via `CHROME_BINARY` in `scripts/gflow-ctl.sh` `load_env()` (also invoked in `cmd_status`) when `CHROME_BINARY` is unset, bypassing `gflow-cli`'s `chromium_sandbox=True` / `ignore_default_args=["--no-sandbox"]` inside unprivileged Docker containers.
+- **Fixed four `gflow` integration seams surfaced during pre-release review**:
+  - Added `flow.google.com`, `myaccount.google.com`, `generativelanguage.googleapis.com`, `api.openverse.org`, and `api.elevenlabs.io` to the fail-closed `gflow` service `allowed_domains` in `.devcontainer/sentinel/egress.yaml` (previously only `labs.google` was allowlisted while `gflow-cli v0.124.0` routes migrated accounts to `flow.google.com` and verifies sessions via `myaccount.google.com`).
+  - Pruned stale `profile_*` directories in `scratchpad/gflow/backup/` inside `scripts/gflow-ctl.sh` `do_backup()` when `gflow auth login` renames `profile_default` to the Google account slug, preventing old unauthenticated `profile_default` copies from being restored alongside the active profile.
+  - Defaulted `gcage gflow credits` (with no extra args) to `gflow credits list` instead of failing with Click exit code 2.
+  - Expanded `scripts/tests/test_gflow_integration.py` to test the Chrome wrapper, renamed-profile backup pruning, and `flow.google.com` / `myaccount.google.com` egress allowlist entries.
+
 ## [0.7.12] - 2026-12-29
 
 ### Changed

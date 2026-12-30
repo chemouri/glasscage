@@ -14,11 +14,12 @@ description: Use when running, authenticating, querying, rotating tokens, or tro
    gcage gflow status
    gcage gflow doctor
    ```
-2. Sign in interactively on the virtual desktop (noVNC `:7900`):
+2. Sign in interactively on the virtual desktop (auto-starts noVNC `:7900` and prints the tokenized URL):
    ```bash
-   gcage display start
    gcage gflow login
    ```
+   To switch Google accounts, run `gcage gflow logout` and then `gcage gflow login` (or pass `--profile <name>` to keep multiple profiles).
+   If local image/video uploads hit Flow's one-time upload-terms prompt (`exit 46`), run `gcage gflow cli auth accept-upload-terms` once yourself in a terminal as the account owner.
    Note: `gflow-cli` requires Google Chrome (`/opt/google/chrome/chrome` on `amd64`) or Chromium (`arm64` Playwright fallback). The container's Camoufox binary is Firefox/Gecko and cannot be used.
 3. Get the endpoint URL and bearer token (never commit or log the token):
    ```bash

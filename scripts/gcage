@@ -136,7 +136,7 @@ Tooling in this sandbox:
     gflow <args>        Control the gflow-cli Google Flow MCP & OpenAI image
                         gateway in the container: start|stop|restart|status|url|
                         port|key|rotate|update|version|backup|restore|logs|home|
-                        login|doctor|credits|mcp|cli
+                        login|logout|doctor|credits|mcp|cli
                         (host API/MCP: http://127.0.0.1:8008+, auto-probed)
     display <args>      Virtual X11 desktop (TigerVNC + dynamic resize + noVNC)
                         in the container: start|stop|restart|status|url|token|mcp|
@@ -1815,7 +1815,7 @@ cmd_complete() {
   omniroute) printf '%s\n' start stop restart status url password apikey rotate update version logs logging backup restore ml-pack kimi-host claude-setup doctor ;;
   aistudio2api|aistudio) printf '%s\n' start stop restart status key password url rotate update version backup restore accounts refresh logs ;;
   geminiweb) printf '%s\n' start stop restart status key password url rotate update version backup restore accounts refresh logs ;;
-  gflow) printf '%s\n' start stop restart status url port key apikey rotate update version backup restore logs home login doctor credits mcp cli ;;
+  gflow) printf '%s\n' start stop restart status url port key apikey rotate update version backup restore logs home login logout doctor credits mcp cli ;;
   display)
     case "$sub" in
       record)    printf '%s\n' start stop status ;;
