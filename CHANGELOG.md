@@ -3,6 +3,13 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
+## [Unreleased]
+
+### Changed
+
+- **Updated Glasscage brand logo kit (`assets/`)** with the new cage-and-gate mark (C ring with green gate bar and dot), including light, dark, monochrome, wordmark, favicon, app icon, and raster variants. Wired theme-aware logos into `README.md` (`<picture>`), the Control Panel (`control-panel/assets/` + `/assets/favicon.svg` route), and the landing site demo (`docs/site/panel-demo/`), removing the dark-mode CSS `invert()+hue-rotate()` filter hacks.
+- **Replaced the landing site (`docs/site/`)** with the streamlined version featuring real Control Panel and virtual desktop screenshots, a 3-step "How it works" section, two focused hero CTAs, plain-language copy, explicit Glassgate linking and FAQ entry, canonical/Open Graph/Twitter metadata with `assets/social-preview.png`, theme-aware SVG favicon and Apple touch icon, a Releases footer link, and deferred scripts.
+
 ## [0.7.13] - 2026-12-30
 
 ### Added

@@ -1393,7 +1393,7 @@ Steps:
       <div class="sb-head">
         <button class="btn btn-sm sidebar-collapse" id="sidebar-collapse-btn" aria-expanded="${!state.sidebarCollapsed}" aria-controls="sidebar" title="${state.sidebarCollapsed ? 'Expand' : 'Collapse'} navigation ([)">${state.sidebarCollapsed ? '»' : '«'}<span class="collapse-label"> Collapse navigation</span></button>
         <div class="brand">
-          <span class="brand-mark"><img src="/assets/logo.svg" alt="" class="brand-logo" /></span>
+          <span class="brand-mark"><svg class="brand-logo" viewBox="0 0 64 64" width="22" height="22" aria-hidden="true" focusable="false"><path d="M48 14.5 A22 22 0 1 0 48 49.5" fill="none" stroke="currentColor" stroke-width="6.5" stroke-linecap="round" /><path class="brand-logo-gate" d="M54 20 V44 M32 32 H54" fill="none" stroke-width="6.5" stroke-linecap="round" /><circle class="brand-logo-dot" cx="32" cy="32" r="5.5" /></svg></span>
           <div class="brand-text">
             <span class="brand-title">${esc(brandName)}</span>
             <span class="brand-sub">${esc(ov?.workspace_name || 'sandbox')}</span>

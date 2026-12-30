@@ -461,5 +461,5 @@
   appendRow("cmd", "gcage up");
   appendRow("out", "[gcage] Checking free local ports and starting container...");
   appendRow("good", "[gcage] Container running · browser desktop ready · outbound firewall active");
-  appendRow("note", "Click any command chip below, or click 'Open Web Panel' in the top bar.");
+  appendRow("note", "Click any command chip below, or click 'Open Control Panel' in the top bar.");
 })();

@@ -182,11 +182,34 @@
   function renderSidebar() {
     var sb = el("aside", "sidebar");
     var brand = el("div", "brand");
-    var img = document.createElement("img");
-    img.className = "brand-logo";
-    img.src = "../assets/logo.svg";
-    img.alt = "";
-    brand.appendChild(img);
+    var ns = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "brand-logo");
+    svg.setAttribute("viewBox", "0 0 64 64");
+    svg.setAttribute("width", "28");
+    svg.setAttribute("height", "28");
+    svg.setAttribute("aria-hidden", "true");
+    var ring = document.createElementNS(ns, "path");
+    ring.setAttribute("d", "M48 14.5 A22 22 0 1 0 48 49.5");
+    ring.setAttribute("fill", "none");
+    ring.setAttribute("stroke", "currentColor");
+    ring.setAttribute("stroke-width", "6.5");
+    ring.setAttribute("stroke-linecap", "round");
+    var gate = document.createElementNS(ns, "path");
+    gate.setAttribute("d", "M54 20 V44 M32 32 H54");
+    gate.setAttribute("fill", "none");
+    gate.setAttribute("stroke", "var(--accent)");
+    gate.setAttribute("stroke-width", "6.5");
+    gate.setAttribute("stroke-linecap", "round");
+    var dot = document.createElementNS(ns, "circle");
+    dot.setAttribute("cx", "32");
+    dot.setAttribute("cy", "32");
+    dot.setAttribute("r", "5.5");
+    dot.setAttribute("fill", "var(--accent)");
+    svg.appendChild(ring);
+    svg.appendChild(gate);
+    svg.appendChild(dot);
+    brand.appendChild(svg);
     var bt = el("div");
     bt.appendChild(el("span", "brand-name", "Glasscage"));
     bt.appendChild(el("span", "brand-sub", "interactive preview"));
@@ -217,7 +240,7 @@
     sec.appendChild(el("span", "", "Local only"));
     sec.appendChild(el("span", "", "Offline UI"));
     foot.appendChild(sec);
-    foot.appendChild(el("p", "demo-note", "Simulated Control Panel. Changes here stay synced with the terminal demo on the page."));
+    foot.appendChild(el("p", "demo-note", "Demo Control Panel. Changes here stay in sync with the terminal demo on the page."));
     sb.appendChild(foot);
     return sb;
   }

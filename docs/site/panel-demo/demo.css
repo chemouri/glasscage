@@ -69,8 +69,7 @@ code, pre, .mono { font-family: var(--mono); }
 .app { display: grid; grid-template-columns: 224px minmax(0, 1fr); min-height: 100vh; }
 .sidebar { background: var(--bg-subtle); border-right: 1px solid var(--line); padding: 14px 12px; display: flex; flex-direction: column; gap: 14px; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 4px 6px 12px; border-bottom: 1px solid var(--line); }
-.brand-logo { width: 28px; height: 28px; display: block; flex-shrink: 0; }
-:root[data-theme="dark"] .brand-logo { filter: invert(0.88) hue-rotate(180deg); }
+.brand-logo { width: 28px; height: 28px; display: block; flex-shrink: 0; color: var(--ink); }
 .brand-name { font-family: var(--display); font-weight: 700; font-size: 1rem; display: block; line-height: 1.1; }
 .brand-sub { font-family: var(--mono); font-size: 0.72rem; color: var(--ink-3); }
 

@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="Glasscage" width="72" height="72" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg" />
+    <img src="assets/logo-light.svg" alt="Glasscage" width="72" height="72" />
+  </picture>
 </p>
 
 <h1 align="center">Glasscage</h1>

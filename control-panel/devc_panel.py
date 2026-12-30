@@ -346,6 +346,14 @@ class ControlPanelServer:
                         raise ActionError(404, "logo.svg missing")
                     self._send_bytes(200, logo_p.read_bytes(), "image/svg+xml; charset=utf-8")
                     return
+                if route == "/assets/favicon.svg":
+                    fav_p = panel.workspace / "assets" / "favicon.svg"
+                    if not fav_p.is_file():
+                        fav_p = panel.assets_dir / "favicon.svg"
+                    if not fav_p.is_file():
+                        raise ActionError(404, "favicon.svg missing")
+                    self._send_bytes(200, fav_p.read_bytes(), "image/svg+xml; charset=utf-8")
+                    return
                 if route == "/assets/app.css":
                     css_p = panel.assets_dir / "app.css"
                     if not css_p.is_file():

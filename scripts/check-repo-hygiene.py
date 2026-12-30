@@ -81,11 +81,14 @@ def main() -> int:
         rel_html = html_file.relative_to(ROOT)
         for tag_re, label in [
             (r'<script[^>]+src=["\'](https?:|//)', "external script"),
-            (r'<link[^>]+href=["\'](https?:|//)', "external stylesheet/font link"),
             (r'<img[^>]+src=["\'](https?:|//)', "external image"),
         ]:
             if re.search(tag_re, html_text, re.I):
                 errors.append(f"{rel_html} contains {label} (must be 100% offline)")
+        for m_link in re.finditer(r'<link\b[^>]*href=["\'](https?:|//)[^"\']*["\'][^>]*>', html_text, re.I):
+            if re.search(r'\brel=["\']canonical["\']', m_link.group(0), re.I):
+                continue
+            errors.append(f"{rel_html} contains external stylesheet/font link (must be 100% offline)")
         for m in re.finditer(r'(?:src|href)=["\']([^"\'#?]+)["\']', html_text):
             ref = m.group(1)
             if ref.startswith(("http://", "https://", "mailto:", "data:", "#")):
