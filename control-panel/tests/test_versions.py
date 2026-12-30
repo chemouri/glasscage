@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from backend.versions import newer, panel_version, installed_versions, PROBE
+from backend.versions import newer, installed_versions, PROBE
 from backend.collectors import SandboxCollector
 
 

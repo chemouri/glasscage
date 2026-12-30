@@ -8,7 +8,6 @@ devcontainer offline without a Rust toolchain or cross-compiler installed.
 - `glassgate-linux-amd64` / `.sha256` — stripped ELF binary (Ubuntu 24.04+ / Debian Bookworm+ compatible)
 - `glassgate-linux-arm64` / `.sha256` — same, for `arm64` Docker hosts (Apple Silicon)
 - `VERSION` — upstream release version (or `<version>+<short_sha>` when built from main)
-- `glassgate-ca.crt` — bundled public Root CA cert (never `ca.key`)
 - `LICENSE.glassgate` / `NOTICE.glassgate` — upstream Apache-2.0 license and attribution notice
 
 Every refresh below also syncs the upstream agent runbook (`skills/glassgate.md`)

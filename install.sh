@@ -11,6 +11,7 @@ REPO_URL="${GLASSCAGE_REPO:-$DEFAULT_REPO}"
 TARGET_DIR="${GLASSCAGE_DIR:-$DEFAULT_DIR}"
 REF="${GLASSCAGE_REF:-$DEFAULT_REF}"
 NO_DEPS=0
+FORCE=0
 
 usage() {
   cat <<'EOF'
@@ -25,6 +26,7 @@ Options:
   --ref <ref>     Git tag or branch to install (default: latest release; pass 'main' for edge)
   --repo <url>    Git repository URL
   --no-deps       Skip automatic @devcontainers/cli installation
+  --force         Allow updating an existing checkout with local changes/commits
   -h, --help      Show this help message
 EOF
 }
@@ -42,6 +44,8 @@ while [[ $# -gt 0 ]]; do
       REPO_URL="$2"; shift 2 ;;
     --no-deps)
       NO_DEPS=1; shift ;;
+    --force)
+      FORCE=1; shift ;;
     -h|--help)
       usage; exit 0 ;;
     *)
@@ -106,18 +110,40 @@ resolve_ref() {
 }
 
 RESOLVED_REF="$(resolve_ref "$REF")"
+IS_SHA=0
+if [[ "$RESOLVED_REF" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+  IS_SHA=1
+fi
 IS_TAG=0
-if [[ -n "$(git ls-remote --tags --refs "$REPO_URL" "refs/tags/$RESOLVED_REF" 2>/dev/null || true)" ]]; then
+if [[ "$IS_SHA" == "0" && -n "$(git ls-remote --tags --refs "$REPO_URL" "refs/tags/$RESOLVED_REF" 2>/dev/null || true)" ]]; then
   IS_TAG=1
 fi
 
 if [[ -d "$TARGET_DIR/.git" ]]; then
+  if [[ "$FORCE" != "1" ]]; then
+    if [[ -n "$(git -C "$TARGET_DIR" status --porcelain 2>/dev/null || true)" ]]; then
+      error "$TARGET_DIR has uncommitted local changes. Commit/stash them or re-run with --force."
+      exit 1
+    fi
+  fi
   info "Updating existing checkout in $TARGET_DIR (ref: $RESOLVED_REF)..."
-  if [[ "$IS_TAG" == "1" ]]; then
+  if [[ "$IS_SHA" == "1" ]]; then
+    git -C "$TARGET_DIR" fetch --depth 1 origin "$RESOLVED_REF"
+    git -C "$TARGET_DIR" -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
+  elif [[ "$IS_TAG" == "1" ]]; then
     git -C "$TARGET_DIR" fetch --depth 1 origin "refs/tags/$RESOLVED_REF:refs/tags/$RESOLVED_REF"
     git -C "$TARGET_DIR" -c advice.detachedHead=false checkout -q --detach "refs/tags/$RESOLVED_REF"
   else
     git -C "$TARGET_DIR" fetch --depth 1 origin "$RESOLVED_REF"
+    if [[ "$FORCE" != "1" ]]; then
+      if git -C "$TARGET_DIR" show-ref --verify --quiet "refs/heads/$RESOLVED_REF"; then
+        local_ahead="$(git -C "$TARGET_DIR" rev-list --count "FETCH_HEAD..refs/heads/$RESOLVED_REF" 2>/dev/null || echo 0)"
+        if [[ "${local_ahead:-0}" -gt 0 ]]; then
+          error "$TARGET_DIR branch '$RESOLVED_REF' has $local_ahead local commit(s) not on origin/$RESOLVED_REF. Re-run with --force to discard."
+          exit 1
+        fi
+      fi
+    fi
     git -C "$TARGET_DIR" checkout -q -B "$RESOLVED_REF" FETCH_HEAD
   fi
 else
@@ -127,7 +153,14 @@ else
   fi
   mkdir -p "$(dirname "$TARGET_DIR")"
   info "Cloning Glasscage ($RESOLVED_REF) into $TARGET_DIR..."
-  git clone -c advice.detachedHead=false --depth 1 --branch "$RESOLVED_REF" "$REPO_URL" "$TARGET_DIR"
+  if [[ "$IS_SHA" == "1" ]]; then
+    git init -q "$TARGET_DIR"
+    git -C "$TARGET_DIR" remote add origin "$REPO_URL"
+    git -C "$TARGET_DIR" fetch --depth 1 origin "$RESOLVED_REF"
+    git -C "$TARGET_DIR" -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
+  else
+    git clone -c advice.detachedHead=false --depth 1 --branch "$RESOLVED_REF" "$REPO_URL" "$TARGET_DIR"
+  fi
 fi
 
 # Load single-source-of-truth CLI names from .devcontainer/brand.env

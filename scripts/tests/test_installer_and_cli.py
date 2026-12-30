@@ -450,6 +450,109 @@ class InstallerAndCliTests(unittest.TestCase):
             main_sha = subprocess.check_output(["git", "-C", str(main_dir), "rev-parse", "HEAD"], text=True).strip()
             self.assertEqual(main_sha, sha_main_latest)
 
+    def test_install_sh_supports_commit_sha_and_protects_local_work(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            home = tmp_path / "home"
+            home.mkdir()
+            src_repo = tmp_path / "origin-repo"
+            src_repo.mkdir()
+
+            def git_src(*args: str) -> str:
+                res = subprocess.run(
+                    ["git", "-C", str(src_repo), *args],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                return res.stdout.strip()
+
+            git_src("init", "-b", "main")
+            git_src("config", "user.name", "test")
+            git_src("config", "user.email", "test@example.com")
+            for rel in (
+                "install.sh",
+                "scripts/gcage",
+                "scripts/_brand.sh",
+                "scripts/_tools.sh",
+                "scripts/gcage-completion.bash",
+                "scripts/gcage-completion.zsh",
+                ".devcontainer/brand.env",
+            ):
+                dst = src_repo / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / rel, dst)
+            marker = src_repo / "MARKER.txt"
+            marker.write_text("c1\n", encoding="utf-8")
+            git_src("add", "-A")
+            git_src("commit", "-m", "c1")
+            sha1 = git_src("rev-parse", "HEAD")
+
+            marker.write_text("c2\n", encoding="utf-8")
+            git_src("commit", "-am", "c2")
+
+            env = dict(os.environ)
+            env["HOME"] = str(home)
+            env["TERM"] = "dumb"
+            env["GCAGE_BASH_COMPLETION_SYSTEM"] = str(tmp_path / "no-comp")
+
+            # 1. Clone directly by commit SHA
+            sha_dir = tmp_path / "by-sha"
+            res = subprocess.run(
+                ["bash", str(ROOT / "install.sh"), "--repo", str(src_repo), "--dir", str(sha_dir), "--ref", sha1, "--no-deps"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual((sha_dir / "MARKER.txt").read_text(encoding="utf-8").strip(), "c1")
+
+            # 2. Dirty checkout is refused without --force
+            (sha_dir / "MARKER.txt").write_text("dirty\n", encoding="utf-8")
+            dirty = subprocess.run(
+                ["bash", str(ROOT / "install.sh"), "--repo", str(src_repo), "--dir", str(sha_dir), "--ref", "main", "--no-deps"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(dirty.returncode, 0)
+            self.assertIn("uncommitted local changes", dirty.stderr)
+
+            # 3. Clean local branch with ahead commit is refused without --force, allowed with --force
+            branch_dir = tmp_path / "branch-co"
+            subprocess.run(
+                ["bash", str(ROOT / "install.sh"), "--repo", str(src_repo), "--dir", str(branch_dir), "--ref", "main", "--no-deps"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            (branch_dir / "LOCAL.txt").write_text("local\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(branch_dir), "config", "user.name", "test"], check=True)
+            subprocess.run(["git", "-C", str(branch_dir), "config", "user.email", "test@example.com"], check=True)
+            subprocess.run(["git", "-C", str(branch_dir), "add", "LOCAL.txt"], check=True)
+            subprocess.run(["git", "-C", str(branch_dir), "commit", "-m", "local commit"], check=True)
+            ahead = subprocess.run(
+                ["bash", str(ROOT / "install.sh"), "--repo", str(src_repo), "--dir", str(branch_dir), "--ref", "main", "--no-deps"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(ahead.returncode, 0)
+            self.assertIn("local commit(s)", ahead.stderr)
+            forced = subprocess.run(
+                ["bash", str(ROOT / "install.sh"), "--repo", str(src_repo), "--dir", str(branch_dir), "--ref", "main", "--no-deps", "--force"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(forced.returncode, 0, forced.stderr)
+            self.assertFalse((branch_dir / "LOCAL.txt").exists())
+
     def test_install_ps1_resolves_latest_stable_release_tag(self):
         ps1 = (ROOT / "install.ps1").read_text(encoding="ascii")
         self.assertIn("$env:GLASSCAGE_REF", ps1)
@@ -457,6 +560,10 @@ class InstallerAndCliTests(unittest.TestCase):
         self.assertIn("ls-remote --tags --refs --sort=-v:refname", ps1)
         self.assertIn(r"^v\d+\.\d+\.\d+$", ps1)
         self.assertIn("checkout -q --detach", ps1)
+        self.assertIn("^[0-9a-fA-F]{7,40}$", ps1)
+        self.assertIn("[switch]$Force", ps1)
+        self.assertIn("uncommitted local changes", ps1)
+        self.assertIn("local commit(s)", ps1)
 
 
 if __name__ == "__main__":

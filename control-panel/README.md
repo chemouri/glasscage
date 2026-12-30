@@ -55,7 +55,7 @@ Non-interactive invocations (`glasscage` without a TTY, or `DEVC_NO_PANEL=1 glas
 control-panel/
 ├── devc_panel.py          # Zero-dependency stdlib HTTP/PQ-TLS server & CLI
 ├── backend/
-│   ├── security.py        # PQ-256 session/CSRF, Host/Origin guards, X25519MLKEM768 TLS
+│   ├── security.py        # 256-bit session/CSRF, Host/Origin guards, optional X25519MLKEM768 TLS
 │   ├── collectors.py      # TTL-cached parallel Docker & config telemetry
 │   └── actions.py         # Strictly allowlisted async job runner + SSE log streaming
 ├── assets/

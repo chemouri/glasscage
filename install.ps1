@@ -5,7 +5,8 @@ param(
     [string]$Dir = (Join-Path $env:LOCALAPPDATA "glasscage\repo"),
     [string]$Ref = $(if ($env:GLASSCAGE_REF) { $env:GLASSCAGE_REF } else { "latest" }),
     [string]$Repo = "https://github.com/chemouri/glasscage.git",
-    [switch]$NoDeps
+    [switch]$NoDeps,
+    [switch]$Force
 )
 
 $ErrorActionPreference = "Stop"
@@ -35,17 +36,39 @@ function Resolve-TargetRef([string]$RequestedRef, [string]$RepoUrl) {
 }
 
 $resolvedRef = Resolve-TargetRef $Ref $Repo
-$tagCheck = @(git ls-remote --tags --refs $Repo "refs/tags/$resolvedRef" 2>$null)
-$isTag = ($LASTEXITCODE -eq 0 -and $tagCheck.Count -gt 0)
+$isSha = ($resolvedRef -match '^[0-9a-fA-F]{7,40}$')
+$isTag = $false
+if (-not $isSha) {
+    $tagCheck = @(git ls-remote --tags --refs $Repo "refs/tags/$resolvedRef" 2>$null)
+    $isTag = ($LASTEXITCODE -eq 0 -and $tagCheck.Count -gt 0)
+}
 
 # Clone or update repo
 if (Test-Path (Join-Path $Dir ".git")) {
+    if (-not $Force) {
+        $dirty = @(git -C $Dir status --porcelain 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $dirty.Count -gt 0) {
+            throw "$Dir has uncommitted local changes. Commit/stash them or re-run with -Force."
+        }
+    }
     Write-Info "Updating existing checkout in $Dir (ref: $resolvedRef)..."
-    if ($isTag) {
+    if ($isSha) {
+        git -C $Dir fetch --depth 1 origin $resolvedRef
+        git -C $Dir -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
+    } elseif ($isTag) {
         git -C $Dir fetch --depth 1 origin "refs/tags/$resolvedRef:refs/tags/$resolvedRef"
         git -C $Dir -c advice.detachedHead=false checkout -q --detach "refs/tags/$resolvedRef"
     } else {
         git -C $Dir fetch --depth 1 origin $resolvedRef
+        if (-not $Force) {
+            git -C $Dir show-ref --verify --quiet "refs/heads/$resolvedRef" 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                $ahead = (git -C $Dir rev-list --count "FETCH_HEAD..refs/heads/$resolvedRef" 2>$null)
+                if ($LASTEXITCODE -eq 0 -and [int]$ahead -gt 0) {
+                    throw "$Dir branch '$resolvedRef' has $ahead local commit(s) not on origin/$resolvedRef. Re-run with -Force to discard."
+                }
+            }
+        }
         git -C $Dir checkout -q -B $resolvedRef FETCH_HEAD
     }
 } else {
@@ -57,7 +80,14 @@ if (Test-Path (Join-Path $Dir ".git")) {
         New-Item -ItemType Directory -Force -Path $parent | Out-Null
     }
     Write-Info "Cloning Glasscage ($resolvedRef) into $Dir..."
-    git clone -c advice.detachedHead=false --depth 1 --branch $resolvedRef $Repo $Dir
+    if ($isSha) {
+        git init -q $Dir
+        git -C $Dir remote add origin $Repo
+        git -C $Dir fetch --depth 1 origin $resolvedRef
+        git -C $Dir -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
+    } else {
+        git clone -c advice.detachedHead=false --depth 1 --branch $resolvedRef $Repo $Dir
+    }
 }
 
 # Read single-source-of-truth CLI names from .devcontainer/brand.env (+ optional brand.local.env)

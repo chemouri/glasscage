@@ -18,7 +18,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 DEFAULT_GLASSGATE_AI_VARS: Tuple[str, ...] = (
     "OPENAI_API_KEY",

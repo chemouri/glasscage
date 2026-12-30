@@ -317,7 +317,8 @@ do_restore() {
   local prof
   for prof in "$BACKUP_DIR"/profile_*; do
     [ -d "$prof" ] || continue
-    local dest="$GFLOW_STATE_DIR/$(basename "$prof")"
+    local dest
+    dest="$GFLOW_STATE_DIR/$(basename "$prof")"
     if [ ! -d "$dest" ] || [ "$force" = "1" ]; then
       copy_pruned_profile "$prof" "$dest"
       restored=1

@@ -16,7 +16,7 @@ next time the container is rebuilt/recreated. Every mutating command prints
 a reminder of that.
 
 Usage:
-  link-folder.py add <host-path> [--name NAME] [--ro]
+  link-folder.py add <host-path> [--name NAME] [--ro|--rw]
   link-folder.py remove <name>
   link-folder.py enable <name>
   link-folder.py disable <name>
@@ -47,8 +47,13 @@ DEVCONTAINER_JSON = REPO_ROOT / ".devcontainer" / "devcontainer.json"
 CORE_MOUNTS = [
     "source=${localEnv:HOME}/.gitconfig,target=/home/vscode/.gitconfig,type=bind,readonly",
     "source=${localWorkspaceFolder}/.devcontainer,target=/workspace/.devcontainer,type=bind,readonly",
-    "source=${localWorkspaceFolder}/.git/config,target=/workspace/.git/config,type=bind,readonly",
-    "source=${localWorkspaceFolder}/.git/hooks,target=/workspace/.git/hooks,type=bind,readonly",
+    "source=${localWorkspaceFolder}/.git,target=/workspace/.git,type=bind,readonly",
+    "source=${localWorkspaceFolder}/scripts,target=/workspace/scripts,type=bind,readonly",
+    "source=${localWorkspaceFolder}/control-panel,target=/workspace/control-panel,type=bind,readonly",
+    "source=${localWorkspaceFolder}/startup.d,target=/workspace/startup.d,type=bind,readonly",
+    "source=${localWorkspaceFolder}/virtual-desktop,target=/workspace/virtual-desktop,type=bind,readonly",
+    "source=${localWorkspaceFolder}/install.sh,target=/workspace/install.sh,type=bind,readonly",
+    "source=${localWorkspaceFolder}/install.ps1,target=/workspace/install.ps1,type=bind,readonly",
     "source=devc-${localWorkspaceFolderBasename}-bashhistory-${devcontainerId},target=/commandhistory,type=volume",
     "source=devc-${localWorkspaceFolderBasename}-config-${devcontainerId},target=/home/vscode/.claude,type=volume",
     "source=devc-${localWorkspaceFolderBasename}-gh-${devcontainerId},target=/home/vscode/.config/gh,type=volume",
@@ -209,8 +214,9 @@ def cmd_add(args: argparse.Namespace) -> None:
         print(f"Error: a link named '{name}' already exists. Use --name to pick another, or `remove` it first.", file=sys.stderr)
         sys.exit(1)
 
+    ro = not args.rw
     portable_path = to_portable_path(host_path)
-    entries.append({"name": name, "path": portable_path, "ro": args.ro, "enabled": True})
+    entries.append({"name": name, "path": portable_path, "ro": ro, "enabled": True})
     save_registry(entries)
 
     LINKS_DIR.mkdir(parents=True, exist_ok=True)
@@ -223,7 +229,7 @@ def cmd_add(args: argparse.Namespace) -> None:
         pass
 
     regenerate_devcontainer_mounts(entries)
-    mode = "read-only" if args.ro else "read-write"
+    mode = "read-only" if ro else "read-write"
     print(f"[+] Added '{name}' -> {portable_path} ({mode}). Bookkeeping symlink: links/{name}")
     rebuild_reminder()
 
@@ -310,7 +316,8 @@ def main() -> None:
     p_add = sub.add_parser("add", help="Share a host folder into the sandbox")
     p_add.add_argument("path", help="Path to the host folder to share")
     p_add.add_argument("--name", help="Name to use (default: folder's basename)")
-    p_add.add_argument("--ro", action="store_true", help="Mount read-only (default: read-write)")
+    p_add.add_argument("--ro", action="store_true", help="Mount read-only (default)")
+    p_add.add_argument("--rw", action="store_true", help="Mount read-write (opt-in)")
     p_add.set_defaults(func=cmd_add)
 
     p_remove = sub.add_parser("remove", help="Unregister a shared link")

@@ -1,7 +1,6 @@
 """Bounded, read-only version discovery. Never execute desktop binaries."""
 import concurrent.futures
 import json
-import pathlib
 import re
 import subprocess
 import urllib.request
@@ -45,7 +44,8 @@ def release(tool):
 
 def check_releases():
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(RELEASES))) as pool:
-        return dict(zip(RELEASES, pool.map(release, RELEASES)))
+        results = list(pool.map(release, RELEASES))
+        return {name: results[idx] for idx, name in enumerate(RELEASES)}
 
 
 def newer(current, latest):

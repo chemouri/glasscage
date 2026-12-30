@@ -454,23 +454,21 @@ sync_host_sentinel_ca() {
   cid="$(docker ps -q --filter "label=devcontainer.local_folder=$workspace_folder" 2>/dev/null | head -1)"
   [[ -z "$cid" ]] && return 0
 
-  local ca_src=""
   local host_ca="${GLASSGATE_HOST_CA:-${SENTINEL_HOST_CA:-$HOME/.config/glassgate/creds/ca/ca.crt}}"
-  local bundled_ca="$workspace_folder/.devcontainer/sentinel/bin/glassgate-ca.crt"
-  if [[ -f "$host_ca" ]]; then
-    ca_src="$host_ca"
-  elif [[ -f "$bundled_ca" ]]; then
-    ca_src="$bundled_ca"
-  else
+  if [[ ! -f "$host_ca" ]]; then
     return 0
   fi
+  local ca_src="$host_ca"
 
   local dest="/usr/local/share/ca-certificates/glassgate-host-ca.crt"
-  local src_sha="" cur_sha=""
+  local src_sha="" cur_sha="" fp=""
   if command -v sha256sum >/dev/null 2>&1; then
     src_sha="$(sha256sum "$ca_src" 2>/dev/null | awk '{print $1}')"
   elif command -v shasum >/dev/null 2>&1; then
     src_sha="$(shasum -a 256 "$ca_src" 2>/dev/null | awk '{print $1}')"
+  fi
+  if command -v openssl >/dev/null 2>&1; then
+    fp="$(openssl x509 -in "$ca_src" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2 || true)"
   fi
   cur_sha="$(docker exec -u 0 "$cid" sh -c "[ -f '$dest' ] && sha256sum '$dest' | awk '{print \$1}'" 2>/dev/null || true)"
   if [[ -n "$src_sha" && "$src_sha" == "$cur_sha" ]]; then
@@ -479,7 +477,7 @@ sync_host_sentinel_ca() {
 
   if docker cp "$ca_src" "$cid:$dest" >/dev/null 2>&1 \
      && docker exec -u 0 "$cid" sh -c "chmod 0644 '$dest' && rm -f /usr/local/share/ca-certificates/egress-sentinel-host-ca.crt && update-ca-certificates --fresh >/dev/null 2>&1"; then
-    log_success "Synced host Glassgate Root CA into sandbox container ($cid)"
+    log_success "Synced host Glassgate Root CA into sandbox container ($cid)${fp:+ (SHA-256: $fp)}"
   else
     log_warn "Could not sync host Glassgate Root CA into container $cid"
   fi
@@ -1485,7 +1483,10 @@ cmd_mount() {
   # really just the link's name, kept for muscle-memory compatibility with
   # the original two-positional-args syntax.
   local ro_args=()
-  [[ "${3:-}" == "--readonly" ]] && ro_args=(--ro)
+  case "${3:-}" in
+    --readonly|--ro) ro_args=(--ro) ;;
+    --rw) ro_args=(--rw) ;;
+  esac
 
   python3 "$SCRIPT_DIR/link-folder.py" add "$host_path" --name "$(basename "$container_path")" "${ro_args[@]}"
 

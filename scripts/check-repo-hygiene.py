@@ -57,6 +57,7 @@ def main() -> int:
         "AGENTS.local.md",
         "CLAUDE.local.md",
     }
+    pem_cert_re = re.compile(rb"-----BEGIN CERTIFICATE-----\s+[A-Za-z0-9+/=\s]{40,}")
     for f in git_tracked_files():
         if (
             any(f.startswith(p) for p in forbidden_prefixes)
@@ -66,6 +67,10 @@ def main() -> int:
             or re.match(r"(?:^|/)pi-session-.*\.html$", f)
         ):
             errors.append(f"Forbidden host-specific/sensitive file is tracked in git: {f}")
+        p = ROOT / f
+        if p.is_file() and p.stat().st_size < 2_000_000:
+            if pem_cert_re.search(p.read_bytes()):
+                errors.append(f"Tracked file contains a PEM certificate block (do not commit root CAs): {f}")
 
     gitignore_path = ROOT / ".gitignore"
     if gitignore_path.is_file():

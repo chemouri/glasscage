@@ -19,7 +19,6 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from .collectors import (
-    PROFILE_PRESETS,
     TOOL_BY_ID,
     TOOL_IDS,
     SandboxCollector,

@@ -3,7 +3,6 @@ import argparse
 import json
 import pathlib
 import re
-import sys
 
 
 def load_profiles(workspace, tools, only=None):

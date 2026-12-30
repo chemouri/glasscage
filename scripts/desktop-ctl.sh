@@ -374,7 +374,8 @@ do_launch() {
   fi
   [ -n "${DISPLAY:-}" ] || export DISPLAY="$DISPLAY_NUM"
   local dbus_sock="/shared/logs/dbus-session.sock"
-  local xdg_rt="/tmp/xdg-runtime-$(id -un 2>/dev/null || echo vscode)"
+  local xdg_rt
+  xdg_rt="/tmp/xdg-runtime-$(id -un 2>/dev/null || echo vscode)"
   mkdir -p "$xdg_rt" 2>/dev/null && chmod 700 "$xdg_rt" 2>/dev/null || true
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$xdg_rt}"
   if [ -S "$dbus_sock" ]; then
@@ -393,8 +394,11 @@ do_launch() {
   [ -n "$DESKTOP_CDP_PORT" ] && args+=(--remote-debugging-address=127.0.0.1 --remote-debugging-port="$DESKTOP_CDP_PORT")
   [ -n "$DESKTOP_WEBKIT_INSPECTOR_PORT" ] && export WEBKIT_INSPECTOR_HTTP_SERVER="127.0.0.1:${DESKTOP_WEBKIT_INSPECTOR_PORT}"
   [ -n "$DESKTOP_MARIONETTE_PORT" ] && args+=(--marionette)
-  # shellcheck disable=SC2086
-  [ -n "$DESKTOP_ARGS" ] && args+=($DESKTOP_ARGS)
+  if [ -n "$DESKTOP_ARGS" ]; then
+    local -a _desktop_extra_args=()
+    read -r -a _desktop_extra_args <<< "$DESKTOP_ARGS"
+    args+=("${_desktop_extra_args[@]}")
+  fi
   info "launching $APP on DISPLAY=$DISPLAY_NUM${DESKTOP_CDP_PORT:+ (CDP $CDP_URL)} ..."
   # Raise soft nofile limit (Docker often defaults to 1024, which triggers
   # Chromium ERR_INSUFFICIENT_RESOURCES on multi-window Electron apps), and
@@ -601,7 +605,8 @@ cmd_open_url() {
     "$SCRIPT_DIR/display-ctl.sh" start >/dev/null 2>&1 || true
   fi
   local dbus_sock="/shared/logs/dbus-session.sock"
-  local xdg_rt="/tmp/xdg-runtime-$(id -un 2>/dev/null || echo vscode)"
+  local xdg_rt
+  xdg_rt="/tmp/xdg-runtime-$(id -un 2>/dev/null || echo vscode)"
   mkdir -p "$xdg_rt" 2>/dev/null && chmod 700 "$xdg_rt" 2>/dev/null || true
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$xdg_rt}"
   [ -S "$dbus_sock" ] && export DBUS_SESSION_BUS_ADDRESS="unix:path=$dbus_sock"

@@ -86,7 +86,11 @@ RUN ARCH=$(dpkg --print-architecture) && \
 RUN mkdir -p /commandhistory /workspace /home/vscode/.claude /home/vscode/.multica /home/vscode/.gemini /home/vscode/.cli-proxy-api /home/vscode/.omniroute /home/vscode/.aistudio2api /home/vscode/.geminiweb /shared/captures /shared/logs /opt /opt/npm-global && \
   touch /commandhistory/.bash_history && \
   touch /commandhistory/.zsh_history && \
-  chown -R vscode:vscode /commandhistory /workspace /home/vscode/.claude /home/vscode/.multica /home/vscode/.gemini /home/vscode/.cli-proxy-api /home/vscode/.omniroute /home/vscode/.aistudio2api /home/vscode/.geminiweb /shared /opt /opt/npm-global
+  chown -R vscode:vscode /commandhistory /home/vscode/.claude /home/vscode/.multica /home/vscode/.gemini /home/vscode/.cli-proxy-api /home/vscode/.omniroute /home/vscode/.aistudio2api /home/vscode/.geminiweb /shared /opt /opt/npm-global && \
+  git config --system url."nopush://".pushInsteadOf "https://" && \
+  git config --system url."nopush://".pushInsteadOf "http://" && \
+  git config --system url."nopush://".pushInsteadOf "ssh://" && \
+  git config --system url."nopush://".pushInsteadOf "git@"
 
 # Set environment variables
 ENV DEVCONTAINER=true
@@ -819,10 +823,6 @@ RUN if [ "${INSTALL_SENTINEL:-1}" = 1 ]; then \
       echo "WARN: no vendored glassgate binary for arch ${ARCH} at ${BIN}"; \
     fi; \
   else echo "INSTALL_SENTINEL=0: skipping Glassgate"; fi && \
-  if [ -f /tmp/glassgate-bin/glassgate-ca.crt ]; then \
-    install -D -m 0644 /tmp/glassgate-bin/glassgate-ca.crt /usr/local/share/ca-certificates/glassgate-host-ca.crt; \
-    update-ca-certificates; \
-  fi && \
   rm -rf /tmp/glassgate-bin
 USER vscode
 

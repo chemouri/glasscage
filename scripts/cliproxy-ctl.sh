@@ -1084,7 +1084,8 @@ cmd_plugin() {
       ensure_config || return 1
       local out
       out="$(plugin_config get 2>/dev/null)"
-      local g="$(printf '%s\n' "$out" | sed -n 's/^enabled //p')"
+      local g
+      g="$(printf '%s\n' "$out" | sed -n 's/^enabled //p')"
       info "plugins master switch: $([ "$g" = "1" ] && echo ON || echo OFF)   ('gcage cliproxy plugin on|off')"
       local any=0 so id pen
       for so in "$PLUGIN_ARCH_DIR"/*.so "$PLUGINS_DIR"/*.so; do

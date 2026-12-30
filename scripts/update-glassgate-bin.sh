@@ -96,14 +96,6 @@ sync_skill_from_github() {
   return 0
 }
 
-bundle_host_ca() {
-  local host_ca="${GLASSGATE_HOST_CA:-${SENTINEL_HOST_CA:-$HOME/.config/glassgate/creds/ca/ca.crt}}"
-  if [[ -f "$host_ca" ]]; then
-    install -m 0644 "$host_ca" "$BIN_DIR/glassgate-ca.crt"
-    echo "[+] Bundled public CA cert -> $BIN_DIR/glassgate-ca.crt"
-  fi
-}
-
 install_binary() {
   local src_bin="$1" arch="$2"
   local dest_bin="$BIN_DIR/glassgate-linux-${arch}"
@@ -190,7 +182,6 @@ if [[ "${1:-}" == "--from-release" ]]; then
     install_binary "$extract_dir/glassgate" "$bin_arch"
   done
   write_version "$tag"
-  bundle_host_ca
   sync_skill_from_github "$tag" || true
   echo "[+] Vendored $REPO_SLUG $tag (amd64 + arm64)"
   exit 0
@@ -206,7 +197,6 @@ if [[ "${1:-}" == "--build-docker" ]]; then
 
   echo "[*] Building amd64 in $RUST_BUILDER_IMAGE..."
   host_ca="${GLASSGATE_HOST_CA:-${SENTINEL_HOST_CA:-$HOME/.config/glassgate/creds/ca/ca.crt}}"
-  [[ -f "$host_ca" ]] || host_ca="$BIN_DIR/glassgate-ca.crt"
   ca_mount_args=()
   if [[ -f "$host_ca" ]]; then
     ca_mount_args=(-v "$host_ca:/tmp/host-ca.crt:ro")
@@ -266,7 +256,6 @@ if [[ "${1:-}" == "--build-docker" ]]; then
   install_binary "$tmp/amd64/glassgate" amd64
   install_binary "$tmp/arm64/glassgate" arm64
   write_version "$ver"
-  bundle_host_ca
   sync_skill_from_local "$es_repo" || true
   echo "[+] Built & vendored amd64 + arm64 (${ver:-unknown})"
   exit 0
@@ -286,7 +275,6 @@ if [[ -z "$VER" ]] && command -v jq >/dev/null 2>&1; then
   VER="$("$SRC_BIN" --no-banner version --json 2>/dev/null | jq -r '.build.version // .version // empty' || true)"
 fi
 write_version "$VER"
-bundle_host_ca
 guess_repo="$(cd "$(dirname "$SRC_BIN")/../.." 2>/dev/null && pwd || true)"
 if [[ -n "$guess_repo" && -f "$guess_repo/$UPSTREAM_SKILL_REL" ]]; then
   sync_skill_from_local "$guess_repo" || true

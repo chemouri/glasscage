@@ -17,7 +17,6 @@ import os
 import re
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 
@@ -704,7 +703,6 @@ def setup_sentinel():
 
     if not _sentinel_tool_enabled():
         print("[post_install] INSTALL_SENTINEL=0: skipping Sentinel daemon setup", file=sys.stderr)
-        _ensure_bundled_host_ca_trusted(src_dir)
         return
 
     shared_dir = Path("/shared")
@@ -741,24 +739,6 @@ def setup_sentinel():
             "[post_install] Warning: /usr/local/bin/glassgate missing; CA trust skipped",
             file=sys.stderr,
         )
-    _ensure_bundled_host_ca_trusted(src_dir)
-
-
-def _ensure_bundled_host_ca_trusted(src_dir: Path):
-    """Install/update the bundled host Glassgate public CA cert if present."""
-    bundled = src_dir / "bin" / "glassgate-ca.crt"
-    if not bundled.is_file():
-        return
-    dest = Path("/usr/local/share/ca-certificates/glassgate-host-ca.crt")
-    if dest.exists() and dest.read_bytes() == bundled.read_bytes():
-        return
-    subprocess.run(["sudo", "cp", str(bundled), str(dest)], check=False)
-    subprocess.run(["sudo", "chmod", "0644", str(dest)], check=False)
-    res = subprocess.run(["sudo", "update-ca-certificates"], capture_output=True, text=True, check=False)
-    if res.returncode == 0:
-        print(f"[post_install] Trusted bundled host Glassgate CA -> {dest}", file=sys.stderr)
-    else:
-        print(f"[post_install] Warning: update-ca-certificates failed: {res.stderr.strip()}", file=sys.stderr)
 
 
 def _ensure_egress_sentinel_ca_trusted(rust_bin: Path):

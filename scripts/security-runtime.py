@@ -15,7 +15,6 @@ Topology:
 """
 from __future__ import annotations
 
-import argparse
 import hashlib
 import ipaddress
 import json
@@ -1242,8 +1241,8 @@ class Runtime:
         def _loop() -> None:
             while not stop_event.is_set():
                 out = _run(['docker', 'ps', '-q', '--filter', f'network={SEC_NETWORK}'], capture=True, check=False)
-                for cid in out.splitlines():
-                    cid = cid.strip()
+                for raw_cid in out.splitlines():
+                    cid = raw_cid.strip()
                     if not cid or cid in configured:
                         continue
                     cname = _run(['docker', 'inspect', cid, '--format', '{{.Name}}'], capture=True, check=False).lstrip('/')
@@ -2292,7 +2291,6 @@ def main() -> int:
         print(f'[security-tool] Unknown tool: {tool}', file=sys.stderr)
         return 1
 
-    lifecycle = {'status', 'start', 'stop', 'restart', 'provision', 'dispose', 'version', 'list'}
     action = raw_args[1] if len(raw_args) > 1 else ''
     confirm = '--confirm' in raw_args
 

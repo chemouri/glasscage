@@ -1,6 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/devcontainers/spec/main/schemas/devContainer.schema.json",
-  "name": "Claude Code Sandbox",
+  "name": "Glasscage Sandbox",
   "build": {
     "dockerfile": "Dockerfile",
     "context": "..",
@@ -187,8 +187,13 @@
   "mounts": [
     "source=${localEnv:HOME}/.gitconfig,target=/home/vscode/.gitconfig,type=bind,readonly",
     "source=${localWorkspaceFolder}/.devcontainer,target=/workspace/.devcontainer,type=bind,readonly",
-    "source=${localWorkspaceFolder}/.git/config,target=/workspace/.git/config,type=bind,readonly",
-    "source=${localWorkspaceFolder}/.git/hooks,target=/workspace/.git/hooks,type=bind,readonly",
+    "source=${localWorkspaceFolder}/.git,target=/workspace/.git,type=bind,readonly",
+    "source=${localWorkspaceFolder}/scripts,target=/workspace/scripts,type=bind,readonly",
+    "source=${localWorkspaceFolder}/control-panel,target=/workspace/control-panel,type=bind,readonly",
+    "source=${localWorkspaceFolder}/startup.d,target=/workspace/startup.d,type=bind,readonly",
+    "source=${localWorkspaceFolder}/virtual-desktop,target=/workspace/virtual-desktop,type=bind,readonly",
+    "source=${localWorkspaceFolder}/install.sh,target=/workspace/install.sh,type=bind,readonly",
+    "source=${localWorkspaceFolder}/install.ps1,target=/workspace/install.ps1,type=bind,readonly",
     "source=devc-${localWorkspaceFolderBasename}-bashhistory-${devcontainerId},target=/commandhistory,type=volume",
     "source=devc-${localWorkspaceFolderBasename}-config-${devcontainerId},target=/home/vscode/.claude,type=volume",
     "source=devc-${localWorkspaceFolderBasename}-gh-${devcontainerId},target=/home/vscode/.config/gh,type=volume",

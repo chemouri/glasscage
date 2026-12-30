@@ -3,7 +3,7 @@
 
 Security architecture:
 - Loopback-only (`127.0.0.1`), strict Host allowlist (DNS-rebinding proof).
-- 256-bit PQ-safe CSPRNG capability token exchanged via `GET /open?token=...` ->
+- 256-bit CSPRNG one-time capability token exchanged via `GET /open?token=...` ->
   `302 /` with `HttpOnly; SameSite=Strict` HMAC-SHA3-256 session cookie.
 - 256-bit per-session CSRF token (`X-Devc-CSRF`) + Origin / Sec-Fetch-Site checks.
 - Optional native Post-Quantum Hybrid TLS 1.3 (`--tls`, X25519MLKEM768).
@@ -15,12 +15,14 @@ from __future__ import annotations
 import argparse
 import contextlib
 import hashlib
+import hmac
 import html
 import http.server
 import json
 import os
 import pathlib
 import queue
+import secrets
 import shutil
 import signal
 import socket
@@ -29,7 +31,9 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 import webbrowser
 from typing import Any
 
@@ -115,6 +119,35 @@ def write_running_instance(workspace: pathlib.Path, info: dict[str, Any]) -> Non
     os.replace(tmp, path)
 
 
+def _mint_fresh_open_url(existing: dict[str, Any]) -> str | None:
+    """Ask a live detached panel instance to mint a fresh one-time /open token."""
+    admin_tok = str(existing.get("admin_token") or "").strip()
+    port = int(existing.get("port") or 0)
+    if not admin_tok or not port:
+        return None
+    scheme = "https" if existing.get("tls") else "http"
+    req = urllib.request.Request(
+        f"{scheme}://127.0.0.1:{port}/__panel/mint-open",
+        data=b"{}",
+        method="POST",
+        headers={
+            "Host": f"127.0.0.1:{port}",
+            "X-Devc-Admin": admin_tok,
+            "Content-Type": "application/json",
+        },
+    )
+    ctx: ssl.SSLContext | None = None
+    if scheme == "https":
+        ctx = ssl._create_unverified_context()
+    try:
+        with urllib.request.urlopen(req, timeout=3.0, context=ctx) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            url = data.get("url")
+            return str(url) if isinstance(url, str) and url else None
+    except (OSError, ValueError, urllib.error.URLError):
+        return None
+
+
 def clear_running_instance(workspace: pathlib.Path, pid: int | None = None) -> None:
     path = _instance_file(workspace)
     if not path.is_file():
@@ -148,6 +181,9 @@ class ControlPanelServer:
         self.idle_timeout_s = max(0.0, float(idle_timeout_s))
         self.assets_dir = assets_dir
         self.secrets = PQSessionSecrets.generate()
+        self._cap_lock = threading.Lock()
+        self._cap_consumed = False
+        self.admin_token = secrets.token_urlsafe(32)
         self.pq_info = detect_openssl_pq_support()
         self.collector = SandboxCollector(self.workspace)
         self._stop_event = threading.Event()
@@ -174,8 +210,30 @@ class ControlPanelServer:
         return f"{self.scheme}://127.0.0.1:{self.port}"
 
     def open_url(self) -> str:
-        qs = urllib.parse.urlencode({"token": self.secrets.capability_token})
+        with self._cap_lock:
+            qs = urllib.parse.urlencode({"token": self.secrets.capability_token})
         return f"{self.url_base}/open?{qs}"
+
+    def consume_capability_token(self, provided: str | None) -> tuple[bool, str]:
+        with self._cap_lock:
+            if not self.secrets.verify_capability_token(provided):
+                return False, "invalid_capability_token"
+            if self._cap_consumed:
+                return False, "capability_token_consumed"
+            self._cap_consumed = True
+            return True, "ok"
+
+    def rotate_capability_token(self) -> str:
+        new_tok = secrets.token_urlsafe(32)
+        with self._cap_lock:
+            self.secrets = PQSessionSecrets(
+                capability_token=new_tok,
+                session_secret=self.secrets.session_secret,
+                session_cookie_value=self.secrets.session_cookie_value,
+                csrf_token=self.secrets.csrf_token,
+            )
+            self._cap_consumed = False
+        return self.open_url()
 
     def security_posture(self) -> dict[str, Any]:
         return build_security_posture(port=self.port, tls=self.tls, pq_info=self.pq_info)
@@ -301,8 +359,9 @@ class ControlPanelServer:
 
                 if route == "/open":
                     provided = (qs.get("token") or [""])[0]
-                    if not panel.secrets.verify_capability_token(provided):
-                        self._send_json(403, {"error": "invalid_capability_token"})
+                    ok, reason = panel.consume_capability_token(provided)
+                    if not ok:
+                        self._send_json(403, {"error": reason})
                         return
                     cookie = panel.secrets.build_set_cookie(tls=panel.tls)
                     self._send_bytes(
@@ -447,6 +506,14 @@ class ControlPanelServer:
                 if not check_host_header(self.headers.get("Host"), panel.port):
                     self._send_json(403, {"error": "untrusted_host"})
                     return
+                route = urllib.parse.urlsplit(self.path).path
+                if route == "/__panel/mint-open":
+                    provided_admin = (self.headers.get("X-Devc-Admin") or "").strip()
+                    if not provided_admin or not hmac.compare_digest(provided_admin, panel.admin_token):
+                        self._send_json(403, {"error": "forbidden"})
+                        return
+                    self._send_json(200, {"url": panel.rotate_capability_token()})
+                    return
                 if not panel.secrets.verify_session_cookie(self.headers.get("Cookie")):
                     self._send_json(403, {"error": "authentication_required"})
                     return
@@ -457,7 +524,6 @@ class ControlPanelServer:
                     self._send_json(403, {"error": "cross_origin_rejected"})
                     return
 
-                route = urllib.parse.urlsplit(self.path).path
                 try:
                     body = self._read_json_body()
                     if route == "/api/services/control":
@@ -628,18 +694,18 @@ def _print_banner(info: dict[str, Any], *, detached: bool = False) -> None:
     brand = info.get("brand") or {}
     bname = brand.get("name") or "Glasscage"
     bcli = brand.get("cli") or "glasscage"
-    tls_label = "TLS 1.3 · X25519MLKEM768 (PQ Hybrid)" if info.get("tls") else "Loopback 127.0.0.1 · PQ-256 Session/CSRF"
+    tls_label = "TLS 1.3 · X25519MLKEM768 (PQ Hybrid)" if info.get("tls") else "Loopback 127.0.0.1 · 256-bit Session/CSRF"
     print("")
     print(f"  {bname} Control Panel  [{info.get('workspace_name')}]")
-    print(f"  ──────────────────────────────────────────────────────────")
+    print("  ──────────────────────────────────────────────────────────")
     print(f"  Open URL   : {info.get('url')}")
     print(f"  Security   : {tls_label}")
-    print(f"  Offline    : 100% local assets (strict CSP, zero external requests)")
+    print("  Offline    : 100% local assets (strict CSP, zero external requests)")
     print(f"  PID / Port : {info.get('pid')} / 127.0.0.1:{info.get('port')}")
     if detached:
         print(f"  Mode       : Background daemon (`{bcli} panel stop` to stop)")
     else:
-        print(f"  Control    : Press Ctrl+C to stop")
+        print("  Control    : Press Ctrl+C to stop")
     print("")
 
 
@@ -666,12 +732,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.action == "status":
         running = read_running_instance(workspace)
+        safe_running = {k: v for k, v in running.items() if k != "admin_token"} if running else None
         if args.as_json:
-            print(json.dumps({"running": bool(running), "instance": running}))
-            return 0 if running else 1
-        if running:
-            print(f"[panel] running (pid {running['pid']}, port {running['port']}, tls={running.get('tls', False)})")
-            print(f"[panel] url: {running['url']}")
+            print(json.dumps({"running": bool(safe_running), "instance": safe_running}))
+            return 0 if safe_running else 1
+        if safe_running:
+            print(f"[panel] running (pid {safe_running['pid']}, port {safe_running['port']}, tls={safe_running.get('tls', False)})")
+            print(f"[panel] url: {safe_running['url']}")
             return 0
         print("[panel] not running (start with `devc` or `devc panel`)")
         return 1
@@ -681,6 +748,11 @@ def main(argv: list[str] | None = None) -> int:
         if not running:
             sys.stderr.write("[panel] not running — start it with `devc panel`\n")
             return 1
+        fresh_url = _mint_fresh_open_url(running)
+        if fresh_url:
+            write_running_instance(workspace, {**running, "url": fresh_url})
+            print(fresh_url)
+            return 0
         print(running["url"])
         return 0
 
@@ -699,12 +771,17 @@ def main(argv: list[str] | None = None) -> int:
     # `start` or `open`: reuse an existing live instance if compatible
     existing = read_running_instance(workspace)
     if existing and not args._detached_child and (args.port == 0 or existing.get("port") == args.port) and bool(existing.get("tls", False)) == bool(args.tls):
+        reused_info = {k: v for k, v in existing.items() if k != "admin_token"}
+        fresh_url = _mint_fresh_open_url(existing)
+        if fresh_url:
+            reused_info["url"] = fresh_url
+            write_running_instance(workspace, {**existing, "url": fresh_url})
         if not args.no_browser and _has_gui_display():
-            _open_browser_async(existing["url"])
+            _open_browser_async(reused_info["url"])
         if args.as_json:
-            print(json.dumps({**existing, "reused": True}))
+            print(json.dumps({**reused_info, "reused": True}))
         else:
-            _print_banner(existing, detached=True)
+            _print_banner(reused_info, detached=True)
         return 0
 
     if (args.detach or args.action == "open") and not args._detached_child:
@@ -742,7 +819,7 @@ def main(argv: list[str] | None = None) -> int:
         "workspace": str(workspace),
         "security": server.security_posture(),
     }
-    write_running_instance(workspace, info)
+    write_running_instance(workspace, {**info, "admin_token": server.admin_token})
 
     def _sig_stop(_signum: int, _frame: Any) -> None:
         server.stop()

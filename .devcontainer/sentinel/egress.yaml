@@ -4,7 +4,7 @@
 version: "1.0"
 enabled: true
 mode: "enforce"         # "enforce" (block violations) or "audit" (log violations only)
-default_action: "allow" # default action for unlisted processes: "allow" or "block"
+default_action: "allow" # default action for unlisted processes: "allow" or "block" (change to "block" for strict allowlist-only egress)
 
 log_file: "/shared/logs/egress-violations.log"
 

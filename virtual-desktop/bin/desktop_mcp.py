@@ -13,15 +13,12 @@ scripts/desktop-apps) or inside the full Glasscage sandbox.
 from __future__ import annotations
 
 import base64
-import hashlib
-import hmac
 import http.client
 import json
 import os
 import pathlib
 import re
 import select
-import shlex
 import socket
 import struct
 import subprocess

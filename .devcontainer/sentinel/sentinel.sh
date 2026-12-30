@@ -418,10 +418,17 @@ remove_dns_egress_guard() {
 }
 
 scope_nat_proxy_port_returns() {
-    # Glassgate emits unscoped `-p tcp --dport <proxy_port> -j RETURN` rules in
-    # NAT GLASSGATE, which bypass interception for external hosts on those ports.
-    # Loopback and mark 0x1337 already RETURN earlier in GLASSGATE.
+    # Legacy workaround for Glassgate < 0.5.9, which emitted unscoped
+    # `-p tcp --dport <proxy_port> -j RETURN` rules in NAT GLASSGATE.
+    # Glassgate >= 0.5.9 scopes those rules with `-m addrtype --dst-type LOCAL`.
     command -v iptables >/dev/null 2>&1 || return 0
+    local ver=""
+    if [ -f "$SENTINEL_DIR/bin/VERSION" ]; then
+        ver="$(tr -d '[:space:]' < "$SENTINEL_DIR/bin/VERSION" 2>/dev/null || true)"
+    fi
+    if [ -n "$ver" ] && ! version_gt "0.5.9" "$ver"; then
+        return 0
+    fi
     local -a ipt=(iptables)
     [ "$(id -u)" -ne 0 ] && ipt=(sudo iptables)
     local p

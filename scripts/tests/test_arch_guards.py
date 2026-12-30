@@ -338,3 +338,48 @@ class RepositoryRuleGuardTests(unittest.TestCase):
             [],
             f"Changed components since {prev_tag} must bump metadata.json components.<name>.version",
         )
+
+    def test_no_bundled_glassgate_ca_and_hygiene_blocks_pem_certs(self):
+        self.assertFalse(
+            (ROOT / ".devcontainer/sentinel/bin/glassgate-ca.crt").exists(),
+            "Bundled maintainer Glassgate root CA must never be shipped in the repo (C-1)",
+        )
+        dockerfile = (ROOT / ".devcontainer/Dockerfile").read_text(encoding="utf-8")
+        self.assertNotIn("glassgate-ca.crt", dockerfile)
+        post_install = (ROOT / ".devcontainer/post_install.py").read_text(encoding="utf-8")
+        self.assertNotIn("_ensure_bundled_host_ca_trusted", post_install)
+        updater = (ROOT / "scripts/update-glassgate-bin.sh").read_text(encoding="utf-8")
+        self.assertNotIn("bundle_host_ca", updater)
+        gcage = (ROOT / "scripts/gcage").read_text(encoding="utf-8")
+        self.assertNotIn("bundled_ca=", gcage)
+        self.assertIn("SHA-256:", gcage)
+        hygiene = (ROOT / "scripts/check-repo-hygiene.py").read_text(encoding="utf-8")
+        self.assertIn("BEGIN CERTIFICATE", hygiene)
+
+    def test_host_executed_tree_and_git_dir_are_readonly_mounts(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("links", ROOT / "scripts/link-folder.py")
+        links = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(links)
+        dc = (ROOT / ".devcontainer/devcontainer.json").read_text(encoding="utf-8")
+        for rel in (".devcontainer", ".git", "scripts", "control-panel", "startup.d", "virtual-desktop", "install.sh", "install.ps1"):
+            expected = f"source=${{localWorkspaceFolder}}/{rel},target=/workspace/{rel},type=bind,readonly"
+            self.assertIn(expected, links.CORE_MOUNTS, f"Missing readonly CORE_MOUNT for {rel}")
+            self.assertIn(expected, dc, f"Missing readonly mount in devcontainer.json for {rel}")
+        dockerfile = (ROOT / ".devcontainer/Dockerfile").read_text(encoding="utf-8")
+        self.assertNotIn("chown -R vscode:vscode /commandhistory /workspace", dockerfile)
+
+    def test_default_push_block_and_readonly_links(self):
+        dockerfile = (ROOT / ".devcontainer/Dockerfile").read_text(encoding="utf-8")
+        for proto in ("https://", "http://", "ssh://", "git@"):
+            self.assertIn(f'url."nopush://".pushInsteadOf "{proto}"', dockerfile)
+        link_py = (ROOT / "scripts/link-folder.py").read_text(encoding="utf-8")
+        self.assertIn("ro = not args.rw", link_py)
+        self.assertIn('"--rw"', link_py)
+
+    def test_devcontainer_name_and_legacy_nat_gate(self):
+        dc = (ROOT / ".devcontainer/devcontainer.json").read_text(encoding="utf-8")
+        self.assertIn('"name": "Glasscage Sandbox"', dc)
+        self.assertNotIn("Claude Code Sandbox", dc)
+        sentinel = (ROOT / ".devcontainer/sentinel/sentinel.sh").read_text(encoding="utf-8")
+        self.assertIn('version_gt "0.5.9" "$ver"', sentinel)

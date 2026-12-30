@@ -1,10 +1,9 @@
-"""Post-quantum-grade local security primitives for the Glasscage Control Panel.
+"""Local security primitives for the Glasscage Control Panel.
 
 Security model:
 - Loopback-only binding (`127.0.0.1`), strict `Host` header allowlist against
   DNS rebinding (`127.0.0.1:<port>` and `localhost:<port>` only).
-- 256-bit CSPRNG capability token (`secrets.token_bytes(32)`, 128-bit Grover
-  post-quantum symmetric security) exchanged once via `GET /open?token=...` ->
+- 256-bit CSPRNG one-time capability token exchanged via `GET /open?token=...` ->
   `302 /` with an `HttpOnly; SameSite=Strict` HMAC-SHA256-bound session cookie.
   The raw capability token is immediately removed from the browser URL bar.
 - 256-bit per-session CSRF token (`X-Devc-CSRF`) + strict `Origin` and
@@ -56,7 +55,7 @@ DESKTOP_APP_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 
 @dataclass(frozen=True)
 class PQSessionSecrets:
-    """256-bit (Grover-resistant 128-bit PQ) ephemeral session secrets."""
+    """256-bit ephemeral session secrets (name retained for compatibility)."""
 
     capability_token: str
     session_secret: str

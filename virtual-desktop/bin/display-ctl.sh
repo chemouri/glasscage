@@ -952,7 +952,8 @@ is_dbus_running() {
 do_start_dbus_keyring() {
   command -v dbus-daemon >/dev/null 2>&1 || return 0
   ensure_dirs
-  local xdg_rt="/tmp/xdg-runtime-$(id -un 2>/dev/null || echo vscode)"
+  local xdg_rt
+  xdg_rt="/tmp/xdg-runtime-$(id -un 2>/dev/null || echo vscode)"
   mkdir -p "$xdg_rt" "$HOME/.local/share/keyrings" 2>/dev/null || true
   chmod 700 "$xdg_rt" "$HOME/.local/share/keyrings" 2>/dev/null || true
   if ! is_dbus_running; then
@@ -1364,7 +1365,8 @@ cmd_screenshot() {
 
   mkdir -p "$CAPTURES_DIR" 2>/dev/null || true
   [ -n "$output" ] || output="$CAPTURES_DIR/display-screenshot-$(date +%Y%m%d-%H%M%S).png"
-  local stage_out="/tmp/display-screenshot-$$-$(basename "$output")"
+  local stage_out
+  stage_out="/tmp/display-screenshot-$$-$(basename "$output")"
   mkdir -p "$(dirname "$output")" 2>/dev/null || true
   if ! ffmpeg -y -f x11grab -video_size "$size" -i "$DISPLAY_NUM" -frames:v 1 "$stage_out" >"$LOG_DIR/display-screenshot.log" 2>&1; then
     rm -f "$stage_out" 2>/dev/null || true
@@ -1463,7 +1465,8 @@ EOF
       mkdir -p "$LOG_DIR" "$CAPTURES_DIR" 2>/dev/null || true
       [ -n "$output" ] || output="$CAPTURES_DIR/display-recording-$(date +%Y%m%d-%H%M%S).mp4"
       mkdir -p "$(dirname "$output")" 2>/dev/null || true
-      local stage_out="/tmp/display-recording-$(basename "$output")"
+      local stage_out
+      stage_out="/tmp/display-recording-$(basename "$output")"
       echo "$output" > "$RECORD_META_FILE"
 
       python3 - "$RECORD_PID_FILE" "$RECORD_LOG_FILE" "$DISPLAY_NUM" "$size" "$fps" "$stage_out" "$output" <<'PY'

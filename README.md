@@ -212,7 +212,7 @@ docs/                     Architecture guides, deep references, and project site
 Glassgate (`INSTALL_SENTINEL=1` by default) sits transparently in front of outbound traffic from the container:
 
 - **TLS decryption**: Outbound TCP passes through the Rust `glassgate` proxy using a local container-trusted root CA (`/usr/local/share/ca-certificates/glassgate-ca.crt`). Traffic is decrypted in-process and inspected via Glassgate's authenticated REST/WebSocket API and built-in decrypted L7 PCAP Session Recorder (no `sslkeylog.log` required).
-- **Per-process allowlist**: Rules live in `/shared/egress.yaml`. Switch between `audit` (log everything) and `enforce` (block unlisted hosts per process) at any time.
+- **Per-process allowlist**: Rules live in `/shared/egress.yaml`. Switch between `audit` (log everything) and `enforce` (block unlisted hosts per listed process) at any time. Note: `default_action` ships as `allow` for unlisted processes; set `default_action: "block"` in `/shared/egress.yaml` if you want unlisted binaries blocked too.
 - **DNS lockdown**: Firewall rules prevent direct UDP port 53 tunneling around the proxy.
 - **Inspection views**: Open the browser UI (`gcage sentinel url`), stream live requests in the terminal (`gcage inspect --stdout`), inspect per-endpoint byte totals (`gcage inspect --stats`), or open Wireshark (`gcage inspect`).
 
@@ -233,7 +233,7 @@ Glasscage separates core container isolation from individual tools so you can ad
 ## Scratchpads & Linked Repositories
 
 - **Scratchpads**: Tools run in separate folders under `/scratchpad/<tool>` (bind-mounted from host `scratchpad/`), so files survive container restarts and rebuilds.
-- **Linked repositories**: Share a host repository into `/links/<name>` with `gcage link add /path/to/repo`. Your host `~/.gitconfig` is mounted read-only for commit attribution; pushing from inside the container is disabled by default.
+- **Linked repositories**: Share a host repository into `/links/<name>` with `gcage link add /path/to/repo` (read-only by default; pass `--rw` for write access). Your host `~/.gitconfig` is mounted read-only for commit attribution, and pushing from inside the container is blocked by default via system git `pushInsteadOf "nopush://"` rules.
 
 ---
 

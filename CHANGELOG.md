@@ -9,6 +9,16 @@ Versioning follows [Semantic Versioning](https://semver.org/); the current relea
 
 - **Updated Glasscage brand logo kit (`assets/`)** with the new cage-and-gate mark (C ring with green gate bar and dot), including light, dark, monochrome, wordmark, favicon, app icon, and raster variants. Wired theme-aware logos into `README.md` (`<picture>`), the Control Panel (`control-panel/assets/` + `/assets/favicon.svg` route), and the landing site demo (`docs/site/panel-demo/`), removing the dark-mode CSS `invert()+hue-rotate()` filter hacks.
 - **Replaced the landing site (`docs/site/`)** with the streamlined version featuring real Control Panel and virtual desktop screenshots, a 3-step "How it works" section, two focused hero CTAs, plain-language copy, explicit Glassgate linking and FAQ entry, canonical/Open Graph/Twitter metadata with `assets/social-preview.png`, theme-aware SVG favicon and Apple touch icon, a Releases footer link, and deferred scripts.
+- **Defaulted linked host repositories (`gcage link add`) to read-only** (`--rw` opts into read-write), and updated `README.md` and `SECURITY.md` to accurately describe read-only overlays, git push blocking, and `default_action: allow`.
+- **Updated `install.sh` and `install.ps1`** to support commit SHA refs and refuse overwriting dirty checkouts or local commits unless `--force` / `-Force` is passed.
+- **Hardened Control Panel capability tokens to be single-use** with an authenticated local mint endpoint (`/__panel/mint-open`) for `gcage panel` reuse and `url` refresh, and stripped internal `admin_token` from `status --json`.
+- **Code hygiene and shell fixes**: split SC2155 `local` declarations and SC2206 array splitting across `cliproxy-ctl.sh`, `desktop-ctl.sh`, `gflow-ctl.sh`, and `display-ctl.sh`; gated legacy `scope_nat_proxy_port_returns()` in `sentinel.sh` on Glassgate `< 0.5.9`; renamed `devcontainer.json` from `Claude Code Sandbox` to `Glasscage Sandbox`; trimmed unnecessary "PQ-256"/"PQ-safe" wording in favor of accurate descriptions; and cleaned unused imports, dead variables, and `zip(..., strict=True)` findings.
+
+### Security
+
+- **Removed bundled maintainer Glassgate root CA (`.devcontainer/sentinel/bin/glassgate-ca.crt`)** from the repository, `Dockerfile`, `post_install.py`, `update-glassgate-bin.sh`, and `gcage` sync fallback. `gcage` now only syncs the user's own host CA when present and prints its SHA-256 fingerprint. Added a PEM certificate check to `scripts/check-repo-hygiene.py`. *(Users who built images from earlier commits should rebuild with `gcage rebuild` after updating.)*
+- **Hardened container-to-host trust boundary**: overlaid `.git/`, `scripts/`, `control-panel/`, `startup.d/`, `virtual-desktop/`, `install.sh`, and `install.ps1` as read-only bind mounts in `.devcontainer/devcontainer.json` and `scripts/link-folder.py`, and removed `chown -R vscode:vscode /workspace` from `.devcontainer/Dockerfile`.
+- **Blocked `git push` by default inside the container image** via system git `url."nopush://".pushInsteadOf` rules for `https://`, `http://`, `ssh://`, and `git@`.
 
 ## [0.7.13] - 2026-12-30
 

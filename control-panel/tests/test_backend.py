@@ -4,7 +4,6 @@ from __future__ import annotations
 import http.client
 import json
 import pathlib
-import ssl
 import subprocess
 import sys
 import tempfile
@@ -88,6 +87,36 @@ class ControlPanelSecurityTests(unittest.TestCase):
         self.assertEqual(st2, 403)
         st3, _, _ = self._req("GET", "/open?token=wrong")
         self.assertEqual(st3, 403)
+
+    def test_capability_token_is_one_time_and_rotates(self) -> None:
+        tok = self.server.secrets.capability_token
+        st1, hdrs1, _ = self._req("GET", f"/open?token={tok}")
+        self.assertEqual(st1, 302)
+        self.assertIn(f"{COOKIE_NAME}=", hdrs1.get("set-cookie", ""))
+        # Replaying the same capability token must be rejected.
+        st2, _, body2 = self._req("GET", f"/open?token={tok}")
+        self.assertEqual(st2, 403)
+        self.assertIn(b"capability_token_consumed", body2)
+        # Mint endpoint rejects missing/wrong admin token.
+        st3, _, _ = self._req("POST", "/__panel/mint-open", body=b"{}")
+        self.assertEqual(st3, 403)
+        st4, _, _ = self._req("POST", "/__panel/mint-open", headers={"X-Devc-Admin": "wrong"}, body=b"{}")
+        self.assertEqual(st4, 403)
+        # Valid admin token rotates and yields a fresh usable one-time URL.
+        st5, _, body5 = self._req(
+            "POST",
+            "/__panel/mint-open",
+            headers={"X-Devc-Admin": self.server.admin_token},
+            body=b"{}",
+        )
+        self.assertEqual(st5, 200)
+        new_url = json.loads(body5.decode())["url"]
+        new_tok = new_url.split("token=", 1)[1]
+        self.assertNotEqual(new_tok, tok)
+        st6, _, _ = self._req("GET", f"/open?token={new_tok}")
+        self.assertEqual(st6, 302)
+        st7, _, _ = self._req("GET", f"/open?token={new_tok}")
+        self.assertEqual(st7, 403)
 
     def test_dns_rebinding_host_rejected(self) -> None:
         cookie = self._auth_cookie()
