@@ -3,7 +3,7 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
-## [Unreleased]
+## [0.9.0] - 2026-12-31
 
 ### Added
 
@@ -15,6 +15,12 @@ Versioning follows [Semantic Versioning](https://semver.org/); the current relea
 - **Refreshed landing-site Control Panel screenshots (`control-panel-tools.png`, `control-panel-vitals.png`) and `1280x640` `docs/site/assets/social-preview.png`** with the new cage-and-gate logo and **Glasstap** (`0.6.0`) branding (replacing stale `0.3.0` / `Glassgate` / old-icon captures), and updated `og:image:width`/`og:image:height` in `docs/site/index.html`.
 - **Trimmed transient package-manager caches in `.devcontainer/Dockerfile`** (`--no-cache` on `uv` installs, `apt-get clean` in Qoder/Chrome layers, and final cleanup of `uv`/`pip`/`npm` build caches while keeping Playwright payloads).
 - **Documented GHCR pull-vs-build, `cosign verify` / `gh attestation verify`, and Dev Container Template/Feature usage in `README.md`**.
+
+### Fixed
+
+- **Fixed Windows Git Bash `--override-config` path conversion** in `scripts/gcage` (`cygpath -w`) for prebuilt GHCR devcontainer launches.
+- **Added Cosign v3 `--bundle` (`SHA256SUMS.sigstore.json`) verification** to `features/src/glasstap/install.sh` and `scripts/update-glasstap-bin.sh` (keeping legacy `.sig`/`.pem` fallback), removed deprecated `cosign attach sbom` from `.github/workflows/image.yml`, and removed disallowed `portsAttributes` from `features/src/glasstap/devcontainer-feature.json`.
+- **Isolated `XDG_STATE_HOME` in `scripts/tests/test_installer_and_cli.py`** so host self-integrity manifests never interfere with hermetic unit tests.
 
 ## [0.8.1] - 2026-12-31
 
