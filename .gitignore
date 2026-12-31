@@ -49,6 +49,7 @@ shared/dissector_rules.json
 .claude/
 *.local
 *.local.env
+*.local.md
 AGENTS.local.md
 CLAUDE.local.md
 pi-session-*.html
@@ -57,6 +58,7 @@ __pycache__/
 *.pyc
 
 docs/qa/
+docs/tasks/
 qa-report/
 tmp/
 
