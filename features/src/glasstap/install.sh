@@ -34,10 +34,19 @@ esac
 
 TAG="$VERSION"
 if [[ "$TAG" == "latest" || -z "$TAG" ]]; then
-  TAG="$(curl -fsSL "https://api.github.com/repos/${REPO_SLUG}/releases/latest" \
+  # Prefer the non-rate-limited releases/latest redirect before api.github.com.
+  latest_url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${REPO_SLUG}/releases/latest" 2>/dev/null || true)"
+  if [[ "$latest_url" == */releases/tag/* ]]; then
+    TAG="${latest_url##*/releases/tag/}"
+    TAG="${TAG%%\?*}"
+    TAG="${TAG%%#*}"
+  fi
+fi
+if [[ "$TAG" == "latest" || -z "$TAG" ]]; then
+  TAG="$(curl -fsSL "https://api.github.com/repos/${REPO_SLUG}/releases/latest" 2>/dev/null \
     | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
 fi
-if [[ -z "$TAG" ]]; then
+if [[ -z "$TAG" || "$TAG" == "latest" ]]; then
   echo "Error: could not resolve Glasstap release tag from ${REPO_SLUG}" >&2
   exit 1
 fi
