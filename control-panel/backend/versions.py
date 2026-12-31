@@ -80,7 +80,7 @@ def panel_version(root):
 # File metadata is preferred for desktop apps (never run --version on Electron).
 PROBE = r'''
 import json,pathlib,re,subprocess,concurrent.futures
-commands={'claude':['claude','--version'],'multica':['multica','--version'],'agy':['agy','--version'],'devin':['devin','--version'],'kimi':['kimi','--version'],'grok':['grok','--version'],'kiro':['kiro-cli','--version'],'vibe':['vibe','--version'],'cursor':['cursor-agent','--version'],'qoder-cli':['qodercli','--version'],'strix':['strix','--version'],'decepticon':['decepticon','--version'],'rea':['rea','--version'],'sentinel':['glassgate','--no-banner','version']}
+commands={'claude':['claude','--version'],'multica':['multica','--version'],'agy':['agy','--version'],'devin':['devin','--version'],'kimi':['kimi','--version'],'grok':['grok','--version'],'kiro':['kiro-cli','--version'],'vibe':['vibe','--version'],'cursor':['cursor-agent','--version'],'qoder-cli':['qodercli','--version'],'strix':['strix','--version'],'decepticon':['decepticon','--version'],'rea':['rea','--version'],'sentinel':['glasstap','--no-banner','version']}
 def probe(item):
  name,cmd=item
  try:

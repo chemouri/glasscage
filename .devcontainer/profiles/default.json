@@ -1,6 +1,6 @@
 {
   "label": "Default",
-  "summary": "Daily workspace: gateways, CLIs, desktop apps and Glassgate.",
+  "summary": "Daily workspace: gateways, CLIs, desktop apps and Glasstap.",
   "include": "*",
   "exclude": [
     "strix",

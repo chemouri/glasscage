@@ -40,13 +40,13 @@ Non-interactive invocations (`glasscage` without a TTY, or `DEVC_NO_PANEL=1 glas
 
 ## Layout & Capabilities
 
-- **Overview**: Container status, quick-launch links (Virtual Desktop `:7900`, Glassgate `:8090` with on-demand auth token URL, AI gateways), live CPU/RAM/Disk KPIs, and one-click lifecycle actions.
-- **Services & Desktop**: Control Virtual Display (`:99` / noVNC `:7900`), Desktop Apps (OpenWork, Trae IDE with CDP readiness), AI Gateways (CLIProxyAPI, OmniRoute, AIStudio2API, Gemini-Web2API), Glassgate (`sentinel`), and RiseupVPN (country switching, killswitch, IP check).
+- **Overview**: Container status, quick-launch links (Virtual Desktop `:7900`, Glasstap `:8090` with on-demand auth token URL, AI gateways), live CPU/RAM/Disk KPIs, and one-click lifecycle actions.
+- **Services & Desktop**: Control Virtual Display (`:99` / noVNC `:7900`), Desktop Apps (OpenWork, Trae IDE with CDP readiness), AI Gateways (CLIProxyAPI, OmniRoute, AIStudio2API, Gemini-Web2API), Glasstap (`sentinel`), and RiseupVPN (country switching, killswitch, IP check).
 - **Vitals & Processes**: Live 60-sample SVG sparklines for CPU & RAM, per-mount disk usage (`/` and `/scratchpad`), and top running processes inside the container.
 - **Tools & Profiles**: Switch `lean / default / full / security` profiles, toggle `.devcontainer/tools.env` switches, and spot live drift between `tools.env` and the built image.
 - **Network & Storage**: Egress whitelist mode (`enforce`/`audit`), live domain policy tester, linked folders (`links/registry.json`), published `appPort`s, and dynamic port forwards.
 - **Safe Wizards**: Copy-ready command templates for Wireshark/inspect, CLI logins, host-port forwarding, interactive shell, and safe teardown.
-- **Integrations**: Interactive Skill Prompt Builder (`tool-integration`, `sentinel-network-monitor`, `host-webapp-access`, `glassgate`) so you can copy tailored prompts straight into Claude Code, OpenCode, or Antigravity.
+- **Integrations**: Interactive Skill Prompt Builder (`tool-integration`, `sentinel-network-monitor`, `host-webapp-access`, `glasstap`) so you can copy tailored prompts straight into Claude Code, OpenCode, or Antigravity.
 - **Calm Ergonomics**: Dark & warm light themes, `S / M / L / XL` text scaling, shimmer loading skeletons, single-column focus per tab, keyboard shortcuts (`1`-`7`, `r`, `j`, `Esc`), and an async live SSE Activity Log Drawer.
 
 ## Structure

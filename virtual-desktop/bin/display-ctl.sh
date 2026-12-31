@@ -1270,7 +1270,7 @@ cmd_mcp() {
 Usage: display-ctl.sh mcp [--host ADDR] [--cdp <app>] [--json]
 
 Print a ready-to-paste `.mcp.json` snippet for the Streamable HTTP MCP server
-on `/mcp` (same pattern as Glassgate's `ggate token mcp`), or with `--cdp <app>`
+on `/mcp` (same pattern as Glasstap's `gtap token mcp`), or with `--cdp <app>`
 print the authenticated host CDP endpoint (`/cdp/<app>`).
 EOF
         return 0

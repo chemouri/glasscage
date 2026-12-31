@@ -11,7 +11,7 @@ before touching the running container or host port relays.
 3. **Switch**: stop—but retain—the old container. Take cold tar snapshots of
    its named volumes, then release the relays and start the candidate.
 4. **Readiness**: wait for enabled tool binaries, desktop/noVNC, gateway
-   listeners, Glassgate, and autostarted desktop CDP endpoints. Require two
+   listeners, Glasstap, and autostarted desktop CDP endpoints. Require two
    passing samples. `GCAGE_REBUILD_TIMEOUT=180` controls the readiness budget.
 5. **Commit or rollback**: remove the old container only after readiness and
    relay restoration succeed. On candidate failure, remove it, restore the

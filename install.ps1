@@ -44,56 +44,62 @@ if (-not $isSha) {
 }
 
 function Test-CheckoutSafeToUpdate([string]$RepoDir, [string]$TargetRef, [string]$FetchSha, [bool]$TargetIsSha, [bool]$TargetIsTag, [string]$OldOriginSha = "") {
-    $isShallow = (git -C $RepoDir rev-parse --is-shallow-repository 2>$null)
-    $curBranch = (git -C $RepoDir symbolic-ref --short -q HEAD 2>$null)
-    if ($LASTEXITCODE -ne 0) { $curBranch = "" }
-    $headSha = (git -C $RepoDir rev-parse --verify -q HEAD 2>$null)
-    if ($LASTEXITCODE -ne 0) { $headSha = "" }
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $isShallow = ((git -C $RepoDir rev-parse --is-shallow-repository 2>$null) | Out-String).Trim()
+        $curBranch = ((git -C $RepoDir symbolic-ref --short -q HEAD 2>$null) | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0) { $curBranch = "" }
+        $headSha = ((git -C $RepoDir rev-parse --verify -q HEAD 2>$null) | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0) { $headSha = "" }
 
-    if (-not $TargetIsSha -and -not $TargetIsTag) {
-        git -C $RepoDir show-ref --verify --quiet "refs/heads/$TargetRef" 2>$null
-        if ($LASTEXITCODE -eq 0) {
-            $branchSha = (git -C $RepoDir rev-parse "refs/heads/$TargetRef" 2>$null)
-            git -C $RepoDir merge-base --is-ancestor $branchSha $FetchSha 2>$null
-            $isAnc = ($LASTEXITCODE -eq 0)
-            if ($branchSha -ne $FetchSha -and -not $isAnc) {
-                if ($isShallow -ne "true" -or $branchSha -ne $OldOriginSha) {
-                    $ahead = (git -C $RepoDir rev-list --count "$FetchSha..refs/heads/$TargetRef" 2>$null)
-                    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($ahead)) { $ahead = "1" }
-                    throw "$RepoDir branch '$TargetRef' has $ahead local commit(s) not on origin/$TargetRef. Re-run with -Force to discard."
+        if (-not $TargetIsSha -and -not $TargetIsTag) {
+            git -C $RepoDir show-ref --verify --quiet "refs/heads/$TargetRef" 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                $branchSha = ((git -C $RepoDir rev-parse "refs/heads/$TargetRef" 2>$null) | Out-String).Trim()
+                git -C $RepoDir merge-base --is-ancestor $branchSha $FetchSha 2>$null
+                $isAnc = ($LASTEXITCODE -eq 0)
+                if ($branchSha -ne $FetchSha -and -not $isAnc) {
+                    if ($isShallow -ne "true" -or $branchSha -ne $OldOriginSha) {
+                        $ahead = ((git -C $RepoDir rev-list --count "$FetchSha..refs/heads/$TargetRef" 2>$null) | Out-String).Trim()
+                        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($ahead)) { $ahead = "1" }
+                        throw "$RepoDir branch '$TargetRef' has $ahead local commit(s) not on origin/$TargetRef. Re-run with -Force to discard."
+                    }
                 }
             }
         }
-    }
 
-    if (-not $headSha) { return }
-    git -C $RepoDir merge-base --is-ancestor $headSha $FetchSha 2>$null
-    if ($headSha -eq $FetchSha -or $LASTEXITCODE -eq 0) { return }
+        if (-not $headSha) { return }
+        git -C $RepoDir merge-base --is-ancestor $headSha $FetchSha 2>$null
+        if ($headSha -eq $FetchSha -or $LASTEXITCODE -eq 0) { return }
 
-    if ($curBranch) {
-        if (-not $TargetIsSha -and -not $TargetIsTag -and $curBranch -eq $TargetRef) { return }
-        $upstreamRef = (git -C $RepoDir rev-parse --verify -q "@{u}" 2>$null)
-        if ($LASTEXITCODE -ne 0 -or -not $upstreamRef) {
-            $upstreamRef = (git -C $RepoDir rev-parse --verify -q "refs/remotes/origin/$curBranch" 2>$null)
-            if ($LASTEXITCODE -ne 0) { $upstreamRef = "" }
-        }
-        if ($upstreamRef) {
-            $upSha = (git -C $RepoDir rev-parse --verify -q $upstreamRef 2>$null)
-            git -C $RepoDir merge-base --is-ancestor $headSha $upSha 2>$null
-            $onUp = ($LASTEXITCODE -eq 0)
-            if ($headSha -ne $upSha -and -not $onUp) {
-                throw "$RepoDir branch '$curBranch' has local commit(s) not on its upstream. Re-run with -Force to discard."
+        if ($curBranch) {
+            if (-not $TargetIsSha -and -not $TargetIsTag -and $curBranch -eq $TargetRef) { return }
+            $upstreamRef = ((git -C $RepoDir rev-parse --verify -q "@{u}" 2>$null) | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or -not $upstreamRef) {
+                $upstreamRef = ((git -C $RepoDir rev-parse --verify -q "refs/remotes/origin/$curBranch" 2>$null) | Out-String).Trim()
+                if ($LASTEXITCODE -ne 0) { $upstreamRef = "" }
+            }
+            if ($upstreamRef) {
+                $upSha = ((git -C $RepoDir rev-parse --verify -q $upstreamRef 2>$null) | Out-String).Trim()
+                git -C $RepoDir merge-base --is-ancestor $headSha $upSha 2>$null
+                $onUp = ($LASTEXITCODE -eq 0)
+                if ($headSha -ne $upSha -and -not $onUp) {
+                    throw "$RepoDir branch '$curBranch' has local commit(s) not on its upstream. Re-run with -Force to discard."
+                }
+            } else {
+                throw "$RepoDir is on local branch '$curBranch' with local commit(s) and no matching upstream. Re-run with -Force to discard."
             }
         } else {
-            throw "$RepoDir is on local branch '$curBranch' with local commit(s) and no matching upstream. Re-run with -Force to discard."
+            $tagsAtHead = @(git -C $RepoDir tag --points-at HEAD 2>$null | Where-Object { $_ })
+            if ($tagsAtHead.Count -gt 0) { return }
+            $remoteRefs = @(git -C $RepoDir for-each-ref --format="%(objectname)" refs/remotes/origin 2>$null)
+            if ($remoteRefs -contains $headSha) { return }
+            $shortSha = $headSha.Substring(0, [Math]::Min(7, $headSha.Length))
+            throw "$RepoDir is at detached HEAD ($shortSha) with local commit(s). Re-run with -Force to discard."
         }
-    } else {
-        $tagsAtHead = @(git -C $RepoDir tag --points-at HEAD 2>$null | Where-Object { $_ })
-        if ($tagsAtHead.Count -gt 0) { return }
-        $remoteRefs = @(git -C $RepoDir for-each-ref --format="%(objectname)" refs/remotes/origin 2>$null)
-        if ($remoteRefs -contains $headSha) { return }
-        $shortSha = $headSha.Substring(0, [Math]::Min(7, $headSha.Length))
-        throw "$RepoDir is at detached HEAD ($shortSha) with local commit(s). Re-run with -Force to discard."
+    } finally {
+        $ErrorActionPreference = $prevEap
     }
 }
 

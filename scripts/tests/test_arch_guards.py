@@ -210,7 +210,9 @@ class LinkFolderBehaviorTest(unittest.TestCase):
 
 class RepoHygieneGuardTest(unittest.TestCase):
     def test_rejects_cert_extensions_and_private_keys(self) -> None:
+        import contextlib
         import importlib.util
+        import io
         import tempfile
         from pathlib import Path
         from unittest import mock
@@ -224,12 +226,19 @@ class RepoHygieneGuardTest(unittest.TestCase):
             fake_root = Path(tmp)
             (fake_root / "leak.pem").write_text("not empty", encoding="utf-8")
             (fake_root / "key.txt").write_text("-----BEGIN " + "OPENSSH PRIVATE KEY-----\nabc\n", encoding="utf-8")
+            (fake_root / "cert.txt").write_text("-----BEGIN " + "CERTIFICATE-----\n" + ("A" * 64) + "\n", encoding="utf-8")
+            stderr = io.StringIO()
             with (
                 mock.patch.object(mod, "ROOT", fake_root),
-                mock.patch.object(mod, "git_tracked_files", return_value=["leak.pem", "key.txt"]),
+                mock.patch.object(mod, "git_tracked_files", return_value=["leak.pem", "key.txt", "cert.txt"]),
+                contextlib.redirect_stderr(stderr),
             ):
                 rc = mod.main()
-                self.assertEqual(rc, 1)
+            self.assertEqual(rc, 1)
+            err = stderr.getvalue()
+            self.assertIn("leak.pem", err)
+            self.assertIn("PEM private key block: key.txt", err)
+            self.assertIn("PEM certificate block (do not commit root CAs): cert.txt", err)
 
 if __name__ == "__main__":
     unittest.main()
@@ -427,13 +436,18 @@ class RepositoryRuleGuardTests(unittest.TestCase):
     def test_no_bundled_glassgate_ca_and_hygiene_blocks_pem_certs(self):
         self.assertFalse(
             (ROOT / ".devcontainer/sentinel/bin/glassgate-ca.crt").exists(),
-            "Bundled maintainer Glassgate root CA must never be shipped in the repo (C-1)",
+            "Bundled maintainer Glassgate/Glasstap root CA must never be shipped in the repo (C-1)",
+        )
+        self.assertFalse(
+            (ROOT / ".devcontainer/sentinel/bin/glasstap-ca.crt").exists(),
+            "Bundled maintainer Glasstap root CA must never be shipped in the repo (C-1)",
         )
         dockerfile = (ROOT / ".devcontainer/Dockerfile").read_text(encoding="utf-8")
         self.assertNotIn("glassgate-ca.crt", dockerfile)
+        self.assertNotIn("glasstap-ca.crt", dockerfile)
         post_install = (ROOT / ".devcontainer/post_install.py").read_text(encoding="utf-8")
         self.assertNotIn("_ensure_bundled_host_ca_trusted", post_install)
-        updater = (ROOT / "scripts/update-glassgate-bin.sh").read_text(encoding="utf-8")
+        updater = (ROOT / "scripts/update-glasstap-bin.sh").read_text(encoding="utf-8")
         self.assertNotIn("bundle_host_ca", updater)
         gcage = (ROOT / "scripts/gcage").read_text(encoding="utf-8")
         self.assertNotIn("bundled_ca=", gcage)
@@ -492,6 +506,10 @@ class RepositoryRuleGuardTests(unittest.TestCase):
             src = (ROOT / ctl).read_text(encoding="utf-8")
             self.assertNotRegex(src, r"curl\s+[^\n]*\|\s*(bash|sh)\b", f"Unpinned curl|bash in {ctl}")
             self.assertIn("verified-install.sh", src)
+        for release_ctl in ("scripts/cliproxy-ctl.sh", "scripts/aistudio2api-ctl.sh", "scripts/geminiweb-ctl.sh", "scripts/rea-ctl.sh"):
+            rsrc = (ROOT / release_ctl).read_text(encoding="utf-8")
+            self.assertIn("sha256sum -c", rsrc, f"Missing sha256 verification in {release_ctl}")
+            self.assertIn("refusing unverified download", rsrc, f"Missing fail-closed digest check in {release_ctl}")
 
     def test_secrets_dir_not_mounted_into_container(self):
         import importlib.util
@@ -514,8 +532,8 @@ class RepositoryRuleGuardTests(unittest.TestCase):
         self.assertNotIn("--ui-bind 0.0.0.0", sentinel)
         self.assertIn("resolve_ui_bind", sentinel)
         self.assertIn("apply_ui_ingress_guard", sentinel)
-        self.assertIn("GLASSGATE_UI", sentinel)
-        self.assertIn("/run/glassgate-ui.bind", sentinel)
+        self.assertIn("GLASSTAP_UI", sentinel)
+        self.assertIn("/run/glasstap-ui.bind", sentinel)
         sec = (ROOT / "scripts/security-runtime.py").read_text(encoding="utf-8")
         self.assertNotIn("--ui-bind 0.0.0.0", sec)
         self.assertIn("sec_ui_guard", sec)
@@ -530,10 +548,54 @@ class RepositoryRuleGuardTests(unittest.TestCase):
         self.assertIn("schedule:", ci)
 
     def test_dockerfile_git_push_block_uses_add(self):
+        import os
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
         dockerfile = (ROOT / ".devcontainer/Dockerfile").read_text(encoding="utf-8")
-        for scheme in ("https://", "http://", "ssh://", "git@"):
+        schemes = ("https://", "http://", "ssh://", "git+ssh://", "git://", "git@")
+        for scheme in schemes:
             expected = f'git config --system --add url."nopush://".pushInsteadOf "{scheme}"'
             self.assertIn(expected, dockerfile, f"Missing --add for pushInsteadOf {scheme} in Dockerfile")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            cfg = p / "system.gitconfig"
+            cfg.write_text("", encoding="utf-8")
+            repo = p / "repo"
+            repo.mkdir()
+            env = {
+                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                "HOME": str(p),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": str(cfg),
+            }
+            for scheme in schemes:
+                subprocess.run(
+                    ["git", "config", "--global", "--add", "url.nopush://.pushInsteadOf", scheme],
+                    env=env,
+                    check=True,
+                )
+            subprocess.run(["git", "init", "-q", str(repo)], env=env, check=True)
+            subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", "https://example.com/a/b.git"], env=env, check=True)
+            for sample in (
+                "https://github.com/org/repo.git",
+                "http://example.com/org/repo.git",
+                "ssh://git@github.com/org/repo.git",
+                "git+ssh://git@github.com/org/repo.git",
+                "git://github.com/org/repo.git",
+                "git@github.com:org/repo.git",
+            ):
+                subprocess.run(["git", "-C", str(repo), "remote", "set-url", "origin", sample], env=env, check=True)
+                out = subprocess.run(
+                    ["git", "-C", str(repo), "remote", "get-url", "--push", "origin"],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip()
+                self.assertTrue(out.startswith("nopush://"), f"{sample} resolved push URL to {out!r}")
 
     def test_sentinel_uses_src_dir_and_default_route_bind(self):
         src = (ROOT / ".devcontainer/sentinel/sentinel.sh").read_text(encoding="utf-8")

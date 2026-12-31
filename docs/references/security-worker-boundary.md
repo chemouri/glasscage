@@ -9,14 +9,14 @@ will be added to the general Glasscage devcontainer.
 See [security tool release-source study](security-tool-study.md) for Strix v1.8.1
 and Decepticon v2.2.2, exact source commits, API/Compose evidence, and deployment
 recommendation. Dedicated disposable VM first; sibling-worker admission requires
-an adapter and live Glassgate fail-closed tests. Neither is provisioned yet.
+an adapter and live Glasstap fail-closed tests. Neither is provisioned yet.
 
 ## Managed isolated runtime
 
 Strix now has an operator-owned offline VM plugin: see
 [security-tool plugins](security-tool-plugins.md). This is separate from installing
 its CLI in the general sandbox. Provision, status, start/stop, version/help and
-dispose are available; scans remain blocked pending the external Glassgate
+dispose are available; scans remain blocked pending the external Glasstap
 network boundary and guest worker-runtime tests.
 
 ## Required study before implementation
@@ -39,7 +39,7 @@ entire tool in a dedicated disposable VM with its own runtime.
 - Workers are disposable siblings on a **dedicated internal network per run**,
   or within a disposable VM when stronger isolation is required. No host network,
   privileged containers, Docker socket, broad host binds, or unrelated targets.
-- A dedicated pinned **Glassgate** router is the only outbound route. Agent,
+- A dedicated pinned **Glasstap** router is the only outbound route. Agent,
   model relay and worker traffic must all pass through it; monitoring only the
   main devcontainer would miss sibling traffic. No implicit Docker default bridge
   path, direct DNS, QUIC, IPv6 or alternative route around the router.
@@ -57,12 +57,12 @@ entire tool in a dedicated disposable VM with its own runtime.
 
 ## Mandatory acceptance tests
 
-1. Allowed local test-target/model requests succeed and appear in Glassgate.
+1. Allowed local test-target/model requests succeed and appear in Glasstap.
 2. Forbidden domains and synthetic request/response canaries are blocked, with
    attribution linking flow, worker and run. Never use real stolen credentials.
 3. Direct IP, custom DNS, alternate ports, QUIC, IPv6 and cross-run network access
    cannot escape the boundary. Inspect container routes and firewall behavior.
-4. Stop/kill Glassgate: outbound worker traffic fails closed. Stopping workers
+4. Stop/kill Glasstap: outbound worker traffic fails closed. Stopping workers
    cancels work; cancellation removes only owned resources.
 5. Agent prompts cannot request host mounts, privileged mode, socket access,
    arbitrary images, network reconfiguration or unapproved targets.

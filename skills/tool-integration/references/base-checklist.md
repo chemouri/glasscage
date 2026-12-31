@@ -46,7 +46,7 @@ shape's module; nothing here is optional because a tool is small.
    `services:` with `name`, `enabled`, `description`, `match.processes`
    (`/proc/<pid>/comm` values) and `source_ports`, `allowed_domains`, and
    explicit `blocked_domains` (telemetry, third-party captcha solvers, extra
-   cloud-drive scopes). Glassgate matches process comm, not script path.
+   cloud-drive scopes). Glasstap matches process comm, not script path.
 7. **CLI surface** — `cmd_<tool>()` in `scripts/gcage`, `DEVC_COMMANDS`,
    `cmd_complete`, `case` entry, `cmd_down` backup, `cmd_upgrade` (guarded by
    `tool_enabled`), and help block. For tools serving a host port, add

@@ -21,7 +21,7 @@ To protect your main workspace:
   - `gcage strix scan --target <target>`
   - `gcage decepticon scan --target <target>`
   - Or click **Scan** in the Control Panel (**Services & Desktop** -> **Security Sandbox Router & Isolated Tools**).
-- **Network Isolation**: Scans run in dedicated CLI containers (`gcage-sec-strix`, `gcage-sec-decepticon`) attached to the `--internal` bridge `gcage-sec-net` (`10.234.0.0/24`) and route through `gcage-sec-router` (Glassgate v0.5.9). Outbound traffic is fail-closed.
+- **Network Isolation**: Scans run in dedicated CLI containers (`gcage-sec-strix`, `gcage-sec-decepticon`) attached to the `--internal` bridge `gcage-sec-net` (`10.234.0.0/24`) and route through `gcage-sec-router` (Glasstap v0.6.0). Outbound traffic is fail-closed.
 
 Only run these tools against systems you own or have written authorization
 to test.
@@ -82,11 +82,11 @@ model endpoint must be allowlisted (`gcage security-tool router allow <host>`).
 works for gateways that have no hostname, such as OmniRoute on the Docker
 bridge. Two router changes make that possible, and both are applied for you:
 
-- Glassgate's `block_direct_ip` mitigation is switched off. It rejects every IP
+- Glasstap's `block_direct_ip` mitigation is switched off. It rejects every IP
   literal, even allowlisted ones. With `default_action: block` (refused
   otherwise), IPs that are not in `allowed_domains` remain blocked.
 - Private IPs (`10/8`, `172.16/12`, `192.168/16`) are redirected into the proxy
-  through the `gcage_ipallow` nftables table, because Glassgate's own rules let
+  through the `gcage_ipallow` nftables table, because Glasstap's own rules let
   private ranges bypass it and the router's forward-drop then discards them.
   The table is rebuilt from the live allowlist on every `allow` and router start.
 
@@ -96,7 +96,7 @@ and set `block_direct_ip: true` again.
 
 ### Raw TCP (SSH, SMTP, databases) through the router
 
-Since Glassgate v0.5.6 every connection the router passes through untouched
+Since Glassgate/Glasstap v0.5.6 every connection the router passes through untouched
 (server-speaks-first protocols, non-HTTP bytes, `ignore_hosts` and
 auto-passthrough TLS) is checked against the egress policy first. TLS is matched
 on its SNI; raw TCP carries no hostname, so it is matched on the destination IP
@@ -121,7 +121,7 @@ Local CLI and MCP server (~288 tools) for reverse engineering binaries,
 Electron/JS apps, APKs, WASM, and firmware. **Opt-in** (`INSTALL_REA=0` by
 default, enabled by `gcage profile security` and excluded from `default`).
 Unlike the operator-container tools above, REA runs inside the devcontainer
-under a fail-closed Glassgate egress rule (`rea` + `Hopper`).
+under a fail-closed Glasstap egress rule (`rea` + `Hopper`).
 Full guide: [rea.md](rea.md).
 
 ```bash

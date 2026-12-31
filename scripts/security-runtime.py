@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Operator-owned security-tool environments (Docker + Glassgate router).
+"""Operator-owned security-tool environments (Docker + Glasstap router).
 
 Topology:
   - Isolated internal Docker network `gcage-sec-net` (10.234.0.0/24, --internal,
     zero host NAT and zero direct internet route).
   - `gcage-sec-router` attached to `gcage-sec-net` (10.234.0.2) and `bridge`.
-    Runs Glassgate v0.5.9 in transparent container-interception mode with
+    Runs Glasstap in transparent container-interception mode with
     nftables prerouting + dnsmasq on 10.234.0.2:53 + DROP on raw FORWARD.
     Publishes its Glassgate Web UI on host loopback 127.0.0.1:8092 (default).
   - Dedicated CLI containers (`gcage-sec-strix`, `gcage-sec-decepticon`) run
@@ -82,6 +82,7 @@ transparent_port: 8443
 transparent_all_ports: true
 logging_mode: full
 auto_passthrough_on_tls_error: false
+tls_fail_threshold: 0
 """
 
 
@@ -431,15 +432,17 @@ class RouterManager:
             return
 
         arch = 'arm64' if platform.machine() in ('aarch64', 'arm64') else 'amd64'
-        glassgate = self.workspace / f'.devcontainer/sentinel/bin/glassgate-linux-{arch}'
-        if not glassgate.exists():
-            raise RuntimeError(f'Glassgate binary missing at {glassgate}')
+        glasstap = self.workspace / f'.devcontainer/sentinel/bin/glasstap-linux-{arch}'
+        if not glasstap.exists():
+            glasstap = self.workspace / f'.devcontainer/sentinel/bin/glassgate-linux-{arch}'
+        if not glasstap.exists():
+            raise RuntimeError(f'Glasstap binary missing at {glasstap}')
 
         pid_file = self.root / 'cache/daemon.pid'
         if pid_file.exists():
             pid_file.unlink(missing_ok=True)
 
-        print(f'[security-router] Provisioning {ROUTER_NAME} (Glassgate on {SEC_NETWORK} {ROUTER_IP}, UI 127.0.0.1:{ROUTER_UI_PORT})...', flush=True)
+        print(f'[security-router] Provisioning {ROUTER_NAME} (Glasstap on {SEC_NETWORK} {ROUTER_IP}, UI 127.0.0.1:{ROUTER_UI_PORT})...', flush=True)
         startup = (
             'set -e; '
             'if ! command -v nft >/dev/null 2>&1 || ! command -v dnsmasq >/dev/null 2>&1 || ! command -v socat >/dev/null 2>&1; then '
@@ -452,7 +455,7 @@ class RouterManager:
             'UI_BIND=$(ip -o -4 addr show scope global | awk \'$4 !~ /^10\\.234\\.0\\./ && $4 !~ /^127\\./ {split($4,a,"/"); print a[1]; exit}\'); '
             '[ -n "$UI_BIND" ] || UI_BIND=127.0.0.1; '
             'rm -f /gateway/cache/daemon.pid; '
-            'exec /glassgate --no-banner start --config /gateway/config.yaml '
+            'exec /glasstap --no-banner start --config /gateway/config.yaml '
             '--transparent --containers --all-ports --strict-ports --ui-bind "$UI_BIND" --ui-port 8090'
         )
         _run([
@@ -461,8 +464,12 @@ class RouterManager:
             '--sysctl', 'net.ipv4.ip_forward=1',
             '--restart', 'unless-stopped',
             '-p', f'127.0.0.1:{ROUTER_UI_PORT}:8090',
-            '-v', f'{glassgate}:/glassgate:ro',
+            '-v', f'{glasstap}:/glasstap:ro',
             '-v', f'{self.root}:/gateway',
+            '-e', 'GLASSTAP_CONTAINER=1',
+            '-e', 'GLASSTAP_CONFIG_DIR=/gateway/config',
+            '-e', 'GLASSTAP_CACHE_DIR=/gateway/cache',
+            '-e', 'GLASSTAP_POLICY_FILE=/gateway/egress.yaml',
             '-e', 'GLASSGATE_CONTAINER=1',
             '-e', 'GLASSGATE_CONFIG_DIR=/gateway/config',
             '-e', 'GLASSGATE_CACHE_DIR=/gateway/cache',
@@ -484,20 +491,23 @@ class RouterManager:
                     )
                     with urllib.request.urlopen(req, timeout=2) as resp:
                         if resp.status == 200:
-                            # Enforce fail-closed raw FORWARD drop so nothing bypasses Glassgate
-                            _run(['docker', 'exec', ROUTER_NAME, 'nft', 'add', 'chain', 'inet', 'glassgate',
-                                  'sec_forward_drop', '{ type filter hook forward priority 10; policy drop; }'], check=False)
-                            # Restrict Glassgate UI (:8090) to loopback, router bridge IP, and bridge gateway
+                            # Enforce fail-closed raw FORWARD drop and UI ingress guard on whichever nftables table is active (glasstap or legacy glassgate)
                             _run(['docker', 'exec', ROUTER_NAME, 'sh', '-c',
+                                  'set -e; '
+                                  'TBL=$(nft list tables | awk \'/inet (glasstap|glassgate)/{print $3; exit}\'); '
+                                  'if [ -z "$TBL" ]; then echo "missing glasstap/glassgate nft table" >&2; exit 1; fi; '
+                                  'nft list chain inet "$TBL" sec_forward_drop >/dev/null 2>&1 || '
+                                  'nft add chain inet "$TBL" sec_forward_drop "{ type filter hook forward priority 10; policy drop; }"; '
                                   'UI_BIND=$(ip -o -4 addr show scope global | awk \'$4 !~ /^10\\.234\\.0\\./ && $4 !~ /^127\\./ {split($4,a,"/"); print a[1]; exit}\'); '
                                   'GW_IP=$(ip -4 route show default | awk \'{for(i=1;i<=NF;i++) if($i=="via"){print $(i+1); exit}}\'); '
-                                  'nft add chain inet glassgate sec_ui_guard "{ type filter hook input priority -10; policy accept; }" 2>/dev/null || true; '
-                                  'nft flush chain inet glassgate sec_ui_guard 2>/dev/null || true; '
-                                  'nft add rule inet glassgate sec_ui_guard iifname "lo" tcp dport 8090 accept 2>/dev/null || true; '
-                                  'nft add rule inet glassgate sec_ui_guard ct state established,related tcp dport 8090 accept 2>/dev/null || true; '
-                                  '[ -n "$UI_BIND" ] && nft add rule inet glassgate sec_ui_guard ip saddr "$UI_BIND" tcp dport 8090 accept 2>/dev/null || true; '
-                                  '[ -n "$GW_IP" ] && nft add rule inet glassgate sec_ui_guard ip saddr "$GW_IP" tcp dport 8090 accept 2>/dev/null || true; '
-                                  'nft add rule inet glassgate sec_ui_guard tcp dport 8090 drop 2>/dev/null || true'], check=False)
+                                  'nft list chain inet "$TBL" sec_ui_guard >/dev/null 2>&1 || '
+                                  'nft add chain inet "$TBL" sec_ui_guard "{ type filter hook input priority -10; policy accept; }"; '
+                                  'nft flush chain inet "$TBL" sec_ui_guard; '
+                                  'nft add rule inet "$TBL" sec_ui_guard iifname "lo" tcp dport 8090 accept; '
+                                  'nft add rule inet "$TBL" sec_ui_guard ct state established,related tcp dport 8090 accept; '
+                                  '[ -z "$UI_BIND" ] || nft add rule inet "$TBL" sec_ui_guard ip saddr "$UI_BIND" tcp dport 8090 accept; '
+                                  '[ -z "$GW_IP" ] || nft add rule inet "$TBL" sec_ui_guard ip saddr "$GW_IP" tcp dport 8090 accept; '
+                                  'nft add rule inet "$TBL" sec_ui_guard tcp dport 8090 drop'], check=True)
                             try:
                                 self.sync_ip_redirects()
                             except RuntimeError as exc:

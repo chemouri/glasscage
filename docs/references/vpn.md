@@ -102,13 +102,13 @@ tunnel dies. That is the "certs and configs auto-update from their server" part.
 Worth being explicit, because the sandbox's whole premise is full visibility:
 
 ```
-app (vscode) --REDIRECT--> glassgate (root, decrypts) --default route--> tun0 --> Riseup
+app (vscode) --REDIRECT--> glasstap (root, decrypts) --default route--> tun0 --> Riseup
 openvpn (root, UDP/1194) --------------------------------------------------> direct
 ```
 
-The `GLASSGATE` nat chain matches `-p tcp` and `RETURN`s on `mark match 0x1337`
-(Glassgate's own outbound `SO_MARK`). The tunnel is UDP, so it never enters the
-TCP redirect chain, while Glassgate's own upstream connections follow the
+The `GLASSTAP` nat chain matches `-p tcp` and `RETURN`s on `mark match 0x1337`
+(Glasstap's own outbound `SO_MARK`). The tunnel is UDP, so it never enters the
+TCP redirect chain, while Glasstap's own upstream connections follow the
 default route into the tunnel. **The VPN changes the exit IP; every prompt and
 reply is still visible in `gcage inspect`.**
 
@@ -137,7 +137,7 @@ reply is still visible in `gcage inspect`.**
 
 `gcage vpn killswitch on` adds a `VPNKILL` OUTPUT chain permitting loopback,
 `tun+`, the docker bridge and UDP/1194 to the gateways of the location you are
-connected to, rejecting the rest — separate from Glassgate, never touching it.
+connected to, rejecting the rest — separate from Glasstap, never touching it.
 The bridge stays open deliberately, or the published ports and every
 `gcage forward` relay would die with the tunnel. `VPNKILL6` mirrors it on IPv6,
 but only when the container has a global v6 address or a v6 default route; with

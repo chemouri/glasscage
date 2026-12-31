@@ -26,12 +26,12 @@
 - Gemini-Web2API (`:8007`): `gcage geminiweb status|url|key|accounts|refresh`
 - gflow-cli (`:8008+`, auto-probed, Google Flow MCP `/mcp` & OpenAI image API `/v1`): `gcage gflow status|url|key|mcp|login|doctor|credits|update` ([docs](docs/references/gflow.md))
 - Virtual Desktop MCP (`:7900/mcp`, authenticated CDP `/cdp/<app>`): `gcage display mcp` (unauthenticated discovery at `http://127.0.0.1:7900/llms.txt` and `/skill.md`)
-- Glassgate Web Inspector (`:8090`, v0.5.9 incl. File Vault status/picker API; elevated File Vault UI `:8091`): `gcage sentinel url` ([docs](docs/references/sentinel-ui.md), [skill](skills/glassgate/SKILL.md))
+- Glasstap Web Inspector (`:8090`, v0.6.0 incl. File Vault status/picker API; elevated File Vault UI `:8091`): `gcage sentinel url` ([docs](docs/references/sentinel-ui.md), [skill](skills/glasstap/SKILL.md))
 
 ## Skills (synced via `gcage sync-skills`, listed in Control Panel `#integrations`)
 - [tool-integration](skills/tool-integration/SKILL.md): Add, wire, test, or remove an optional tool.
 - [gflow](skills/gflow/SKILL.md): Operate, authenticate, and query the gflow-cli gateway and MCP server.
-- [glassgate](skills/glassgate/SKILL.md): Glassgate egress policy and inspection runbook.
+- [glasstap](skills/glasstap/SKILL.md): Glasstap egress policy and inspection runbook.
 - [sentinel-network-monitor](skills/sentinel-network-monitor/SKILL.md): Live traffic inspection and violation triage.
 - [host-webapp-access](skills/host-webapp-access/SKILL.md): Expose host apps to the container safely.
 - [openhack](skills/openhack/SKILL.md): OpenHack isolated security scanner.

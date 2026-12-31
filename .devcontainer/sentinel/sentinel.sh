@@ -1,5 +1,5 @@
 #!/bin/bash
-# Sentinel control CLI (pure-Rust Glassgate single-binary engine).
+# Sentinel control CLI (pure-Rust Glasstap single-binary engine).
 # /usr/local/bin/sentinel is a symlink to this file, so edits take effect
 # immediately. BASH_SOURCE would resolve to the symlink rather than here,
 # so sibling scripts are referenced by absolute path.
@@ -45,16 +45,27 @@ bin_version_of() {
 }
 
 resolve_rust_bin() {
+    if [ -n "${GLASSTAP_BIN:-}" ] && [ -x "$GLASSTAP_BIN" ]; then
+        echo "$GLASSTAP_BIN"
+        return 0
+    fi
     if [ -n "${GLASSGATE_BIN:-}" ] && [ -x "$GLASSGATE_BIN" ]; then
         echo "$GLASSGATE_BIN"
         return 0
     fi
-    local installed="${SENTINEL_INSTALLED_BIN:-/usr/local/bin/glassgate}"
+    local installed=""
+    for cand in "${SENTINEL_INSTALLED_BIN:-}" /usr/local/bin/glasstap /usr/local/bin/glassgate; do
+        if [ -n "$cand" ] && [ -x "$cand" ]; then
+            installed="$cand"
+            break
+        fi
+    done
     local arch
     arch="$(dpkg --print-architecture 2>/dev/null || uname -m)"
     [ "$arch" = "x86_64" ] && arch="amd64"
     [ "$arch" = "aarch64" ] && arch="arm64"
-    local vendored="$SENTINEL_SRC_DIR/bin/glassgate-linux-${arch}"
+    local vendored="$SENTINEL_SRC_DIR/bin/glasstap-linux-${arch}"
+    [ -x "$vendored" ] || vendored="$SENTINEL_SRC_DIR/bin/glassgate-linux-${arch}"
     if [ -x "$installed" ] && [ -x "$vendored" ]; then
         local iv vv
         iv="$(bin_version_of "$installed")"
@@ -87,14 +98,14 @@ rust_daemon_pid() {
         if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
             local comm
             comm="$(ps -p "$pid" -o comm= 2>/dev/null | tr -d ' ' || true)"
-            if [ "$comm" = "glassgate" ]; then
+            if [ "$comm" = "glasstap" ] || [ "$comm" = "glassgate" ]; then
                 echo "$pid"
                 return 0
             fi
         fi
     fi
     local pg
-    pg="$(pgrep -x glassgate 2>/dev/null | head -1 || true)"
+    pg="$(pgrep -x glasstap 2>/dev/null | head -1 || pgrep -x glassgate 2>/dev/null | head -1 || true)"
     if [ -n "$pg" ]; then
         echo "$pg"
         return 0
@@ -111,7 +122,7 @@ if ! tool_enabled sentinel; then
         status|ui|url|token|start|restart|logs|log|stream)
             echo "[*] In-container Sentinel is disabled (INSTALL_SENTINEL=0 in .devcontainer/tools.env)."
             echo "    Enable: ./scripts/gcage tools enable sentinel && ./scripts/gcage rebuild"
-            echo "    (Or inspect via host-side Glassgate Transparent+Containers mode.)"
+            echo "    (Or inspect via host-side Glasstap Transparent+Containers mode.)"
             [ "${1:-status}" = "status" ] && exit 0
             exit 1
             ;;
@@ -120,9 +131,18 @@ fi
 
 RUST_BIN="$(resolve_rust_bin || true)"
 if [ -z "$RUST_BIN" ]; then
-    echo "[!] glassgate binary not found (expected /usr/local/bin/glassgate)." >&2
+    echo "[!] glasstap binary not found (expected /usr/local/bin/glasstap)." >&2
     exit 1
 fi
+
+is_glasstap_bin() {
+    case "$(basename "$RUST_BIN")" in
+        glasstap*|gtap*) return 0 ;;
+    esac
+    local ver
+    ver="$(bin_version_of "$RUST_BIN")"
+    [ -n "$ver" ] && ! version_gt "0.6.0" "$ver"
+}
 
 # Safe, eval-free KEY=VALUE env loader (never sources or evals untrusted lines).
 # Exports each valid key only when unset in the current environment so explicit
@@ -191,13 +211,19 @@ load_sentinel_env_file() {
     done < "$f"
 }
 
-# Invoke glassgate as root with isolated root-only credentials dir
+# Invoke glasstap as root with isolated root-only credentials dir
 # (/var/lib/sentinel/creds, mode 0700/0600) and shared editable policy/cache
 # under /shared so host operators & `gcage egress` see live state while vscode
 # agents cannot read ui.token or ca.key.
 run_sentinel_root() {
     local -a cmd=(
         env
+        "GLASSTAP_CONTAINER=1"
+        "GLASSTAP_CONFIG_DIR=$CONFIG_DIR"
+        "GLASSTAP_CREDS_DIR=$CREDS_DIR"
+        "GLASSTAP_CACHE_DIR=$SHARED_ROOT"
+        "GLASSTAP_POLICY_FILE=$POLICY_FILE"
+        "GLASSTAP_REWRITES_FILE=$REWRITES_FILE"
         "GLASSGATE_CONTAINER=1"
         "GLASSGATE_CONFIG_DIR=$CONFIG_DIR"
         "GLASSGATE_CREDS_DIR=$CREDS_DIR"
@@ -313,15 +339,23 @@ ensure_shared_files() {
 }
 
 ensure_ca_trusted() {
-    local ca_target="/usr/local/share/ca-certificates/glassgate-ca.crt"
+    local ca_target="/usr/local/share/ca-certificates/glasstap-ca.crt"
+    if ! is_glasstap_bin; then
+        ca_target="/usr/local/share/ca-certificates/glassgate-ca.crt"
+    fi
     if [ ! -f "$ca_target" ]; then
         run_sentinel_root ca install >/dev/null 2>&1 || true
     fi
     local removed=0
-    for legacy_target in \
-        "/usr/local/share/ca-certificates/mitmproxy.crt" \
-        "/usr/local/share/ca-certificates/egress-sentinel-ca.crt" \
-        "/usr/local/share/ca-certificates/egress-sentinel-host-ca.crt"; do
+    local -a legacy_list=(
+        "/usr/local/share/ca-certificates/mitmproxy.crt"
+        "/usr/local/share/ca-certificates/egress-sentinel-ca.crt"
+        "/usr/local/share/ca-certificates/egress-sentinel-host-ca.crt"
+    )
+    if is_glasstap_bin && [ -f "/usr/local/share/ca-certificates/glasstap-ca.crt" ]; then
+        legacy_list+=("/usr/local/share/ca-certificates/glassgate-ca.crt")
+    fi
+    for legacy_target in "${legacy_list[@]}"; do
         if [ -f "$legacy_target" ]; then
             if [ "$(id -u)" -eq 0 ]; then
                 rm -f "$legacy_target" || true
@@ -342,7 +376,7 @@ ensure_ca_trusted() {
 
 stale_clients() {
     local sentinel_age
-    sentinel_age=$(pgrep -x glassgate 2>/dev/null | head -1 \
+    sentinel_age=$({ pgrep -x glasstap 2>/dev/null || pgrep -x glassgate 2>/dev/null || true; } | head -1 \
         | xargs -r -I{} ps -o etimes= -p {} 2>/dev/null | tr -d " ")
     [ -z "$sentinel_age" ] && return 0
     ss -tnHp state established 2>/dev/null \
@@ -363,22 +397,25 @@ apply_ipv6_egress_guard() {
     command -v ip6tables >/dev/null 2>&1 || return 0
     local -a ip6=(ip6tables)
     [ "$(id -u)" -ne 0 ] && ip6=(sudo ip6tables)
-    "${ip6[@]}" -N GLASSGATE_V6 2>/dev/null || "${ip6[@]}" -F GLASSGATE_V6 2>/dev/null || return 0
-    "${ip6[@]}" -A GLASSGATE_V6 -o lo -j RETURN 2>/dev/null || true
-    "${ip6[@]}" -A GLASSGATE_V6 -m mark --mark 0x1337 -j RETURN 2>/dev/null || true
-    "${ip6[@]}" -A GLASSGATE_V6 -d ::1/128 -j RETURN 2>/dev/null || true
-    "${ip6[@]}" -A GLASSGATE_V6 -d fe80::/10 -j RETURN 2>/dev/null || true
-    "${ip6[@]}" -A GLASSGATE_V6 -j REJECT 2>/dev/null || true
-    "${ip6[@]}" -C OUTPUT -j GLASSGATE_V6 2>/dev/null || "${ip6[@]}" -A OUTPUT -j GLASSGATE_V6 2>/dev/null || true
+    "${ip6[@]}" -N GLASSTAP_V6 2>/dev/null || "${ip6[@]}" -F GLASSTAP_V6 2>/dev/null || return 0
+    "${ip6[@]}" -A GLASSTAP_V6 -o lo -j RETURN 2>/dev/null || true
+    "${ip6[@]}" -A GLASSTAP_V6 -m mark --mark 0x1337 -j RETURN 2>/dev/null || true
+    "${ip6[@]}" -A GLASSTAP_V6 -d ::1/128 -j RETURN 2>/dev/null || true
+    "${ip6[@]}" -A GLASSTAP_V6 -d fe80::/10 -j RETURN 2>/dev/null || true
+    "${ip6[@]}" -A GLASSTAP_V6 -j REJECT 2>/dev/null || true
+    "${ip6[@]}" -C OUTPUT -j GLASSTAP_V6 2>/dev/null || "${ip6[@]}" -A OUTPUT -j GLASSTAP_V6 2>/dev/null || true
 }
 
 remove_ipv6_egress_guard() {
     command -v ip6tables >/dev/null 2>&1 || return 0
     local -a ip6=(ip6tables)
     [ "$(id -u)" -ne 0 ] && ip6=(sudo ip6tables)
-    while "${ip6[@]}" -D OUTPUT -j GLASSGATE_V6 2>/dev/null; do :; done
-    "${ip6[@]}" -F GLASSGATE_V6 2>/dev/null || true
-    "${ip6[@]}" -X GLASSGATE_V6 2>/dev/null || true
+    local ch
+    for ch in GLASSTAP_V6 GLASSGATE_V6; do
+        while "${ip6[@]}" -D OUTPUT -j "$ch" 2>/dev/null; do :; done
+        "${ip6[@]}" -F "$ch" 2>/dev/null || true
+        "${ip6[@]}" -X "$ch" 2>/dev/null || true
+    done
 }
 
 dns_lockdown_enabled() {
@@ -391,36 +428,39 @@ apply_dns_egress_guard() {
     command -v iptables >/dev/null 2>&1 || return 0
     local -a ipt=(iptables)
     [ "$(id -u)" -ne 0 ] && ipt=(sudo iptables)
-    "${ipt[@]}" -N GLASSGATE_DNS 2>/dev/null || "${ipt[@]}" -F GLASSGATE_DNS 2>/dev/null || return 0
-    "${ipt[@]}" -A GLASSGATE_DNS -o lo -j RETURN 2>/dev/null || true
-    "${ipt[@]}" -A GLASSGATE_DNS -m mark --mark 0x1337 -j RETURN 2>/dev/null || true
-    "${ipt[@]}" -A GLASSGATE_DNS -d 127.0.0.0/8 -j RETURN 2>/dev/null || true
+    "${ipt[@]}" -N GLASSTAP_DNS 2>/dev/null || "${ipt[@]}" -F GLASSTAP_DNS 2>/dev/null || return 0
+    "${ipt[@]}" -A GLASSTAP_DNS -o lo -j RETURN 2>/dev/null || true
+    "${ipt[@]}" -A GLASSTAP_DNS -m mark --mark 0x1337 -j RETURN 2>/dev/null || true
+    "${ipt[@]}" -A GLASSTAP_DNS -d 127.0.0.0/8 -j RETURN 2>/dev/null || true
     local ns
     while read -r ns; do
         if [[ "$ns" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            "${ipt[@]}" -A GLASSGATE_DNS -d "${ns}/32" -j RETURN 2>/dev/null || true
+            "${ipt[@]}" -A GLASSTAP_DNS -d "${ns}/32" -j RETURN 2>/dev/null || true
         fi
     done < <(awk '$1 == "nameserver" {print $2}' /etc/resolv.conf 2>/dev/null || true)
-    "${ipt[@]}" -A GLASSGATE_DNS -p udp --dport 53 -j REJECT --reject-with icmp-port-unreachable 2>/dev/null || true
-    "${ipt[@]}" -A GLASSGATE_DNS -p tcp --dport 53 -j REJECT --reject-with tcp-reset 2>/dev/null || true
-    "${ipt[@]}" -C OUTPUT -p udp --dport 53 -j GLASSGATE_DNS 2>/dev/null || "${ipt[@]}" -A OUTPUT -p udp --dport 53 -j GLASSGATE_DNS 2>/dev/null || true
-    "${ipt[@]}" -C OUTPUT -p tcp --dport 53 -j GLASSGATE_DNS 2>/dev/null || "${ipt[@]}" -A OUTPUT -p tcp --dport 53 -j GLASSGATE_DNS 2>/dev/null || true
+    "${ipt[@]}" -A GLASSTAP_DNS -p udp --dport 53 -j REJECT --reject-with icmp-port-unreachable 2>/dev/null || true
+    "${ipt[@]}" -A GLASSTAP_DNS -p tcp --dport 53 -j REJECT --reject-with tcp-reset 2>/dev/null || true
+    "${ipt[@]}" -C OUTPUT -p udp --dport 53 -j GLASSTAP_DNS 2>/dev/null || "${ipt[@]}" -A OUTPUT -p udp --dport 53 -j GLASSTAP_DNS 2>/dev/null || true
+    "${ipt[@]}" -C OUTPUT -p tcp --dport 53 -j GLASSTAP_DNS 2>/dev/null || "${ipt[@]}" -A OUTPUT -p tcp --dport 53 -j GLASSTAP_DNS 2>/dev/null || true
 }
 
 remove_dns_egress_guard() {
     command -v iptables >/dev/null 2>&1 || return 0
     local -a ipt=(iptables)
     [ "$(id -u)" -ne 0 ] && ipt=(sudo iptables)
-    while "${ipt[@]}" -D OUTPUT -p udp --dport 53 -j GLASSGATE_DNS 2>/dev/null; do :; done
-    while "${ipt[@]}" -D OUTPUT -p tcp --dport 53 -j GLASSGATE_DNS 2>/dev/null; do :; done
-    "${ipt[@]}" -F GLASSGATE_DNS 2>/dev/null || true
-    "${ipt[@]}" -X GLASSGATE_DNS 2>/dev/null || true
+    local ch
+    for ch in GLASSTAP_DNS GLASSGATE_DNS; do
+        while "${ipt[@]}" -D OUTPUT -p udp --dport 53 -j "$ch" 2>/dev/null; do :; done
+        while "${ipt[@]}" -D OUTPUT -p tcp --dport 53 -j "$ch" 2>/dev/null; do :; done
+        "${ipt[@]}" -F "$ch" 2>/dev/null || true
+        "${ipt[@]}" -X "$ch" 2>/dev/null || true
+    done
 }
 
 scope_nat_proxy_port_returns() {
     # Legacy workaround for Glassgate < 0.5.9, which emitted unscoped
     # `-p tcp --dport <proxy_port> -j RETURN` rules in NAT GLASSGATE.
-    # Glassgate >= 0.5.9 scopes those rules with `-m addrtype --dst-type LOCAL`.
+    # Glassgate/Glasstap >= 0.5.9 scopes those rules with `-m addrtype --dst-type LOCAL`.
     command -v iptables >/dev/null 2>&1 || return 0
     local ver=""
     if [ -f "$SENTINEL_SRC_DIR/bin/VERSION" ]; then
@@ -467,31 +507,34 @@ apply_ui_ingress_guard() {
     local ui_bind="${1:-}"
     local -a ipt=(iptables)
     [ "$(id -u)" -ne 0 ] && ipt=(sudo iptables)
-    "${ipt[@]}" -N GLASSGATE_UI 2>/dev/null || "${ipt[@]}" -F GLASSGATE_UI 2>/dev/null || return 0
-    "${ipt[@]}" -A GLASSGATE_UI -i lo -j RETURN 2>/dev/null || true
-    "${ipt[@]}" -A GLASSGATE_UI -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN 2>/dev/null || true
+    "${ipt[@]}" -N GLASSTAP_UI 2>/dev/null || "${ipt[@]}" -F GLASSTAP_UI 2>/dev/null || return 0
+    "${ipt[@]}" -A GLASSTAP_UI -i lo -j RETURN 2>/dev/null || true
+    "${ipt[@]}" -A GLASSTAP_UI -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN 2>/dev/null || true
     if [ -n "$ui_bind" ] && [[ "$ui_bind" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        "${ipt[@]}" -A GLASSGATE_UI -s "${ui_bind}/32" -j RETURN 2>/dev/null || true
+        "${ipt[@]}" -A GLASSTAP_UI -s "${ui_bind}/32" -j RETURN 2>/dev/null || true
     fi
     local gw=""
     if command -v ip >/dev/null 2>&1; then
         gw="$(ip -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="via"){print $(i+1); exit}}' || true)"
     fi
     if [ -n "$gw" ] && [[ "$gw" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        "${ipt[@]}" -A GLASSGATE_UI -s "${gw}/32" -j RETURN 2>/dev/null || true
+        "${ipt[@]}" -A GLASSTAP_UI -s "${gw}/32" -j RETURN 2>/dev/null || true
     fi
-    "${ipt[@]}" -A GLASSGATE_UI -j DROP 2>/dev/null || true
-    "${ipt[@]}" -C INPUT -p tcp --dport "$UI_PORT" -j GLASSGATE_UI 2>/dev/null || \
-        "${ipt[@]}" -I INPUT 1 -p tcp --dport "$UI_PORT" -j GLASSGATE_UI 2>/dev/null || true
+    "${ipt[@]}" -A GLASSTAP_UI -j DROP 2>/dev/null || true
+    "${ipt[@]}" -C INPUT -p tcp --dport "$UI_PORT" -j GLASSTAP_UI 2>/dev/null || \
+        "${ipt[@]}" -I INPUT 1 -p tcp --dport "$UI_PORT" -j GLASSTAP_UI 2>/dev/null || true
 }
 
 remove_ui_ingress_guard() {
     command -v iptables >/dev/null 2>&1 || return 0
     local -a ipt=(iptables)
     [ "$(id -u)" -ne 0 ] && ipt=(sudo iptables)
-    while "${ipt[@]}" -D INPUT -p tcp --dport "$UI_PORT" -j GLASSGATE_UI 2>/dev/null; do :; done
-    "${ipt[@]}" -F GLASSGATE_UI 2>/dev/null || true
-    "${ipt[@]}" -X GLASSGATE_UI 2>/dev/null || true
+    local ch
+    for ch in GLASSTAP_UI GLASSGATE_UI; do
+        while "${ipt[@]}" -D INPUT -p tcp --dport "$UI_PORT" -j "$ch" 2>/dev/null; do :; done
+        "${ipt[@]}" -F "$ch" 2>/dev/null || true
+        "${ipt[@]}" -X "$ch" 2>/dev/null || true
+    done
 }
 
 start_daemon() {
@@ -501,14 +544,14 @@ start_daemon() {
     fi
     local running_pid
     if running_pid="$(rust_daemon_pid 2>/dev/null)"; then
-        echo "[*] Glassgate already running (pid $running_pid)."
+        echo "[*] Glasstap already running (pid $running_pid)."
         return 0
     fi
     ensure_shared_files
     ensure_ca_trusted
     local ui_bind
     ui_bind="$(resolve_ui_bind)"
-    echo "[*] Starting Glassgate (pure-Rust transparent L7 proxy + Web UI ${ui_bind}:$UI_PORT)..."
+    echo "[*] Starting Glasstap (pure-Rust transparent L7 proxy + Web UI ${ui_bind}:$UI_PORT)..."
     local -a extra_args=()
     if [ -n "$INTERCEPT_PORTS" ]; then
         extra_args+=(--intercept-ports "$INTERCEPT_PORTS")
@@ -530,11 +573,12 @@ start_daemon() {
         return $rc
     fi
     if [ "$(id -u)" -eq 0 ]; then
+        printf '%s\n' "$ui_bind" > /run/glasstap-ui.bind
         printf '%s\n' "$ui_bind" > /run/glassgate-ui.bind
-        chmod 644 /run/glassgate-ui.bind 2>/dev/null || true
+        chmod 644 /run/glasstap-ui.bind /run/glassgate-ui.bind 2>/dev/null || true
     else
-        printf '%s\n' "$ui_bind" | sudo tee /run/glassgate-ui.bind >/dev/null 2>&1 || true
-        sudo chmod 644 /run/glassgate-ui.bind 2>/dev/null || true
+        printf '%s\n' "$ui_bind" | sudo tee /run/glasstap-ui.bind /run/glassgate-ui.bind >/dev/null 2>&1 || true
+        sudo chmod 644 /run/glasstap-ui.bind /run/glassgate-ui.bind 2>/dev/null || true
     fi
     scope_nat_proxy_port_returns
     apply_ui_ingress_guard "$ui_bind"
@@ -552,14 +596,14 @@ start_daemon() {
 }
 
 stop_daemon() {
-    echo "[*] Stopping Glassgate..."
+    echo "[*] Stopping Glasstap..."
     remove_ipv6_egress_guard
     remove_dns_egress_guard
     remove_ui_ingress_guard
-    rm -f /run/glassgate-ui.bind 2>/dev/null || sudo rm -f /run/glassgate-ui.bind 2>/dev/null || true
+    rm -f /run/glasstap-ui.bind /run/glassgate-ui.bind 2>/dev/null || sudo rm -f /run/glasstap-ui.bind /run/glassgate-ui.bind 2>/dev/null || true
     run_sentinel_root stop || true
     run_sentinel_root mode off >/dev/null 2>&1 || true
-    echo "[+] Glassgate stopped."
+    echo "[+] Glasstap stopped."
 }
 
 case "${1:-status}" in
@@ -645,9 +689,9 @@ case "${1:-status}" in
             restart) stop_daemon; sleep 0.5; start_daemon ;;
             status)
                 if ui_pid="$(rust_daemon_pid 2>/dev/null)"; then
-                    echo "Glassgate Web UI: running (glassgate pid $ui_pid, port :$UI_PORT, host :$UI_HOST_PORT)"
+                    echo "Glasstap Web UI: running (glasstap pid $ui_pid, port :$UI_PORT, host :$UI_HOST_PORT)"
                 else
-                    echo "Glassgate Web UI: stopped"
+                    echo "Glasstap Web UI: stopped"
                 fi
                 ;;
             logs)
@@ -667,7 +711,7 @@ case "${1:-status}" in
         esac
         ;;
     reconnect)
-        echo "[*] Reconnecting long-lived clients so their TLS goes through Glassgate..."
+        echo "[*] Reconnecting long-lived clients so their TLS goes through Glasstap..."
         if command -v multica >/dev/null 2>&1; then
             multica daemon restart 2>&1 | sed "s/^/    /"
         fi
@@ -683,7 +727,12 @@ case "${1:-status}" in
         if [ -r "$ENV_FILE" ]; then
             load_sentinel_env_file "$ENV_FILE"
         fi
-        env GLASSGATE_CONTAINER=1 \
+        env GLASSTAP_CONTAINER=1 \
+            GLASSTAP_CONFIG_DIR="$CONFIG_DIR" \
+            GLASSTAP_CACHE_DIR="$SHARED_ROOT" \
+            GLASSTAP_POLICY_FILE="$POLICY_FILE" \
+            GLASSTAP_REWRITES_FILE="$REWRITES_FILE" \
+            GLASSGATE_CONTAINER=1 \
             GLASSGATE_CONFIG_DIR="$CONFIG_DIR" \
             GLASSGATE_CACHE_DIR="$SHARED_ROOT" \
             GLASSGATE_POLICY_FILE="$POLICY_FILE" \
@@ -698,7 +747,7 @@ case "${1:-status}" in
         if [ "$(id -u)" -eq 0 ] && [ -f /workspace/scripts/inspect-glassgate.py ]; then
             exec python3 /workspace/scripts/inspect-glassgate.py --local stream "$@"
         fi
-        echo "[*] Live flow streaming requires the root-only Glassgate UI token."
+        echo "[*] Live flow streaming requires the root-only Glasstap UI token."
         echo "[*] Run 'gcage sentinel stream' (or 'gcage inspect --stdout') on the host."
         ;;
     *)

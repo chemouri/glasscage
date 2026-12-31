@@ -1,18 +1,18 @@
 #!/bin/bash
 # Traffic inspector. Run on the HOST.
 #
-# Inspects the sandbox's live decrypted L7 traffic via Glassgate's authenticated
+# Inspects the sandbox's live decrypted L7 traffic via Glasstap's authenticated
 # HTTP/WebSocket API and built-in decrypted L7 PCAP Session Recorder (no TLS
 # keylog files or raw tcpdump hacks required).
 #
 # Modes:
 #   (default)        live decrypted L7 Wireshark GUI (falls back to live terminal stream)
-#   --web            print/open the authenticated Glassgate Web UI URL
-#   --stats          per-endpoint decrypted traffic summary from Glassgate (or --pcap FILE)
+#   --web            print/open the authenticated Glasstap Web UI URL
+#   --stats          per-endpoint decrypted traffic summary from Glasstap (or --pcap FILE)
 #   --stdout         live decrypted L7 request/response stream in the terminal
-#   --record [secs]  record decrypted L7 PCAP via Glassgate and copy it to shared/captures/
+#   --record [secs]  record decrypted L7 PCAP via Glasstap and copy it to shared/captures/
 #   --file           open latest decrypted L7 PCAP in Wireshark GUI (or dissect via tshark)
-#   --reconnect      bounce long-lived clients so their TLS sessions route through Glassgate
+#   --reconnect      bounce long-lived clients so their TLS sessions route through Glasstap
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -72,10 +72,10 @@ Usage: inspect-traffic.sh [MODE] [OPTIONS] [<filter>|all]
 
 Modes:
   (default)        live decrypted L7 Wireshark GUI (or terminal stream fallback)
-  --web            print/open the authenticated Glassgate Web UI URL
+  --web            print/open the authenticated Glasstap Web UI URL
   --stats          per-endpoint decrypted traffic totals (live API, or --pcap FILE)
   --stdout         live decrypted L7 request/response stream in the terminal
-  --record [secs]  record decrypted L7 PCAP via Glassgate (default: until Ctrl+C)
+  --record [secs]  record decrypted L7 PCAP via Glasstap (default: until Ctrl+C)
   --file           open latest decrypted L7 PCAP in Wireshark GUI (or tshark)
 
 Options:
@@ -121,27 +121,27 @@ if [ "$MODE" = "stats" ] && [ -n "$PCAP_FILE" ]; then
   exec python3 "$REPO_ROOT/scripts/traffic-stats.py" "${STATS_ARGS[@]}"
 fi
 
-# --- make sure Glassgate is running inside the container ---------------------
+# --- make sure Glasstap is running inside the container ---------------------
 ensure_capture_running() {
   local container="$1"
-  if docker exec "$container" pgrep -x glassgate >/dev/null 2>&1; then
+  if docker exec "$container" sh -c 'pgrep -x glasstap >/dev/null 2>&1 || pgrep -x glassgate >/dev/null 2>&1'; then
     return 0
   fi
   if docker exec "$container" bash -c '. /workspace/scripts/_tools.sh 2>/dev/null && ! tool_enabled sentinel' 2>/dev/null; then
-    echo "[*] In-container Glassgate is disabled (INSTALL_SENTINEL=0 in .devcontainer/tools.env)." >&2
+    echo "[*] In-container Glasstap is disabled (INSTALL_SENTINEL=0 in .devcontainer/tools.env)." >&2
     return 1
   fi
-  echo "[*] Glassgate isn't running - starting sentinel..." >&2
+  echo "[*] Glasstap isn't running - starting sentinel..." >&2
   docker exec "$container" /workspace/.devcontainer/sentinel/sentinel.sh start 2>&1 | sed "s/^/    /" >&2
   local _i
   for _i in $(seq 1 15); do
-    if docker exec "$container" pgrep -x glassgate >/dev/null 2>&1; then
-      echo "[+] Glassgate is up." >&2
+    if docker exec "$container" sh -c 'pgrep -x glasstap >/dev/null 2>&1 || pgrep -x glassgate >/dev/null 2>&1'; then
+      echo "[+] Glasstap is up." >&2
       return 0
     fi
     sleep 1
   done
-  echo "Warning: glassgate still isn't running. Check: ./scripts/gcage sentinel status" >&2
+  echo "Warning: glasstap still isn't running. Check: ./scripts/gcage sentinel status" >&2
   return 1
 }
 
@@ -158,7 +158,7 @@ if [ "$MODE" = "file" ]; then
   OPENFILE=""
   SRC_LABEL=""
 
-  if [ -n "$CONTAINER" ] && docker exec "$CONTAINER" pgrep -x glassgate >/dev/null 2>&1; then
+  if [ -n "$CONTAINER" ] && docker exec "$CONTAINER" sh -c 'pgrep -x glasstap >/dev/null 2>&1 || pgrep -x glassgate >/dev/null 2>&1'; then
     LATEST_JSON="$(python3 "$INSPECT_PY" --container "$CONTAINER" pcap-latest 2>/dev/null || true)"
     CONTAINER_PCAP="$(python3 -c '
 import json, sys

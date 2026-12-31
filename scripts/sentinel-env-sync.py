@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Glassgate (Sentinel) environment variable discovery, snapshot, and restore.
+"""Glasstap (Sentinel) environment variable discovery, snapshot, and restore.
 
 Keeps custom AI / runtime environment variables (referenced from
 /var/lib/sentinel/config.yaml or saved in /var/lib/sentinel/sentinel.env)
@@ -40,7 +40,7 @@ ENV_REF_RE = re.compile(
 CONTAINER_CONFIG_YAML = "/var/lib/sentinel/config.yaml"
 CONTAINER_ENV_FILE = "/var/lib/sentinel/sentinel.env"
 CONTAINER_GCP_CREDS = "/var/lib/sentinel/creds/google-credentials.json"
-ENV_HEADER = "# Glassgate (Sentinel) environment snapshot — mode 0600, never commit\n"
+ENV_HEADER = "# Glasstap (Sentinel) environment snapshot — mode 0600, never commit\n"
 
 
 def _strip_yaml_comment(line: str) -> str:
@@ -66,7 +66,7 @@ def _strip_yaml_comment(line: str) -> str:
 
 
 def discover_env_vars(config_yaml_text: str) -> Set[str]:
-    """Return default Glassgate AI env vars plus any $VAR/${VAR}/env:VAR in config.yaml."""
+    """Return default Glasstap AI env vars plus any $VAR/${VAR}/env:VAR in config.yaml."""
     found: Set[str] = set(DEFAULT_GLASSGATE_AI_VARS)
     if not config_yaml_text:
         return found
@@ -450,14 +450,14 @@ def cmd_restore(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Snapshot or restore Glassgate environment variables")
+    p = argparse.ArgumentParser(description="Snapshot or restore Glasstap environment variables")
     sub = p.add_subparsers(dest="command", required=True)
 
-    ps = sub.add_parser("snapshot", help="Snapshot Glassgate env vars into secrets/sentinel/sentinel.env")
+    ps = sub.add_parser("snapshot", help="Snapshot Glasstap env vars into secrets/sentinel/sentinel.env")
     ps.add_argument("--container", required=True, help="Running devcontainer ID or name")
     ps.add_argument("--secrets-dir", required=True, help="Host secrets/ directory")
 
-    pr = sub.add_parser("restore", help="Restore/merge Glassgate env vars into /var/lib/sentinel/sentinel.env")
+    pr = sub.add_parser("restore", help="Restore/merge Glasstap env vars into /var/lib/sentinel/sentinel.env")
     pr.add_argument("--container", required=True, help="Running devcontainer ID or name")
     pr.add_argument("--secrets-dir", required=True, help="Host secrets/ directory")
     pr.add_argument("--dry-run", action="store_true", help="Report planned changes without writing")

@@ -27,7 +27,7 @@
       },
       logs: [
         { kind: "good", text: "[gcage] Container running (glasscage-dev, local access only)" },
-        { kind: "good", text: "[glassgate] Outbound firewall active in ENFORCE mode" },
+        { kind: "good", text: "[glasstap] Outbound firewall active in ENFORCE mode" },
         { kind: "out", text: "[display] Browser desktop ready (gcage display url)" }
       ]
     };
@@ -280,7 +280,7 @@
     var rows = el("div", "rows");
     var services = [
       { name: "Browser Desktop", addr: "gcage display url", up: state.running && state.desktopRunning, onToggle: function () { state.desktopRunning = !state.desktopRunning; pushLog("out", "[display] Browser desktop " + (state.desktopRunning ? "started" : "stopped")); saveState("display"); render(); } },
-      { name: "Egress Inspector UI", addr: "gcage sentinel url", up: state.running && state.sentinelRunning, onToggle: function () { state.sentinelRunning = !state.sentinelRunning; pushLog("out", "[glassgate] Inspector " + (state.sentinelRunning ? "started" : "stopped")); saveState("sentinel"); render(); } },
+      { name: "Egress Inspector UI", addr: "gcage sentinel url", up: state.running && state.sentinelRunning, onToggle: function () { state.sentinelRunning = !state.sentinelRunning; pushLog("out", "[glasstap] Inspector " + (state.sentinelRunning ? "started" : "stopped")); saveState("sentinel"); render(); } },
       { name: "Local API Gateway", addr: "gcage cliproxy url", up: state.running && state.tools.gateway, onToggle: function () { state.tools.gateway = !state.tools.gateway; pushLog("out", "[gateway] Local bridge " + (state.tools.gateway ? "enabled" : "disabled")); saveState("gateway"); render(); } }
     ];
     services.forEach(function (s) {

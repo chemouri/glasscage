@@ -337,6 +337,8 @@ pdir = os.path.join(camoufox_dir, "distribution")
 pfile = os.path.join(pdir, "policies.json")
 
 ca_candidates = [
+    "/usr/local/share/ca-certificates/glasstap-ca.crt",
+    "/usr/local/share/ca-certificates/glasstap-host-ca.crt",
     "/usr/local/share/ca-certificates/glassgate-ca.crt",
     "/usr/local/share/ca-certificates/glassgate-host-ca.crt",
     "/usr/local/share/ca-certificates/egress-sentinel-ca.crt",
@@ -462,6 +464,8 @@ import json, os, sys
 
 pfile = sys.argv[1]
 ca_candidates = [
+    "/usr/local/share/ca-certificates/glasstap-ca.crt",
+    "/usr/local/share/ca-certificates/glasstap-host-ca.crt",
     "/usr/local/share/ca-certificates/glassgate-ca.crt",
     "/usr/local/share/ca-certificates/glassgate-host-ca.crt",
     "/usr/local/share/ca-certificates/egress-sentinel-ca.crt",

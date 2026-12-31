@@ -8,7 +8,7 @@
 <h1 align="center">Glasscage</h1>
 
 <p align="center">
-  <strong>An isolated, observable local workstation for CLI tools, coding agents, desktop IDEs, and browsers.</strong>
+  <strong>A throwaway Linux workstation for coding agents: desktop, browser and per-app firewall inside the box, your credentials outside it.</strong>
 </p>
 
 <p align="center">
@@ -17,16 +17,18 @@
   <a href="SECURITY.md"><img alt="Local-First" src="https://img.shields.io/badge/exposure-127.0.0.1%20only-15171c.svg" /></a>
 </p>
 
-Glasscage builds its own Ubuntu 26.04 LTS devcontainer image locally so your host machine stays out of reach unless you explicitly mount a folder. Every outbound connection passes through a transparent inspection layer with global and per-process allowlists, Find & Block rules, QUIC/IPv6 bypass prevention, DNS lockdown, and live traffic logs. You can run terminal tools side by side with full GUI apps on a built-in TigerVNC/noVNC desktop, drive everything from the primary `gcage` CLI (`glasscage` and `devc` remain compatibility aliases), or manage it from a 100% offline local Web Control Panel.
+```bash
+curl -fsSL https://raw.githubusercontent.com/chemouri/glasscage/main/install.sh | bash
+gcage profile lean && gcage up     # Build & start (omit `profile lean` for all tools)
+gcage                              # Open the 100% offline local Web Control Panel
+```
 
-The setup is tool-agnostic. Popular CLI agents and desktop IDEs work out of the box (including Claude Code, Cursor CLI, Kimi Code, Grok CLI, Kiro, Mistral Vibe, Antigravity, Trae IDE, OpenWork, T3 Code, and Qoder), and every tool can be switched on or off in `.devcontainer/tools.env` (or git-ignored `.devcontainer/tools.local.env`). Start small with `gcage profile lean`, group up with `gcage profile coder`, or extend the workstation with your own CLI/TUI or desktop apps.
+Break the container, delete it, and rebuild in minutes without logging back into eight tools (`gcage backup-secrets`). *Glasscage is the cage; [Glasstap](https://github.com/Correlens/glasstap) is the glass. Use either alone, or both.*
 
-- **Inventory & Versions**: [`metadata.json`](metadata.json) · **LLM/Agent Index**: [`llms.txt`](llms.txt)
-- **Changelog**: [`CHANGELOG.md`](CHANGELOG.md)
-- **Agent Conventions**: [`AGENTS.md`](AGENTS.md)
-- **Security & Threat Model**: [`SECURITY.md`](SECURITY.md)
-- **Contributing & Adding Tools**: [`CONTRIBUTING.md`](CONTRIBUTING.md)
-- **License & Attribution**: [`LICENSE`](LICENSE) (Apache-2.0) · [`NOTICE`](NOTICE)
+- **What you get:** Disposable Ubuntu 26.04 devcontainer with a TigerVNC/noVNC browser desktop (`:7900`), pre-wired CLI agents and desktop IDEs (Claude Code, Cursor CLI, Kimi Code, Grok CLI, Kiro, Mistral Vibe, Antigravity, Trae IDE, OpenWork, T3 Code, Qoder), read-only host repo/CLI mounts + blocked `git push` by default, and transparent per-process L7 inspection + Find & Block rules (`:8090`).
+- **What it is not:** **Not a VM** — Docker shares the host kernel and the container has `NET_ADMIN`/`NET_RAW` + `sudo` (use a VM for hostile kernel exploits). Normal-mode egress ships `default_action: allow` for unlisted processes unless you set `default_action: "block"` in `/shared/egress.yaml` (the dedicated security router fails closed). Linux first; macOS via Docker Desktop; Windows via [WSL2](docs/references/windows-wsl2.md).
+
+- **Inventory & Versions**: [`metadata.json`](metadata.json) · **LLM/Agent Index**: [`llms.txt`](llms.txt) · **Changelog**: [`CHANGELOG.md`](CHANGELOG.md) · **Agent Conventions**: [`AGENTS.md`](AGENTS.md) · **Security & Threat Model**: [`SECURITY.md`](SECURITY.md) · **Contributing**: [`CONTRIBUTING.md`](CONTRIBUTING.md) · **License**: [`LICENSE`](LICENSE) / [`NOTICE`](NOTICE)
 
 > **Educational & Authorized Use Disclaimer**: Glasscage is provided strictly for educational purposes, defensive engineering, local observability, and authorized testing on systems and networks you own or have explicit written permission to inspect. Provided "AS IS" under Apache-2.0; **the author and contributors accept no responsibility or liability for misuse, unauthorized traffic interception, policy violations, or damage caused by this software.**
 
@@ -93,10 +95,10 @@ gcage                                # Open the offline local Web Control Panel
 After your first `gcage up`, log in to the tools you plan to use inside the container (`gcage shell`, or via the virtual desktop for GUI apps), then snapshot your credentials to the host:
 
 ```bash
-gcage backup-secrets                 # Saves logins + Glassgate /var/lib/sentinel config/AI env into host secrets/ (chmod 600)
+gcage backup-secrets                 # Saves logins + Glasstap /var/lib/sentinel config/AI env into host secrets/ (chmod 600)
 ```
 
-`gcage backup-secrets` and `gcage restore-secrets` also back up and restore Glassgate's `/var/lib/sentinel/` runtime/AI configuration (`config.yaml`, `sentinel.env`, rules, dissectors, protos, templates, and custom `creds/*.json`) and merge custom AI environment variables while strictly excluding root-only `ui.token` and `ca/` (`ca.key`). Future rebuilds restore those credentials automatically.
+`gcage backup-secrets` and `gcage restore-secrets` also back up and restore Glasstap's `/var/lib/sentinel/` runtime/AI configuration (`config.yaml`, `sentinel.env`, rules, dissectors, protos, templates, and custom `creds/*.json`) and merge custom AI environment variables while strictly excluding root-only `ui.token` and `ca/` (`ca.key`). Future rebuilds restore those credentials automatically.
 
 Optional host helpers:
 
@@ -143,12 +145,12 @@ gcage rea update                     # Upgrade rea-agents globally and refresh M
 gcage rea provider-install <name>    # Provision pwntools|hopper|ghidra|jadx on demand
 
 # Network Transparency & Egress Guard
-gcage sentinel url                   # Open the Glassgate Web Inspector (:8090)
+gcage sentinel url                   # Open the Glasstap Web Inspector (:8090)
 gcage egress status | enforce | audit
 gcage egress test <host> [process]   # Check whether a process can reach a host
 gcage inspect --stdout               # Stream live decrypted L7 traffic in terminal
 gcage inspect --stats                # Show upload/download totals by endpoint
-gcage inspect --record [secs]        # Record decrypted L7 PCAP via Glassgate
+gcage inspect --record [secs]        # Record decrypted L7 PCAP via Glasstap
 gcage inspect                        # Open live Wireshark GUI (falls back to terminal stream)
 
 # AI & MCP Gateways (127.0.0.1 only)
@@ -211,9 +213,9 @@ docs/                     Architecture guides, deep references, and project site
 
 ## Network Transparency & Egress Guard
 
-Glassgate (`INSTALL_SENTINEL=1` by default) sits transparently in front of outbound traffic from the container:
+Glasstap (`INSTALL_SENTINEL=1` by default) sits transparently in front of outbound traffic from the container:
 
-- **TLS decryption**: Outbound TCP passes through the Rust `glassgate` proxy using a local container-trusted root CA (`/usr/local/share/ca-certificates/glassgate-ca.crt`). Traffic is decrypted in-process and inspected via Glassgate's authenticated REST/WebSocket API and built-in decrypted L7 PCAP Session Recorder (no `sslkeylog.log` required).
+- **TLS decryption**: Outbound TCP passes through the Rust `glasstap` proxy using a local container-trusted root CA (`/usr/local/share/ca-certificates/glasstap-ca.crt`). Traffic is decrypted in-process and inspected via Glasstap's authenticated REST/WebSocket API and built-in decrypted L7 PCAP Session Recorder (no `sslkeylog.log` required).
 - **Per-process allowlist**: Rules live in `/shared/egress.yaml`. Switch between `audit` (log everything) and `enforce` (block unlisted hosts per listed process) at any time. Note: `default_action` ships as `allow` for unlisted processes; set `default_action: "block"` in `/shared/egress.yaml` if you want unlisted binaries blocked too.
 - **DNS lockdown**: Firewall rules prevent direct UDP port 53 tunneling around the proxy.
 - **Inspection views**: Open the browser UI (`gcage sentinel url`), stream live requests in the terminal (`gcage inspect --stdout`), inspect per-endpoint byte totals (`gcage inspect --stats`), or open Wireshark (`gcage inspect`).
@@ -228,7 +230,7 @@ Glasscage separates core container isolation from individual tools so you can ad
 
 - **CLI / TUI tools**: Add a toggle in `.devcontainer/tools.env`, install the binary in `.devcontainer/Dockerfile`, and add a lightweight helper script in `scripts/`. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 - **Desktop / IDE apps**: Drop a single config file in `scripts/desktop-apps/<app>.conf` to get launch, stop, status, logs, backup/restore, noVNC access, and an isolated Chrome DevTools port automatically via `gcage desktop <app> ...`. See [`docs/references/desktop-apps.md`](docs/references/desktop-apps.md). The desktop's token-auth entry point (`gcage display url`), resize ownership and agent automation are documented in [`docs/references/virtual-desktop.md`](docs/references/virtual-desktop.md).
-- **Skills**: Place reusable agent/tool instructions under `skills/` and push them live without rebuilding via `gcage sync-skills`. The upstream Glassgate runbook is vendored at `skills/glassgate/SKILL.md` and can be refreshed anytime via `./scripts/update-glassgate-bin.sh --sync-skill`.
+- **Skills**: Place reusable agent/tool instructions under `skills/` and push them live without rebuilding via `gcage sync-skills`. The upstream Glasstap runbook is vendored at `skills/glasstap/SKILL.md` and can be refreshed anytime via `./scripts/update-glasstap-bin.sh --sync-skill`.
 
 ---
 
@@ -253,6 +255,6 @@ Glasscage separates core container isolation from individual tools so you can ad
 - **Coding Agents (opt-in via `gcage profile coder`: Qoder CLI/IDE, T3 Code)**: [`docs/references/qoder.md`](docs/references/qoder.md)
 - **Security-Testing Agents (opt-in via `gcage profile security`)**: [`docs/references/security-agents.md`](docs/references/security-agents.md), [`docs/references/rea.md`](docs/references/rea.md)
 - **Multica Runtime Management**: [`docs/references/multica.md`](docs/references/multica.md)
-- **Glassgate Web UI & Packet Explorer**: [`docs/references/sentinel-ui.md`](docs/references/sentinel-ui.md)
+- **Glasstap Web UI & Packet Explorer**: [`docs/references/sentinel-ui.md`](docs/references/sentinel-ui.md)
 - **Egress Whitelisting & Threat Model**: [`docs/egress-whitelist-architecture.md`](docs/egress-whitelist-architecture.md)
 - **Egress & Telemetry Audit Example**: [`docs/agy-egress-telemetry-analysis.md`](docs/agy-egress-telemetry-analysis.md)

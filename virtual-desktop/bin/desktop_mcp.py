@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Streamable HTTP MCP server & authenticated CDP proxy for Glasscage Virtual Desktop.
 
-Follows Glassgate's `/mcp` pattern:
+Follows Glasstap's `/mcp` pattern:
   - Streamable HTTP JSON-RPC 2.0 on `POST /mcp` (and discovery metadata on `GET /mcp`)
   - `Authorization: Bearer <token>` (same capability token as `gcage display token`)
   - Strict boundary isolation (`MCP_BOUNDARY_FORBIDDEN_TOOLS` rejected over MCP)

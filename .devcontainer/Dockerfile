@@ -848,29 +848,30 @@ RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
   && apt-get clean && rm -rf /var/lib/apt/lists/*
 USER vscode
 
-# Install Glassgate (pure-Rust single-binary L7 inspector, policy guard,
+# Install Glasstap (pure-Rust single-binary L7 inspector, policy guard,
 # Match & Replace proxy, sharkd PCAP explorer, /mcp server, and offline Web UI on :8090).
 # Vendored under .devcontainer/sentinel/bin/ so devcontainer builds stay fully
 # self-contained and require no Rust toolchain on developer machines.
 ARG INSTALL_SENTINEL=1
 USER root
-COPY .devcontainer/sentinel/bin/ /tmp/glassgate-bin/
+COPY .devcontainer/sentinel/bin/ /tmp/glasstap-bin/
 RUN if [ "${INSTALL_SENTINEL:-1}" = 1 ]; then \
     set -euo pipefail; \
     ARCH="$(dpkg --print-architecture)"; \
-    BIN="/tmp/glassgate-bin/glassgate-linux-${ARCH}"; \
+    BIN="/tmp/glasstap-bin/glasstap-linux-${ARCH}"; \
     if [ -f "$BIN" ]; then \
-      if [ -f "${BIN}.sha256" ]; then \
-        (cd /tmp/glassgate-bin && sha256sum -c "$(basename "${BIN}.sha256")"); \
-      fi; \
-      install -D -m 0755 "$BIN" /usr/local/bin/glassgate; \
-      ln -sfn /usr/local/bin/glassgate /usr/local/bin/ggate; \
-      /usr/local/bin/glassgate --no-banner version; \
+      [ -f "${BIN}.sha256" ] || { echo "ERROR: missing ${BIN}.sha256" >&2; exit 1; }; \
+      (cd /tmp/glasstap-bin && sha256sum -c "$(basename "${BIN}.sha256")"); \
+      install -D -m 0755 "$BIN" /usr/local/bin/glasstap; \
+      ln -sfn /usr/local/bin/glasstap /usr/local/bin/gtap; \
+      ln -sfn /usr/local/bin/glasstap /usr/local/bin/glassgate; \
+      ln -sfn /usr/local/bin/glasstap /usr/local/bin/ggate; \
+      /usr/local/bin/glasstap --no-banner version; \
     else \
-      echo "WARN: no vendored glassgate binary for arch ${ARCH} at ${BIN}"; \
+      echo "WARN: no vendored glasstap binary for arch ${ARCH} at ${BIN}"; \
     fi; \
-  else echo "INSTALL_SENTINEL=0: skipping Glassgate"; fi && \
-  rm -rf /tmp/glassgate-bin
+  else echo "INSTALL_SENTINEL=0: skipping Glasstap"; fi && \
+  rm -rf /tmp/glasstap-bin
 USER vscode
 
 # Install Oh My Zsh

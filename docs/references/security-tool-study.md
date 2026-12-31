@@ -41,7 +41,7 @@ API can create an escape worker. A generic Docker socket proxy that permits
 container creation is not a sufficient authorization boundary.
 
 **Recommended first deployment:** dedicated disposable VM with its own Docker
-runtime, approved image digests and a Glassgate-controlled egress boundary outside
+runtime, approved image digests and a Glasstap-controlled egress boundary outside
 worker control. No host workstation socket or general Glasscage credentials.
 An eventual sibling-worker implementation needs a typed broker/adapter enforcing
 image, mount, capability, network and resource policy on every create operation.
@@ -70,7 +70,7 @@ Evidence in release `docker-compose.yml`:
 worker seam, but the stock Compose deployment is not acceptable as-is. Separate
 operator orchestration from agent access, omit the socket-bearing CLI service,
 require worker authentication, remove host-gateway access and route all workload
-external traffic through Glassgate. An externally reachable HTTP worker is an
+external traffic through Glasstap. An externally reachable HTTP worker is an
 execution authority; URL/token selection must be restricted to the admitted run.
 The released worker's `NET_ADMIN` still favors a dedicated VM first.
 
@@ -78,28 +78,28 @@ Current development branch changes (such as different OpenShell defaults and
 capability reductions) must be re-reviewed after release; they are not used as
 justification for v2.2.2 readiness.
 
-## Glassgate coverage requirements
+## Glasstap coverage requirements
 
-A pinned maintainer-provisioned Glassgate engine is required. Do not fetch an
+A pinned maintainer-provisioned Glasstap engine is required. Do not fetch an
 unreviewed release automatically and do not fall back to the old engine.
 
 - VM/host-controlled firewall/network boundary, independent of worker privilege.
 - No alternate outbound network attached to a workload or control/model plane.
 - Explicit target/provider allowlists; dedicated run/worker attribution.
 - DNS, QUIC, IPv6, direct IP, alternate ports and private/control-plane destinations
-  tested for escape. Stopping Glassgate must leave workers blocked, not direct.
+  tested for escape. Stopping Glasstap must leave workers blocked, not direct.
 - CA trust and protocol inspection explicitly tested. Raw TCP and pinned TLS can
   be uninspectable; record or deny by policy, never imply decrypted coverage.
 - Docker registry pulls occur in the runtime/operator plane, not worker plane;
   pin and log them, with separate monitoring where needed.
-- Glassgate is an L7 policy/monitoring layer, not a replacement for hypervisor,
+- Glasstap is an L7 policy/monitoring layer, not a replacement for hypervisor,
   Docker API authorization, filesystem or kernel isolation.
 
 ## Next bounded implementation
 
 1. Add a dedicated VM/operator launcher specification, resource budgets and
    approved image digests. Decide how the UI reaches the operator without
-   exposing Docker or Glassgate admin credentials to coding agents.
+   exposing Docker or Glasstap admin credentials to coding agents.
 2. Build a no-model network harness first, with a local owned echo/test target,
    synthetic canaries and router-failure tests. Prove no unmonitored routes.
 3. Provision one tool at a time inside that environment. Version/help checks,

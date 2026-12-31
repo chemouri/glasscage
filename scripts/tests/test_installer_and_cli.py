@@ -298,7 +298,7 @@ class InstallerAndCliTests(unittest.TestCase):
                     self.assertTrue(pfile.is_file(), f"{script_name} did not create {pfile}")
                     data = json.loads(pfile.read_text(encoding="utf-8"))
                     certs = data["policies"]["Certificates"]["Install"]
-                    self.assertTrue(any("glassgate" in c for c in certs))
+                    self.assertTrue(any("glasstap" in c or "glassgate" in c for c in certs))
                     self.assertTrue(data["policies"]["Certificates"]["ImportEnterpriseRoots"])
                 finally:
                     proc.terminate()
@@ -685,6 +685,8 @@ class InstallerAndCliTests(unittest.TestCase):
             self.assertEqual(manifest.stat().st_mode & 0o777, 0o600)
             m_text = manifest.read_text(encoding="utf-8")
             self.assertIn(f"# repo_root={install_dir}", m_text)
+            self.assertIn(".devcontainer/brand.env", m_text)
+            self.assertIn("scripts/gcage-completion.bash", m_text)
             self.assertIn("control-panel/backend/profiles.py", m_text)
 
             # Clean invocation passes

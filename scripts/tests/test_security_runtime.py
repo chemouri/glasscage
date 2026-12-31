@@ -1000,3 +1000,47 @@ class NoLiveRouterSideEffectsTests(unittest.TestCase):
                  patch.object(module.subprocess, 'run', side_effect=forbid):
                 self.assertEqual(rm.allow_many(['offline.example']), ['offline.example'])
 
+    def test_router_config_hardens_tls_threshold_and_wait_ready_enforces_nft_guard(self):
+        self.assertIn('ui_bind: 127.0.0.1', module.DEFAULT_ROUTER_CONFIG)
+        self.assertIn('tls_fail_threshold: 0', module.DEFAULT_ROUTER_CONFIG)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = pathlib.Path(tmp)
+            bin_dir = ws / '.devcontainer/sentinel/bin'
+            bin_dir.mkdir(parents=True)
+            for arch in ('amd64', 'arm64'):
+                (bin_dir / f'glasstap-linux-{arch}').write_bytes(b'\x7fELF')
+
+            rm = module.RouterManager(ws)
+            docker_calls = []
+
+            def fake_run(args, **kwargs):
+                docker_calls.append((list(args), kwargs.get('check', True)))
+                return ''
+
+            class _Resp:
+                status = 200
+                def __enter__(self): return self
+                def __exit__(self, *a): return False
+
+            with patch.object(module, '_ensure_sec_network'), \
+                 patch.object(module, '_container_state', return_value=None), \
+                 patch.object(module, '_run', side_effect=fake_run), \
+                 patch.object(rm, 'token', return_value='tok'), \
+                 patch.object(module.urllib.request, 'urlopen', return_value=_Resp()), \
+                 patch.object(rm, 'sync_ip_redirects'):
+                rm.ensure()
+
+            run_cmd = next(args for args, _ in docker_calls if args[:2] == ['docker', 'run'])
+            self.assertIn('GLASSTAP_CONTAINER=1', run_cmd)
+            self.assertIn('GLASSTAP_POLICY_FILE=/gateway/egress.yaml', run_cmd)
+            self.assertTrue(any('glasstap-linux-' in a and ':/glasstap:ro' in a for a in run_cmd))
+
+            nft_calls = [(args, chk) for args, chk in docker_calls if args[:2] == ['docker', 'exec']]
+            self.assertTrue(nft_calls)
+            nft_cmd, nft_check = nft_calls[-1]
+            self.assertTrue(nft_check, 'wait_ready nft guard must fail closed (check=True)')
+            self.assertIn('inet (glasstap|glassgate)', nft_cmd[-1])
+            self.assertIn('sec_forward_drop', nft_cmd[-1])
+            self.assertIn('sec_ui_guard', nft_cmd[-1])
+

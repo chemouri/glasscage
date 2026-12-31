@@ -21,7 +21,7 @@ in an operator container managed from the **host**:
 | `startup.d/43-openhack.sh` | devcontainer | runs `openhack-ctl.sh ensure`, skipped when the switch is `0` |
 | `gcage-sec-openhack` | host Docker | pinned binary mounted read-only, docker socket, on `gcage-sec-net` only |
 | `gcage-sec-openhack-ui` | host Docker | dual-homed relay that publishes the dashboard on **host loopback** |
-| `gcage-sec-router` | host Docker | Glassgate egress router shared with Strix/Decepticon |
+| `gcage-sec-router` | host Docker | Glasstap egress router shared with Strix/Decepticon |
 | state | `scratchpad/security-tools/openhack/` | `.openhack/` (keys, scans, findings), `backup/`, `logs/`, `ui.port`, `state.json` |
 
 Pin: `scripts/security-tools/openhack.json` (version 2.1.1, per-arch SHA-256 of

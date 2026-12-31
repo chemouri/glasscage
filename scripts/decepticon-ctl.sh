@@ -98,7 +98,7 @@ install_decepticon() {
   sudo -n bash -c 'cat << "EOF" > /usr/local/bin/decepticon
 #!/bin/bash
 echo ""
-echo "  [gcage] Decepticon runs in an operator-managed container on the host with Glassgate routing."
+echo "  [gcage] Decepticon runs in an operator-managed container on the host with Glasstap routing."
 echo "          The Docker daemon is intentionally not mounted inside this devcontainer for security."
 echo ""
 echo "  To run a scan, exit '\''gcage shell'\'' and run from your HOST terminal:"

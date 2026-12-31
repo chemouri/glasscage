@@ -5,7 +5,7 @@ description: Use when asked to install, update, troubleshoot, or check REA (rea-
 
 # REA Operator (Glasscage)
 
-REA (`rea-agents`) runs inside the devcontainer (profile: `security`, `INSTALL_REA=0` by default) under a fail-closed Glassgate rule (`rea` + `Hopper`).
+REA (`rea-agents`) runs inside the devcontainer (profile: `security`, `INSTALL_REA=0` by default) under a fail-closed Glasstap rule (`rea` + `Hopper`).
 Read `docs/references/rea.md` for full layout, disk sizes, and caveats.
 
 ## From the host terminal (newbie quick start)

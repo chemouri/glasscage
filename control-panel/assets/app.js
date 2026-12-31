@@ -103,7 +103,7 @@ Follow the skill end to end: research before writing, then every step of \`skill
     {
       id: 'egress-audit',
       title: 'Inspect & Whitelist Tool Egress',
-      desc: 'Capture decrypted TLS flows with Glassgate and lock down egress.yaml.',
+      desc: 'Capture decrypted TLS flows with Glasstap and lock down egress.yaml.',
       skill: 'skills/sentinel-network-monitor/SKILL.md',
       fields: [
         { id: 'toolProc', group: 'Target', label: 'Process / tool name', placeholder: 'openwork', default: 'openwork' },
@@ -112,7 +112,7 @@ Follow the skill end to end: research before writing, then every step of \`skill
       build: (f) => `Audit and harden outbound network egress for \`${f.toolProc}\` using \`skills/sentinel-network-monitor/SKILL.md\`.
 
 Steps:
-1. Verify Glassgate is active (\`sentinel status\` and \`sentinel doctor --json\`).
+1. Verify Glasstap is active (\`sentinel status\` and \`sentinel doctor --json\`).
 2. Exercise \`${f.testCmd}\` while observing outbound domains and paths.
 3. Check \`/shared/logs/egress-violations.log\` and Sentinel flows to separate required API endpoints from telemetry/analytics domains.
 4. Update \`.devcontainer/sentinel/egress.yaml\` with a minimal fail-closed \`allowed_domains\` and \`blocked_domains\` rule for \`${f.toolProc}\`.
@@ -491,7 +491,7 @@ Steps:
       const res = await apiPost('/api/security-router/open-url', {});
       if (res.url) {
         window.open(res.url, '_blank', 'noopener,noreferrer');
-        toast('Opened Security Router Glassgate UI', 'good');
+        toast('Opened Security Router Glasstap UI', 'good');
       }
     });
   }
@@ -515,7 +515,7 @@ Steps:
       const res = await apiPost('/api/sentinel/open-url', {});
       if (res.url) {
         window.open(res.url, '_blank', 'noopener,noreferrer');
-        toast('Opened Glassgate Web UI', 'good');
+        toast('Opened Glasstap Web UI', 'good');
       }
     });
   }
@@ -727,7 +727,7 @@ Steps:
             <div class="row-main">
               <span class="dot ${secRouter.healthy && secRouter.firewall_active ? 'dot-good' : 'dot-warn'}"></span>
               <div class="row-text">
-                <div class="row-title">Security Egress Router (Glassgate)
+                <div class="row-title">Security Egress Router (Glasstap)
                   <span class="badge ${secRouter.healthy ? 'badge-good' : 'badge-warn'}">${secRouter.healthy ? 'Running' : (secRouter.running ? 'Starting' : 'Stopped')}</span>
                   <span class="badge ${secRouter.firewall_active ? 'badge-accent' : 'badge-warn'}">${secRouter.firewall_active ? 'Firewall Active' : 'Firewall Off'}</span>
                   <span class="badge mono">:${secRouter.ui_port}</span>
@@ -736,7 +736,7 @@ Steps:
               </div>
             </div>
             <div class="row-actions">
-              ${secRouter.healthy ? `<button class="btn btn-sm btn-primary" data-open-sec-router>Open Glassgate ${ICONS.external}</button>` : ''}
+              ${secRouter.healthy ? `<button class="btn btn-sm btn-primary" data-open-sec-router>Open Glasstap ${ICONS.external}</button>` : ''}
               ${secRouter.running
                 ? `<button class="btn btn-sm" data-sec-tool="router" data-sec-act="restart">Restart</button><button class="btn btn-sm btn-crit" data-sec-tool="router" data-sec-act="stop">Stop</button>`
                 : `<button class="btn btn-sm btn-good" data-sec-tool="router" data-sec-act="start">Start Router</button>`}
@@ -823,7 +823,7 @@ Steps:
             <div class="row-main">
               <span class="dot ${sent.running ? 'dot-good' : 'dot-warn'}"></span>
               <div class="row-text">
-                <div class="row-title">Glassgate
+                <div class="row-title">Glasstap
                   <span class="badge ${sent.running ? 'badge-good' : 'badge-warn'}">${sent.running ? 'Running' : 'Stopped'}</span>
                   <span class="badge ${sent.mode === 'enforce' ? 'badge-accent' : 'badge-warn'}">${esc((sent.mode || 'enforce').toUpperCase())}</span>
                   <span class="badge mono">:8090</span>
@@ -1200,13 +1200,13 @@ Steps:
             <h2 class="card-title">Traffic Inspection &amp; Wireshark</h2>
             <span class="badge ${sentUp ? 'badge-good' : 'badge-warn'}">${sentUp ? 'Sentinel Active' : 'Sentinel Stopped'}</span>
           </div>
-          <p class="subtle" style="margin:0">Inspects live decrypted container HTTPS/HTTP2/gRPC traffic via Glassgate API &amp; L7 PCAP recorder.</p>
+          <p class="subtle" style="margin:0">Inspects live decrypted container HTTPS/HTTP2/gRPC traffic via Glasstap API &amp; L7 PCAP recorder.</p>
           <div class="step-list">
             ${cmdRow('Live decrypted Wireshark GUI (or terminal fallback)', 'gcage inspect', 1)}
             ${cmdRow('Per-endpoint decrypted traffic summary / stats', 'gcage inspect --stats', 2)}
             ${cmdRow('Live decrypted L7 flow stream in terminal', 'gcage inspect --stdout', 3)}
             ${cmdRow('Record decrypted L7 PCAP snapshot (15s)', 'gcage inspect --record 15', 4)}
-            ${cmdRow('Stream live Glassgate flows in terminal', 'gcage sentinel stream all', 5)}
+            ${cmdRow('Stream live Glasstap flows in terminal', 'gcage sentinel stream all', 5)}
           </div>
         </section>
 

@@ -34,7 +34,7 @@
       },
       logs: [
         { kind: "good", text: "[gcage] Container running (glasscage-dev, local access only)" },
-        { kind: "good", text: "[glassgate] Outbound firewall active in ENFORCE mode" },
+        { kind: "good", text: "[glasstap] Outbound firewall active in ENFORCE mode" },
         { kind: "out", text: "[display] Browser desktop ready (link: gcage display url)" }
       ]
     };

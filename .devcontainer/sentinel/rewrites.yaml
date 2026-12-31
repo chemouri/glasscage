@@ -1,5 +1,5 @@
 # Sentinel Match & Replace Proxy Rewriting Rules
-# Seeded once to /shared/rewrites.yaml and live-reloaded by Glassgate.
+# Seeded once to /shared/rewrites.yaml and live-reloaded by Glasstap.
 # All built-in rules are disabled placeholder templates — click 'Copy & Edit' in
 # Sentinel Web UI (Tab 6: Match & Replace) to customize and activate.
 version: "1.0"

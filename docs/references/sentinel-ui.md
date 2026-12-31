@@ -1,13 +1,13 @@
-# Glassgate Web UI (`sentinel-ui` compatibility seam)
+# Glasstap Web UI (`sentinel-ui` compatibility seam)
 
-Glassgate (`v0.5.9` vendored) provides the L7 inspection and policy engine
+Glasstap (`v0.6.0` vendored) provides the L7 inspection and policy engine
 behind Glasscage's `sentinel` compatibility seam. Existing `gcage sentinel ...`,
 `INSTALL_SENTINEL`, `/var/lib/sentinel`, named volumes, and
 `/shared/{egress,rewrites}.yaml` remain unchanged. The underlying binary
-commands are `glassgate` / `ggate`. Rebuild an older container to install the
-bundled maintainer-pinned Glassgate binary.
+commands are `glasstap` / `gtap` (with `glassgate` / `ggate` symlinks). Rebuild an older container to install the
+bundled maintainer-pinned Glasstap binary.
 
-Refresh release assets with `scripts/update-glassgate-bin.sh --from-release
+Refresh release assets with `scripts/update-glasstap-bin.sh --from-release
 v0.5.9`. Both architecture archives require release SHA256 checksums. Only the
 public host CA certificate is bundled; private keys and UI tokens must never
 be vendored.
@@ -18,7 +18,7 @@ A self-contained, local SecOps web interface for monitoring AI coding agents ins
 
 ## 1. Architecture
 
-Sentinel runs as the pure-Rust single binary **`glassgate`** (`/usr/local/bin/glassgate`, vendored at `.devcontainer/sentinel/bin/glassgate-linux-amd64`) launched as `root` with an embedded offline Web UI on `0.0.0.0:8090` (published host-loopback-only at `127.0.0.1:8090:8090`), root-only credentials in `/var/lib/sentinel/creds/` (`0700`/`0600`), and live shared configs/captures/logs under `/shared/` (`egress.yaml`, `rewrites.yaml`, `captures/`, `logs/`).
+Sentinel runs as the pure-Rust single binary **`glasstap`** (`/usr/local/bin/glasstap`, vendored at `.devcontainer/sentinel/bin/glasstap-linux-amd64`) launched as `root` with an embedded offline Web UI on `0.0.0.0:8090` (published host-loopback-only at `127.0.0.1:8090:8090`), root-only credentials in `/var/lib/sentinel/creds/` (`0700`/`0600`), and live shared configs/captures/logs under `/shared/` (`egress.yaml`, `rewrites.yaml`, `captures/`, `logs/`).
 
 Core capabilities built into the single binary:
 
@@ -41,7 +41,7 @@ Untrusted or prompt-injected AI agents run inside the container as the `vscode` 
    - Every `/api/*` and `/api/ws/*` route rejects unauthenticated or invalid requests with `401` / `403`.
    - Host CLI `./scripts/gcage sentinel url` / `token` fetches it via `docker exec -u 0` and prints `http://127.0.0.1:8090/?token=<TOKEN>`.
 2. **Offline zero-CDN assets & XSS protection**:
-   - All JS/CSS/SVG assets are embedded offline directly inside the `glassgate` binary (`rust-embed`).
+   - All JS/CSS/SVG assets are embedded offline directly inside the `glasstap` binary (`rust-embed`).
    - Strict `Content-Security-Policy` headers (`default-src 'self'`, `script-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'`) and safe DOM rendering (`textContent`, never raw `innerHTML` for captured payloads).
 3. **`sharkd` & filesystem isolation**:
    - Requests outside `/shared/captures/` (including `..` path traversal) are rejected with `403`.

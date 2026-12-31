@@ -44,7 +44,7 @@ TOOL_DEFS: list[dict[str, Any]] = [
     {"id": "decepticon", "key": "INSTALL_DECEPTION", "label": "Decepticon", "category": "security", "desc": "Red-team agent (profile: security)", "bin": "decepticon"},
     {"id": "openhack", "key": "INSTALL_OPENHACK", "label": "OpenHack", "category": "security", "desc": "AI source scanner + pentest harness, web dashboard (profile: security)", "bin": "openhack"},
     {"id": "rea", "key": "INSTALL_REA", "label": "REA", "category": "security", "desc": "Reverse-engineering MCP/CLI + Hopper demo + pwntools (profile: security)", "bin": "rea"},
-    {"id": "sentinel", "key": "INSTALL_SENTINEL", "label": "Glassgate", "category": "security", "desc": "Pure-Rust L7 MITM proxy, policy guard & WebUI (:8090)", "bin": "glassgate", "port": 8090},
+    {"id": "sentinel", "key": "INSTALL_SENTINEL", "label": "Glasstap", "category": "security", "desc": "Pure-Rust L7 MITM proxy, policy guard & WebUI (:8090)", "bin": "glasstap", "port": 8090},
 ]
 
 TOOL_IDS = tuple(t["id"] for t in TOOL_DEFS)
@@ -575,19 +575,30 @@ gateways = {
     },
 }
 
-# 4. Glassgate (Egress Guard)
-sentinel_pid = pid_alive("/shared/daemon.pid", "glassgate") or pid_alive("/shared/logs/sentinel.pid")
+# 4. Glasstap (Egress Guard)
+sentinel_pid = (
+    pid_alive("/shared/daemon.pid", "glasstap")
+    or pid_alive("/shared/daemon.pid", "glassgate")
+    or pid_alive("/shared/logs/sentinel.pid")
+)
 sentinel_ui = tcp_open(8090)
 if not sentinel_ui:
     try:
-        _bf = pathlib.Path("/run/glassgate-ui.bind")
-        _bh = _bf.read_text(encoding="utf-8", errors="replace").strip() if _bf.is_file() else ""
-        if _bh:
-            with socket.create_connection((_bh, 8090), timeout=0.3):
-                sentinel_ui = True
+        for _bp in ("/run/glasstap-ui.bind", "/run/glassgate-ui.bind"):
+            _bf = pathlib.Path(_bp)
+            _bh = _bf.read_text(encoding="utf-8", errors="replace").strip() if _bf.is_file() else ""
+            if _bh:
+                with socket.create_connection((_bh, 8090), timeout=0.3):
+                    sentinel_ui = True
+                break
     except OSError:
         pass
-sentinel_installed = bool(shutil.which("glassgate")) or pathlib.Path("/usr/local/bin/glassgate").exists()
+sentinel_installed = (
+    bool(shutil.which("glasstap"))
+    or pathlib.Path("/usr/local/bin/glasstap").exists()
+    or bool(shutil.which("glassgate"))
+    or pathlib.Path("/usr/local/bin/glassgate").exists()
+)
 
 # 5. VPN
 vpn_pid = pid_alive("/shared/logs/vpn.pid", "openvpn")
@@ -938,7 +949,7 @@ PY
             },
             {
                 "id": "sentinel",
-                "label": "Glassgate",
+                "label": "Glasstap",
                 "sub": f"L7 Proxy · {egress['mode'].upper()} · :8090",
                 "url": "http://127.0.0.1:8090",
                 "port": 8090,

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Host/container L7 traffic inspector backed by Glassgate's live HTTP & WebSocket API.
+"""Host/container L7 traffic inspector backed by Glasstap's live HTTP & WebSocket API.
 
-Talks to Glassgate inside the devcontainer without ever exposing the root-only
+Talks to Glasstap inside the devcontainer without ever exposing the root-only
 UI bearer token on the command line or stdout. Strictly Python 3.9+ stdlib only.
 """
 from __future__ import annotations
@@ -223,18 +223,19 @@ def _read_local_token() -> str:
     try:
         return pathlib.Path(TOKEN_PATH).read_text(encoding="utf-8").strip()
     except OSError as exc:
-        raise RuntimeError(f"Cannot read Glassgate UI token at {TOKEN_PATH}: {exc}") from exc
+        raise RuntimeError(f"Cannot read Glasstap UI token at {TOKEN_PATH}: {exc}") from exc
 
 
 def _resolve_ui_host(port: int) -> str:
     env_host = os.environ.get("SENTINEL_UI_BIND", "").strip()
     if env_host:
         return env_host
-    bind_file = pathlib.Path("/run/glassgate-ui.bind")
-    if bind_file.is_file():
-        val = bind_file.read_text(encoding="utf-8", errors="replace").strip()
-        if val:
-            return val
+    for bind_path in ("/run/glasstap-ui.bind", "/run/glassgate-ui.bind"):
+        bind_file = pathlib.Path(bind_path)
+        if bind_file.is_file():
+            val = bind_file.read_text(encoding="utf-8", errors="replace").strip()
+            if val:
+                return val
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=0.3):
             return "127.0.0.1"

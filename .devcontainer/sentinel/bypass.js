@@ -1,7 +1,7 @@
 // OPT-IN ONLY - not loaded automatically anywhere in this devcontainer.
 //
 // Fallback for a specific Node.js tool that ignores NODE_EXTRA_CA_CERTS / the
-// system trust store and hard-fails TLS even after the Glassgate CA has
+// system trust store and hard-fails TLS even after the Glasstap CA has
 // been installed. This disables TLS validation for that process's ENTIRE outbound
 // TLS stack (not just proxied traffic), so only ever apply it to the one
 // stubborn process, never globally:

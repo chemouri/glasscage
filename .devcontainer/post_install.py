@@ -453,10 +453,10 @@ def _sentinel_tool_enabled() -> bool:
 
 
 def setup_sentinel():
-    """Wire up the Glassgate tool (pure-Rust single binary).
+    """Wire up the Glasstap tool (pure-Rust single binary).
 
     The wrapper and vendored binary stay under /workspace/.devcontainer/sentinel
-    (read-only mount); /usr/local/bin/glassgate is installed by Dockerfile
+    (read-only mount); /usr/local/bin/glasstap is installed by Dockerfile
     (or symlinked from the vendored binary as fallback), and /usr/local/bin/sentinel
     symlinks to sentinel.sh so edits take effect immediately.
 
@@ -500,30 +500,36 @@ def setup_sentinel():
         elif dest.exists():
             print(f"[post_install] Keeping existing {dest}", file=sys.stderr)
 
-    # Fallback symlink for glassgate binary if running on an older image
-    # built before Dockerfile copied it to /usr/local/bin/glassgate.
-    rust_bin = Path("/usr/local/bin/glassgate")
+    # Fallback symlink for glasstap binary if running on an older image
+    # built before Dockerfile copied it to /usr/local/bin/glasstap.
+    rust_bin = Path("/usr/local/bin/glasstap")
     if not rust_bin.exists():
         arch = subprocess.run(
             ["dpkg", "--print-architecture"], capture_output=True, text=True, check=False
         ).stdout.strip() or "amd64"
-        vendored = src_dir / "bin" / f"glassgate-linux-{arch}"
+        vendored = src_dir / "bin" / f"glasstap-linux-{arch}"
+        if not vendored.exists():
+            vendored = src_dir / "bin" / f"glassgate-linux-{arch}"
         if vendored.exists():
             subprocess.run(["sudo", "ln", "-sfn", str(vendored), str(rust_bin)], check=False)
+            subprocess.run(["sudo", "ln", "-sfn", str(rust_bin), "/usr/local/bin/gtap"], check=False)
+            subprocess.run(["sudo", "ln", "-sfn", str(rust_bin), "/usr/local/bin/glassgate"], check=False)
             subprocess.run(["sudo", "ln", "-sfn", str(rust_bin), "/usr/local/bin/ggate"], check=False)
             print(f"[post_install] Linked {rust_bin} -> {vendored}", file=sys.stderr)
+        elif Path("/usr/local/bin/glassgate").exists():
+            rust_bin = Path("/usr/local/bin/glassgate")
 
     if rust_bin.exists():
         _ensure_egress_sentinel_ca_trusted(rust_bin)
     else:
         print(
-            "[post_install] Warning: /usr/local/bin/glassgate missing; CA trust skipped",
+            "[post_install] Warning: /usr/local/bin/glasstap missing; CA trust skipped",
             file=sys.stderr,
         )
 
 
 def _ensure_egress_sentinel_ca_trusted(rust_bin: Path):
-    """Generate and trust Glassgate's Root CA in the container system trust store.
+    """Generate and trust Glasstap's Root CA in the container system trust store.
 
     Also cleans up any legacy mitmproxy or egress-sentinel CA certs left over from
     older image builds so no duplicate CA entries accumulate.
@@ -531,6 +537,12 @@ def _ensure_egress_sentinel_ca_trusted(rust_bin: Path):
     env_args = [
         "sudo",
         "env",
+        "GLASSTAP_CONTAINER=1",
+        "GLASSTAP_CONFIG_DIR=/var/lib/sentinel",
+        "GLASSTAP_CREDS_DIR=/var/lib/sentinel/creds",
+        "GLASSTAP_CACHE_DIR=/shared",
+        "GLASSTAP_POLICY_FILE=/shared/egress.yaml",
+        "GLASSTAP_REWRITES_FILE=/shared/rewrites.yaml",
         "GLASSGATE_CONTAINER=1",
         "GLASSGATE_CONFIG_DIR=/var/lib/sentinel",
         "GLASSGATE_CREDS_DIR=/var/lib/sentinel/creds",
@@ -550,10 +562,10 @@ def _ensure_egress_sentinel_ca_trusted(rust_bin: Path):
     ]
     res = subprocess.run(env_args, capture_output=True, text=True, check=False)
     if res.returncode == 0:
-        print(f"[post_install] Glassgate CA trusted: {res.stdout.strip()}", file=sys.stderr)
+        print(f"[post_install] Glasstap CA trusted: {res.stdout.strip()}", file=sys.stderr)
     else:
         print(
-            f"[post_install] Warning: glassgate ca install exited {res.returncode}: {res.stderr.strip()}",
+            f"[post_install] Warning: glasstap ca install exited {res.returncode}: {res.stderr.strip()}",
             file=sys.stderr,
         )
         return
@@ -568,12 +580,19 @@ def _ensure_egress_sentinel_ca_trusted(rust_bin: Path):
             subprocess.run(["sudo", "rm", "-f", str(legacy_cert)], check=False)
             print(f"[post_install] Removed legacy CA cert {legacy_cert}", file=sys.stderr)
             removed_legacy = True
+    if Path("/usr/local/share/ca-certificates/glasstap-ca.crt").exists():
+        old_gg = Path("/usr/local/share/ca-certificates/glassgate-ca.crt")
+        if old_gg.exists():
+            subprocess.run(["sudo", "rm", "-f", str(old_gg)], check=False)
+            removed_legacy = True
     if removed_legacy:
         subprocess.run(["sudo", "update-ca-certificates", "--fresh"], check=False)
 
-    # `sudo ... glassgate ca install` runs with HOME=/root, so it misses the
+    # `sudo ... glasstap ca install` runs with HOME=/root, so it misses the
     # vscode user's Chromium/Electron NSS store (~/.pki/nssdb). Populate it as
     # vscode directly whenever certutil (libnss3-tools) is installed.
+    _trust_ca_in_user_nssdb(Path("/usr/local/share/ca-certificates/glasstap-ca.crt"), "Glasstap Local CA")
+    _trust_ca_in_user_nssdb(Path("/usr/local/share/ca-certificates/glasstap-host-ca.crt"), "Glasstap Host Local CA")
     _trust_ca_in_user_nssdb(Path("/usr/local/share/ca-certificates/glassgate-ca.crt"), "Glassgate Root CA")
     _trust_ca_in_user_nssdb(Path("/usr/local/share/ca-certificates/glassgate-host-ca.crt"), "Glassgate Host Root CA")
 

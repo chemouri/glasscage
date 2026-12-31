@@ -302,10 +302,10 @@
     "ATX_DISABLE_TELEMETRY": "true",
     // GitHub CLI (https://docs.github.com/en/github-cli/github-cli/github-cli-telemetry)
     "GH_TELEMETRY": "false",
-    // Glassgate: traffic reaches the pure-Rust transparent proxy via an
+    // Glasstap: traffic reaches the pure-Rust transparent proxy via an
     // isolated iptables chain (EGRESS_SENTINEL), not via HTTP_PROXY env vars.
     // SSL_CERT_FILE and NODE_EXTRA_CA_CERTS ensure TLS clients trust the
-    // Glassgate Local CA automatically.
+    // Glasstap Local CA automatically.
     // Put multica's per-task workspaces alongside the other agents' working
     // dirs instead of ~/multica_workspaces, so all three follow one convention
     // and their output is visible on the host.

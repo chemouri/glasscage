@@ -86,7 +86,7 @@ Notes for automation:
   input — useful when a human is already working.
 - **Streamable HTTP MCP (`/mcp`)**: Run `gcage display mcp` to print a
   ready-to-paste `.mcp.json` snippet for `POST http://127.0.0.1:7900/mcp`
-  (`Authorization: Bearer <token>`). Follows Glassgate's `/mcp` pattern with
+  (`Authorization: Bearer <token>`). Follows Glasstap's `/mcp` pattern with
   boundary isolation (X11 computer-use, MP4/PNG capture, allowlisted app
   lifecycle, cross-toolkit AT-SPI2 accessibility for GTK/Qt/Firefox/LibreOffice,
   Gecko/Camoufox Marionette, and Electron CDP tools; token rotation/revocation

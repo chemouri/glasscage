@@ -183,17 +183,38 @@ install_jdk25() {
     info "JDK 25 already present at $JDK25_DIR"
     return 0
   fi
-  local arch a_arch tmp
+  local arch a_arch tmp api meta url sha
   arch="$(dpkg --print-architecture 2>/dev/null || uname -m)"
   case "$arch" in
     amd64|x86_64) a_arch="x64" ;;
     arm64|aarch64) a_arch="aarch64" ;;
     *) err "unsupported architecture for Adoptium JDK 25: $arch"; return 1 ;;
   esac
+  info "Resolving Temurin JDK 25 ($a_arch) release & checksum from Adoptium..."
+  api="https://api.adoptium.net/v3/assets/latest/25/hotspot?architecture=${a_arch}&image_type=jdk&os=linux&vendor=eclipse"
+  meta="$(curl -fsSL --retry 3 -H 'Accept: application/json' "$api")" || {
+    err "failed to query Adoptium JDK 25 API"; return 1
+  }
+  read -r url sha < <(python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+for item in d if isinstance(d, list) else []:
+    pkg = ((item.get("binary") or {}).get("package") or {})
+    link = pkg.get("link") or ""
+    csum = (pkg.get("checksum") or "").lower()
+    if link and len(csum) == 64:
+        print(link, csum)
+        sys.exit(0)
+sys.exit(1)
+' <<<"$meta") || { err "Adoptium API response lacked a valid JDK 25 package/sha256"; return 1; }
+  if [[ ! "$sha" =~ ^[0-9a-f]{64}$ ]]; then
+    err "Adoptium JDK 25 asset lacked a valid sha256 checksum (refusing unverified download)"
+    return 1
+  fi
   tmp="$(mktemp -d)"
-  info "Downloading Temurin JDK 25 ($a_arch) from Adoptium..."
-  local url="https://api.adoptium.net/v3/binary/latest/25/ga/linux/${a_arch}/jdk/hotspot/normal/eclipse"
+  info "Downloading Temurin JDK 25 ($a_arch)..."
   curl -fsSL --retry 3 --retry-delay 2 -L "$url" -o "$tmp/jdk25.tar.gz" || { rm -rf "$tmp"; err "JDK 25 download failed"; return 1; }
+  echo "${sha}  $tmp/jdk25.tar.gz" | sha256sum -c - || { rm -rf "$tmp"; err "JDK 25 SHA-256 verification failed"; return 1; }
   sudo -n rm -rf "$JDK25_DIR"
   sudo -n mkdir -p "$JDK25_DIR"
   sudo -n tar -xzf "$tmp/jdk25.tar.gz" -C "$JDK25_DIR" --strip-components=1 || { rm -rf "$tmp"; err "JDK 25 extract failed"; return 1; }

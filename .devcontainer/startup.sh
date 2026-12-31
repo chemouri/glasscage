@@ -31,7 +31,7 @@ if [ -f /workspace/scripts/_tools.sh ]; then
 fi
 type tool_enabled >/dev/null 2>&1 || tool_enabled() { return 0; }
 
-# Network monitoring (pure-Rust Glassgate). Its own `start` is a no-op
+# Network monitoring (pure-Rust Glasstap). Its own `start` is a no-op
 # if already running, and INSTALL_SENTINEL=0 skips it cleanly.
 if ! tool_enabled sentinel; then
   log "sentinel disabled (INSTALL_SENTINEL=0 in .devcontainer/tools.env), skipping"

@@ -183,7 +183,7 @@
         <div class="sec-head">
           <p class="sec-kicker">Network</p>
           <h2 id="ev-title" class="sec-title">See what each tool sends. Decide what gets out.</h2>
-          <p class="sec-lead">IDEs and agent CLIs often keep sending hardware profiles and analytics after you turn telemetry off. Glasscage shows the requests per process and enforces plain-text rules. Inspection is powered by <a href="https://correlens.github.io/glassgate/" rel="noopener">Glassgate</a>, our open-source local proxy.</p>
+          <p class="sec-lead">IDEs and agent CLIs often keep sending hardware profiles and analytics after you turn telemetry off. Glasscage shows the requests per process and enforces plain-text rules. Inspection is powered by <a href="https://correlens.github.io/glasstap/" rel="noopener">Glasstap</a>, our open-source local proxy.</p>
         </div>
 
         <div class="evidence-grid">
@@ -407,8 +407,8 @@ gcage desktop my-ide status</code></pre>
           <p>No. Containers share a kernel with the host (or with the Docker Desktop / OrbStack VM on macOS and Windows). Glasscage isolates your files, local ports and outbound traffic, which is what day-to-day engineering and tool evaluation need. For untrusted kernel exploits or malware, use a disposable VM. The threat model is in <a href="https://github.com/chemouri/glasscage/blob/main/SECURITY.md" rel="noopener">SECURITY.md</a>.</p>
         </details>
         <details>
-          <summary>How is Glasscage related to Glassgate?</summary>
-          <p><a href="https://correlens.github.io/glassgate/" rel="noopener">Glassgate</a> is the local inspection proxy. Glasscage is the full workstation: the container, desktop, profiles and Control Panel, with Glassgate inside it doing the network inspection. You can use Glassgate on its own; Glasscage bundles it.</p>
+          <summary>How is Glasscage related to Glasstap?</summary>
+          <p><a href="https://correlens.github.io/glasstap/" rel="noopener">Glasstap</a> is the local inspection proxy. Glasscage is the full workstation: the container, desktop, profiles and Control Panel, with Glasstap inside it doing the network inspection. You can use Glasstap on its own; Glasscage bundles it.</p>
         </details>
         <details>
           <summary>Is it only for AI coding agents?</summary>
@@ -447,7 +447,7 @@ gcage desktop my-ide status</code></pre>
 
   <footer class="foot">
     <div class="shell foot-row">
-      <p>Glasscage · Apache-2.0 · No telemetry. Built on <a href="https://correlens.github.io/glassgate/" rel="noopener">Glassgate</a>.</p>
+      <p>Glasscage · Apache-2.0 · No telemetry. Built on <a href="https://correlens.github.io/glasstap/" rel="noopener">Glasstap</a>.</p>
       <nav aria-label="Footer">
         <a href="https://github.com/chemouri/glasscage/releases/latest" rel="noopener">Releases</a>
         <a href="https://github.com/chemouri/glasscage#readme" rel="noopener">README</a>

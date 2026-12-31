@@ -61,9 +61,9 @@ Based on source code analysis of [Mag1cFall/AIStudio2API](https://github.com/Mag
 
 ## 4. Threat Model: Proxy Escapes, Obfuscation & Mitigations
 
-| Threat / Attack Vector | Attack Mechanism | Mitigation in Glassgate |
+| Threat / Attack Vector | Attack Mechanism | Mitigation in Glasstap |
 | :--- | :--- | :--- |
-| **1. Domain Fronting / Host Mismatch (Squid escape)** | Attacker sends allowed SNI (`aistudio.google.com`) in TLS ClientHello, but puts `Host: evil.com` inside the encrypted HTTP payload. | **Double-Check Enforcement**: Glassgate terminates TLS. The engine verifies that `SNI == Host Header == Whitelist Pattern`. If there is any discrepancy, the connection is immediately terminated. |
+| **1. Domain Fronting / Host Mismatch (Squid escape)** | Attacker sends allowed SNI (`aistudio.google.com`) in TLS ClientHello, but puts `Host: evil.com` inside the encrypted HTTP payload. | **Double-Check Enforcement**: Glasstap terminates TLS. The engine verifies that `SNI == Host Header == Whitelist Pattern`. If there is any discrepancy, the connection is immediately terminated. |
 | **2. DNS Tunneling Exfiltration** | Attacker encodes stolen credentials in DNS queries (`<token>.attacker.com`) over UDP:53, bypassing HTTP proxies. | **Kernel-Level DNS Lockdown**: Block outbound UDP:53 to non-whitelisted resolvers. Force all DNS through local container resolvers. |
 | **3. Direct IP Access (No SNI)** | Attacker opens raw TCP socket directly to `198.51.100.1:443` without sending an SNI. | **Enforce SNI Requirement**: The proxy drops any connection lacking a valid whitelisted SNI. |
 | **4. Living-off-the-Land (Cloud Storage Exfiltration)** | Attacker uploads tokens to their own Google Drive or GCS bucket (`POST https://www.googleapis.com/upload/drive/v3/files`), exploiting broad `*.google.com` rules. | **Strict Subdomain Scoping**: Explicitly deny `drive.google.com`, `storage.googleapis.com`, and `docs.google.com` in the policy. |
@@ -134,8 +134,8 @@ services:
 
 1. **Policy File (`/shared/egress.yaml`)**:
    Editable from host or container; changes reload dynamically.
-2. **Native Policy Engine (`glassgate`)**:
-   Built directly into the pure-Rust `glassgate` daemon (`INSTALL_SENTINEL=1` by default). Evaluates every connection against active policies, logs violations to `/shared/logs/egress-violations.log`, and enforces fail-closed blocking on violations.
+2. **Native Policy Engine (`glasstap`)**:
+   Built directly into the pure-Rust `glasstap` daemon (`INSTALL_SENTINEL=1` by default). Evaluates every connection against active policies, logs violations to `/shared/logs/egress-violations.log`, and enforces fail-closed blocking on violations.
 3. **CLI Commands (`gcage egress`)**:
    - `gcage egress status`: Shows current policy mode, active rules, and violation counts.
    - `gcage egress log`: Follows or dumps the violation log.

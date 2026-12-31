@@ -7,8 +7,8 @@ hundreds of ordinary-sized frames.
 
 Endpoints are named from TLS SNI / HTTP Host / HTTP2 :authority where
 available, falling back to the bare IP. Loopback traffic is skipped: with the
-transparent proxy every request appears twice (client -> glassgate over
-127.0.0.1, then glassgate -> origin), and only the second leg is real
+transparent proxy every request appears twice (client -> glasstap over
+127.0.0.1, then glasstap -> origin), and only the second leg is real
 external egress - counting both would roughly double every number.
 
 Usage:

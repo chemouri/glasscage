@@ -38,11 +38,13 @@ def check():
             continue
         hosts = ['127.0.0.1']
         if service == 'sentinel':
-            bind_file = pathlib.Path('/run/glassgate-ui.bind')
-            if bind_file.is_file():
-                val = bind_file.read_text(encoding='utf-8', errors='replace').strip()
-                if val and val not in hosts:
-                    hosts.insert(0, val)
+            for bind_path in ('/run/glasstap-ui.bind', '/run/glassgate-ui.bind'):
+                bind_file = pathlib.Path(bind_path)
+                if bind_file.is_file():
+                    val = bind_file.read_text(encoding='utf-8', errors='replace').strip()
+                    if val and val not in hosts:
+                        hosts.insert(0, val)
+                    break
             try:
                 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
                     s.connect(('1.1.1.1', 80))

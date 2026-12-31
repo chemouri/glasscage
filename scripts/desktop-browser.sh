@@ -73,7 +73,7 @@ ensure_camoufox_runtime() {
   ln -f "$bin" "$alias_bin" 2>/dev/null || cp -f "$bin" "$alias_bin" 2>/dev/null || true
   chmod u+x "$alias_bin" 2>/dev/null || true
 
-  # Ensure distribution/policies.json trusts Glassgate CA(s) instead of
+  # Ensure distribution/policies.json trusts Glasstap CA(s) instead of
   # any stale legacy CA path.
   local pdir="$bdir/distribution"
   local pfile="$pdir/policies.json"
@@ -83,6 +83,8 @@ import json, os, sys
 
 pfile = sys.argv[1]
 ca_candidates = [
+    "/usr/local/share/ca-certificates/glasstap-ca.crt",
+    "/usr/local/share/ca-certificates/glasstap-host-ca.crt",
     "/usr/local/share/ca-certificates/glassgate-ca.crt",
     "/usr/local/share/ca-certificates/glassgate-host-ca.crt",
     "/usr/local/share/ca-certificates/egress-sentinel-ca.crt",

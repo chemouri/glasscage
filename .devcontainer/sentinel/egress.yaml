@@ -19,7 +19,7 @@ mitigations:
 # in-app privacy mode (cosy-data-policy: DISAGREE): Alibaba ARMS APM collectors on
 # api*.qoder.sh, product tracking & telemetry/product heartbeats on center.qoder.sh
 # (ships a host CPU/RAM/disk-I/O profiler plus user & machine IDs), and
-# BUSINESS_FINISH analytics events. Same rules as `glassgate templates apply
+# BUSINESS_FINISH analytics events. Same rules as `glasstap templates apply
 # qoder-ide-telemetry` (vendored binary in .devcontainer/sentinel/bin).
 sinkhole_paths:
   - "^/apm/.*"
@@ -29,7 +29,7 @@ sinkhole_paths:
   - "^/algo/api/v2/service/business/finish.*"
 
 services:
-  # Note: glassgate matches /proc/<pid>/comm. Because scripts/desktop-browser.sh
+  # Note: glasstap matches /proc/<pid>/comm. Because scripts/desktop-browser.sh
   # reuses the Camoufox binary (camoufox / camoufox-bin) for interactive desktop
   # browsing and OAuth flows, switch sentinel to audit mode or temporarily add
   # the target OAuth domain when running interactive browser sign-ins under

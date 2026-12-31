@@ -10,12 +10,12 @@ This product includes software adapted from:
   discovery, teardown, and sync ergonomics from `install.sh` and has been
   substantially extended for Glasscage.
 
-- Glassgate, by Correlens (https://correlens.com) and Glassgate contributors
-  https://github.com/Correlens/glassgate
+- Glasstap (formerly Glassgate), by Correlens (https://correlens.com) and Glasstap contributors
+  https://github.com/Correlens/glasstap
   Licensed under the Apache License, Version 2.0.
   Unmodified prebuilt binaries are redistributed in `.devcontainer/sentinel/bin/`
-  and its agent runbook in `skills/glassgate/SKILL.md`. Its license and NOTICE
-  ship alongside the binaries (`LICENSE.glassgate`, `NOTICE.glassgate`).
+  and its agent runbook in `skills/glasstap/SKILL.md`. Its license and NOTICE
+  ship alongside the binaries (`LICENSE.glasstap`, `NOTICE.glasstap`).
 
 - Self-hosted web fonts in `docs/site/assets/fonts/`
   Bricolage Grotesque, Source Sans 3, and JetBrains Mono are licensed under

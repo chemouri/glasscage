@@ -26,7 +26,7 @@ Default port is **`8008`**, dynamically probed upward through **`8040`** on both
 
 - `gflow serve` binds to `0.0.0.0` inside the container so Docker port forwarding works. Upstream refuses non-loopback binds (exit code `11`) unless `GFLOW_CLI_DAEMON_TOKEN` is set, and enforces `Authorization: Bearer <token>` on every route (`401` without a valid token).
 - `scripts/gflow-ctl.sh` seeds `~/.gflow/.env` (`0600`) with `GFLOW_CLI_DAEMON_TOKEN` (mirrored as `PROXY_API_KEY`), `GFLOW_CLI_TELEMETRY=0`, `GFLOW_CLI_UPDATE_CHECK=false`, and `GFLOW_CLI_BROWSER_VISIBILITY=auto`.
-- Glassgate egress policy (`.devcontainer/sentinel/egress.yaml`, rule `gflow`) allows Google Flow, Google auth, PyPI, GitHub, and audio hosts while explicitly blocking:
+- Glasstap egress policy (`.devcontainer/sentinel/egress.yaml`, rule `gflow`) allows Google Flow, Google auth, PyPI, GitHub, and audio hosts while explicitly blocking:
   - `gflow-telemetry.ffroliva.workers.dev`
   - `captcha.haqimi.uk`
   - `drive.google.com`, `docs.google.com`, `sheets.google.com`

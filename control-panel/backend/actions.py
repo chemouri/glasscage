@@ -283,7 +283,7 @@ class ActionDispatcher:
     def get_security_router_open_url(self) -> dict[str, Any]:
         rc, out = self._run_sync([self.gcage, "security-tool", "router", "url"], timeout=8.0)
         if rc != 0:
-            raise ActionError(500, out or "Could not fetch security router Glassgate URL")
+            raise ActionError(500, out or "Could not fetch security router Glasstap URL")
         m = re.search(r"(https?://127\.0\.0\.1:\d+/\?token=[A-Za-z0-9._~-]+)", out)
         if not m:
             raise ActionError(500, "No tokenized security router URL returned (is gcage-sec-router running?)")

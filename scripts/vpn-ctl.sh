@@ -26,12 +26,12 @@
 #
 # HOW THIS COEXISTS WITH SENTINEL - it composes, nothing here fights it:
 #
-#   app (vscode) --REDIRECT--> glassgate (root, decrypts) --default route--> tun0
+#   app (vscode) --REDIRECT--> glasstap (root, decrypts) --default route--> tun0
 #   openvpn (root, UDP/1194) ----------------------------------------------------> direct
 #
-# The GLASSGATE nat chain matches `-p tcp` and RETURNs on `mark match 0x1337`
-# (Glassgate's own outbound `SO_MARK`). Our tunnel is UDP, so it never enters
-# the TCP redirect chain, while Glassgate's own upstream connections follow the
+# The GLASSTAP nat chain matches `-p tcp` and RETURNs on `mark match 0x1337`
+# (Glasstap's own outbound `SO_MARK`). Our tunnel is UDP, so it never enters
+# the TCP redirect chain, while Glasstap's own upstream connections follow the
 # default route into the tunnel. Net effect: the VPN changes the exit IP without
 # blinding Glassgate - every prompt and reply is still visible in `devc inspect`.
 set -uo pipefail
@@ -67,7 +67,7 @@ PROVIDER_CA_URL="${VPN_PROVIDER_CA_URL:-https://black.riseup.net/ca.crt}"
 
 DEFAULT_LOCATION="${VPN_DEFAULT_LOCATION:-Amsterdam}"
 # UDP on purpose: sentinel's redirect only matches TCP, so a UDP tunnel never
-# even reaches glassgate. 1194 is the standard port; 53 and 80 are the
+# even reaches glasstap. 1194 is the standard port; 53 and 80 are the
 # provider's censorship-evasion alternatives.
 # How many of a location's gateways to try before giving up. A gateway can
 # complete the handshake and forward nothing (see do_up), so one is not enough;
@@ -356,13 +356,13 @@ tunnel_works() {
   curl -fsS --max-time 10 -o /dev/null https://example.com 2>/dev/null
 }
 
-# Flush Glassgate's upstream connection pool after a route change (eth0 <-> tun0).
+# Flush Glasstap's upstream connection pool after a route change (eth0 <-> tun0).
 # Pooled keep-alive / HTTP/2 sockets remain bound to the previous interface's IP
 # and silently stall until TCP timeout when the default route switches.
 refresh_sentinel_pool() {
   [ "$VPN_REFRESH_SENTINEL" = "1" ] || return 0
   [ -x "$SENTINEL_CTL" ] || return 0
-  pgrep -x glassgate >/dev/null 2>&1 || return 0
+  pgrep -x glasstap >/dev/null 2>&1 || pgrep -x glassgate >/dev/null 2>&1 || return 0
   sudo "$SENTINEL_CTL" restart >/dev/null 2>&1 || true
 }
 

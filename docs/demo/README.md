@@ -1,8 +1,14 @@
-# Terminal Demos
+# Terminal & Desktop Demos
 
 This directory holds reproducible [VHS](https://github.com/charmbracelet/vhs)
-tape scripts that showcase read-only `gcage` CLI workflows. Generated GIF/MP4
+tape scripts and a desktop capture helper (`record.sh`). Generated GIF/MP4
 assets are intentionally not committed here to keep the repository lightweight.
+
+## Contents
+
+- [`overview.tape`](overview.tape) — read-only CLI tour (`banner`, `--help`, `profile show`, `status`, `egress status`)
+- [`egress-and-secrets.tape`](egress-and-secrets.tape) — `status`, `egress status`/`enforce`/`test`, and `backup-secrets`/`restore-secrets` usage
+- [`record.sh`](record.sh) — records a 45s virtual desktop clip (`:99`) from the running container into `desktop-demo.mp4` and a <=5 MB `desktop-demo.gif`
 
 ## Prerequisites
 
@@ -19,21 +25,23 @@ go install github.com/charmbracelet/vhs@latest
 See the [VHS installation guide](https://github.com/charmbracelet/vhs#installation)
 for other platforms and package managers.
 
-## Regenerating the demo locally
+## Regenerating locally
 
-From the repository root, run:
+From the repository root:
 
 ```bash
 vhs docs/demo/overview.tape
-```
+vhs docs/demo/egress-and-secrets.tape
 
-This writes `docs/demo/overview.gif` using the layout, font, and timing defined
-in [`overview.tape`](overview.tape).
+# Optional: record live desktop (:99) while a container is running
+./docs/demo/record.sh
+```
 
 ## Recording hygiene
 
-- Stick to read-only commands (`gcage banner`, `--help`, `profile show`,
-  `status`, `egress status`).
-- Before sharing or embedding a rendered GIF, verify that no local usernames,
+- Stick to read-only or non-secret commands (`gcage banner`, `--help`, `profile show`,
+  `status`, `egress status`, `egress test`).
+- Never run `gcage sentinel url`, `gcage display url`, or `cat secrets/*` while recording.
+- Before sharing or embedding a rendered GIF/MP4, verify that no local usernames,
   hostnames, file paths, local IPs, tokens, or `secrets/` contents appear in
   the recording.
