@@ -124,7 +124,19 @@ write_version() {
 
 verify_release_cosign_if_present() {
   local tmp="$1" tag="$2"
-  if [[ -f "$tmp/SHA256SUMS" && -f "$tmp/SHA256SUMS.sig" && -f "$tmp/SHA256SUMS.pem" ]]; then
+  if [[ -f "$tmp/SHA256SUMS" && -f "$tmp/SHA256SUMS.sigstore.json" ]]; then
+    if command -v cosign >/dev/null 2>&1; then
+      echo "[*] Verifying Sigstore cosign bundle on SHA256SUMS..."
+      cosign verify-blob \
+        --bundle "$tmp/SHA256SUMS.sigstore.json" \
+        --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+        --certificate-identity-regexp "^https://github\\.com/${REPO_SLUG//\//\\/}/\\.github/workflows/release\\.yml@refs/tags/${tag//./\\.}$" \
+        "$tmp/SHA256SUMS"
+      echo "[+] Cosign bundle signature verified."
+    else
+      echo "[*] Note: cosign not installed; verified SHA-256 checksums only."
+    fi
+  elif [[ -f "$tmp/SHA256SUMS" && -f "$tmp/SHA256SUMS.sig" && -f "$tmp/SHA256SUMS.pem" ]]; then
     if command -v cosign >/dev/null 2>&1; then
       echo "[*] Verifying Sigstore cosign signature on SHA256SUMS..."
       cosign verify-blob \
@@ -186,7 +198,7 @@ if [[ "${1:-}" == "--from-release" ]]; then
       fi
     done
     if [[ "$ok" -eq 1 ]]; then
-      for opt in "SHA256SUMS" "SHA256SUMS.sig" "SHA256SUMS.pem"; do
+      for opt in "SHA256SUMS" "SHA256SUMS.sigstore.json" "SHA256SUMS.sig" "SHA256SUMS.pem"; do
         curl -fsSL "$base_url/$opt" -o "$tmp/$opt" 2>/dev/null || rm -f "$tmp/$opt"
       done
       downloaded=1

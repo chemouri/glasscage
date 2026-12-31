@@ -179,12 +179,10 @@ jobs:
           format: spdx-json
           output-file: glasscage-sbom.spdx.json
 
-      - name: Attach SBOM to GHCR image via Cosign
+      - name: Attest SPDX SBOM to GHCR image via Cosign
         env:
           IMAGE_DIGEST_REF: ${{ env.IMAGE_NAME }}@${{ steps.merge.outputs.digest }}
-        run: |
-          cosign attach sbom --sbom glasscage-sbom.spdx.json "$IMAGE_DIGEST_REF"
-          cosign attest --yes --predicate glasscage-sbom.spdx.json --type spdxjson "$IMAGE_DIGEST_REF"
+        run: cosign attest --yes --predicate glasscage-sbom.spdx.json --type spdxjson "$IMAGE_DIGEST_REF"
 
       - name: Upload SPDX SBOM workflow artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

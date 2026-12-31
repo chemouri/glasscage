@@ -53,16 +53,24 @@ curl -fsSL --retry 3 "${BASE_URL}/${ARCHIVE}.sha256" -o "${TMP_DIR}/${ARCHIVE}.s
 (cd "$TMP_DIR" && sha256sum -c "${ARCHIVE}.sha256")
 
 if command -v cosign >/dev/null 2>&1; then
-  if curl -fsSL "${BASE_URL}/SHA256SUMS" -o "${TMP_DIR}/SHA256SUMS" \
-    && curl -fsSL "${BASE_URL}/SHA256SUMS.sig" -o "${TMP_DIR}/SHA256SUMS.sig" \
-    && curl -fsSL "${BASE_URL}/SHA256SUMS.pem" -o "${TMP_DIR}/SHA256SUMS.pem"; then
-    cosign verify-blob \
-      --certificate "${TMP_DIR}/SHA256SUMS.pem" \
-      --signature "${TMP_DIR}/SHA256SUMS.sig" \
-      --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-      --certificate-identity-regexp "^https://github\\.com/${REPO_SLUG//\//\\/}/\\.github/workflows/release\\.yml@" \
-      "${TMP_DIR}/SHA256SUMS"
-    (cd "$TMP_DIR" && grep -F "  ${ARCHIVE}" SHA256SUMS | sha256sum -c -)
+  if curl -fsSL "${BASE_URL}/SHA256SUMS" -o "${TMP_DIR}/SHA256SUMS"; then
+    if curl -fsSL "${BASE_URL}/SHA256SUMS.sigstore.json" -o "${TMP_DIR}/SHA256SUMS.sigstore.json"; then
+      cosign verify-blob \
+        --bundle "${TMP_DIR}/SHA256SUMS.sigstore.json" \
+        --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+        --certificate-identity-regexp "^https://github\\.com/${REPO_SLUG//\//\\/}/\\.github/workflows/release\\.yml@" \
+        "${TMP_DIR}/SHA256SUMS"
+      (cd "$TMP_DIR" && grep -F "  ${ARCHIVE}" SHA256SUMS | sha256sum -c -)
+    elif curl -fsSL "${BASE_URL}/SHA256SUMS.sig" -o "${TMP_DIR}/SHA256SUMS.sig" \
+      && curl -fsSL "${BASE_URL}/SHA256SUMS.pem" -o "${TMP_DIR}/SHA256SUMS.pem"; then
+      cosign verify-blob \
+        --certificate "${TMP_DIR}/SHA256SUMS.pem" \
+        --signature "${TMP_DIR}/SHA256SUMS.sig" \
+        --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+        --certificate-identity-regexp "^https://github\\.com/${REPO_SLUG//\//\\/}/\\.github/workflows/release\\.yml@" \
+        "${TMP_DIR}/SHA256SUMS"
+      (cd "$TMP_DIR" && grep -F "  ${ARCHIVE}" SHA256SUMS | sha256sum -c -)
+    fi
   fi
 fi
 
