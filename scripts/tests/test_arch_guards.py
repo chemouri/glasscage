@@ -505,6 +505,9 @@ class RepositoryRuleGuardTests(unittest.TestCase):
         self.assertIn("--seed", restore)
         gcage = (ROOT / "scripts/gcage").read_text(encoding="utf-8")
         self.assertIn('restore-secrets.sh" --seed', gcage)
+        pi = (ROOT / ".devcontainer/post_install.py").read_text(encoding="utf-8")
+        self.assertNotIn("/secrets", pi)
+        self.assertNotIn("def restore_secret(", pi)
 
     def test_glassgate_ui_not_bound_to_all_interfaces(self):
         sentinel = (ROOT / ".devcontainer/sentinel/sentinel.sh").read_text(encoding="utf-8")

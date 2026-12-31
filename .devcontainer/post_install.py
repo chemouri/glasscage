@@ -6,7 +6,7 @@ Runs on container creation to set up:
 - Claude settings (bypassPermissions mode)
 - Tmux configuration (200k history, mouse support)
 - Directory ownership fixes for mounted volumes
-- Optional legacy credential restore if /secrets is explicitly mounted (host-side restore-secrets.sh --seed is default)
+- Claude onboarding flag helper (credential seeding is host-side via restore-secrets.sh --seed)
 - Glassgate tool deployment + Root CA generation/trust
 - Shipping skills/ into Claude Code and Antigravity (no marketplace)
 """
@@ -223,7 +223,7 @@ def fix_directory_ownership():
     # Every named volume from devcontainer.json "mounts" that lands under
     # $HOME must be here (or be pre-created vscode-owned in the Dockerfile).
     # Fresh volumes Docker creates itself come up root:root, and then
-    # setup_restored_credentials() below cannot write into them - which is
+    # host-side restore-secrets.sh --seed cannot write into them - which is
     # how a rebuild with a changed devcontainerId (the volume names embed a
     # config hash, so any edit to devcontainer.json rotates them) left
     # postCreateCommand failing with PermissionError on ~/.aistudio2api/.env.
@@ -375,42 +375,6 @@ node_modules/
     )
 
 
-def restore_secret(src: Path, dest: Path, mode: int = 0o600):
-    """Copy a credential/config file from the read-only /secrets mount into its
-    live location, but only if the live copy doesn't already exist - never
-    overwrite state the running container has already produced itself.
-    """
-    if not src.exists():
-        return
-    if dest.exists():
-        print(f"[post_install] {dest} already present, leaving as-is", file=sys.stderr)
-        return
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(src.read_bytes())
-    dest.chmod(mode)
-    print(f"[post_install] Restored {dest} from {src}", file=sys.stderr)
-
-
-def _secret_file_pairs():
-    """Parse scripts/_secret_paths.sh - the same list backup-secrets.sh and
-    restore-secrets.sh use.
-
-    Parsing bash from Python is not elegant, but the alternative was keeping a
-    second copy of the list here, and that copy silently fell behind: Claude's
-    oauthAccount file and agy's onboarding state were missing from it, so every
-    rebuild asked for a fresh login and replayed onboarding.
-    """
-    src = Path("/workspace/scripts/_secret_paths.sh")
-    if not src.exists():
-        return []
-    pairs = []
-    for line in src.read_text().splitlines():
-        m = re.match(r'\s*"([^":]+):([^"]+)"\s*$', line)
-        if m:
-            pairs.append((m.group(1), m.group(2)))
-    return pairs
-
-
 def _secret_exclusions():
     """Parse SECRET_EXCLUDED_DIRS and SECRET_EXCLUDED_SUFFIXES from _secret_paths.sh."""
     src = Path("/workspace/scripts/_secret_paths.sh")
@@ -444,20 +408,6 @@ def _is_secret_excluded(rel_file: Path, excluded_dirs: tuple[str, ...], excluded
     return any(posix.endswith(sfx) for sfx in excluded_suffixes)
 
 
-def _newest_mtime(path: Path) -> float:
-    """Return newest file mtime under a directory (or 0.0 if empty/missing)."""
-    if not path.is_dir():
-        return 0.0
-    newest = 0.0
-    for f in path.rglob("*"):
-        if f.is_file():
-            try:
-                newest = max(newest, f.stat().st_mtime)
-            except OSError:
-                pass
-    return newest
-
-
 def _is_sentinel_root_path(container_path: str) -> bool:
     norm = container_path.rstrip("/")
     return norm == "/var/lib/sentinel" or norm.startswith("/var/lib/sentinel/")
@@ -466,175 +416,6 @@ def _is_sentinel_root_path(container_path: str) -> bool:
 def _is_forbidden_sentinel_cred(rel_file: Path) -> bool:
     posix = rel_file.as_posix().lstrip("./")
     return posix == "ui.token" or posix == "ca" or posix.startswith("ca/") or "/ca/" in f"/{posix}"
-
-
-def _sudo_path_exists(path: Path) -> bool:
-    res = subprocess.run(["sudo", "test", "-e", str(path)], capture_output=True, check=False)
-    return res.returncode == 0
-
-
-def _sudo_dir_has_files(dest_dir: Path) -> bool:
-    res = subprocess.run(
-        ["sudo", "sh", "-c", 'test -d "$1" && [ -n "$(find "$1" -type f -print -quit 2>/dev/null)" ]', "sh", str(dest_dir)],
-        capture_output=True,
-        check=False,
-    )
-    return res.returncode == 0
-
-
-def _sudo_restore_sentinel_file(src: Path, dest: Path) -> bool:
-    if _sudo_path_exists(dest):
-        return False
-    dest_str = str(dest)
-    is_secret = (
-        dest_str in ("/var/lib/sentinel/config.yaml", "/var/lib/sentinel/sentinel.env")
-        or dest_str.startswith("/var/lib/sentinel/creds/")
-    )
-    mode = "600" if is_secret else "644"
-    script = (
-        'mkdir -p /var/lib/sentinel "$(dirname "$1")" && '
-        'chmod 700 /var/lib/sentinel && '
-        'case "$1" in /var/lib/sentinel/creds/*) chmod 700 /var/lib/sentinel/creds ;; esac && '
-        'install -o 0 -g 0 -m "$2" "$3" "$1"'
-    )
-    res = subprocess.run(
-        ["sudo", "sh", "-c", script, "sh", dest_str, mode, str(src)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if res.returncode == 0:
-        print(f"[post_install] Restored {dest}", file=sys.stderr)
-        return True
-    print(f"[post_install] Warning: failed to restore {dest}: {res.stderr.strip()}", file=sys.stderr)
-    return False
-
-
-def _dir_already_initialized(rel: str, dest_dir: Path, env_before: bool) -> bool:
-    """True when a directory's persistent volume already holds live state.
-
-    `devc rebuild` preserves named volumes; filling in missing files from
-    /secrets/ into an already-initialized gateway/agent directory would
-    resurrect tokens the user deliberately deleted in the live container.
-    """
-    if _is_sentinel_root_path(str(dest_dir)):
-        return _sudo_dir_has_files(dest_dir)
-    if dest_dir.is_dir():
-        for f in dest_dir.rglob("*"):
-            if f.is_file():
-                return True
-    norm = rel.rstrip("/")
-    # Judged by the PRE-RUN state (env_before), not by whether the .env exists
-    # right now: the .env itself is restored by an earlier SECRET_PATHS entry
-    # in this same run, which made a brand-new volume look initialized and
-    # silently skipped the account tree (the moved-workspace failure).
-    if norm == "aistudio2api/auth" and env_before:
-        return True
-    if norm in ("kimi/credentials", "kimi/workspace-trust") and (
-        Path("/home/vscode/.kimi-code/device_id").is_file()
-        or Path("/home/vscode/.kimi-code/config.toml").is_file()
-    ):
-        return True
-    return False
-
-
-def setup_restored_credentials():
-    """Restore every credential/config file listed in _secret_paths.sh from the
-    read-only /secrets mount, without clobbering anything the container already
-    has.
-    """
-    secrets_root = Path("/secrets")
-    if not secrets_root.is_dir():
-        print("[post_install] No /secrets mount, skipping restore", file=sys.stderr)
-        return
-
-    pairs = _secret_file_pairs()
-    if not pairs:
-        print("[post_install] Could not read the secret file list", file=sys.stderr)
-        return
-
-    restored = kept = 0
-    excluded_dirs, excluded_suffixes = _secret_exclusions()
-    # Pre-run snapshot for the aistudio2api/auth guard (see
-    # _dir_already_initialized): must be taken before any restore happens.
-    a2a_env_before = Path("/home/vscode/.aistudio2api/.env").is_file()
-    for container_path, rel in pairs:
-        is_sentinel = _is_sentinel_root_path(container_path)
-        if container_path.endswith("/"):
-            # Directory entry (e.g. the CLIProxyAPI gateway state): only seed
-            # fresh/empty volumes so rebuilds never resurrect deleted tokens.
-            src_dir = secrets_root / rel.rstrip("/")
-            dest_dir = Path(container_path.rstrip("/"))
-            if not src_dir.is_dir():
-                continue
-            if _dir_already_initialized(rel, dest_dir, a2a_env_before):
-                kept += 1
-                continue
-            # If the scratchpad backup is newer than /secrets/cliproxy/, let
-            # startup.d/20-cliproxy.sh restore config + keys + OAuth JSONs
-            # from the newer scratchpad backup instead of resurrecting stale
-            # tokens from /secrets/.
-            cliproxy_sb = Path("/scratchpad/cliproxy/backup")
-            skip_cliproxy_root = (
-                rel.rstrip("/") == "cliproxy"
-                and (cliproxy_sb / "config.yaml").is_file()
-                and _newest_mtime(cliproxy_sb) > _newest_mtime(src_dir)
-            )
-            for f in sorted(src_dir.rglob("*")):
-                if not f.is_file():
-                    continue
-                rel_file = f.relative_to(src_dir)
-                if _is_secret_excluded(rel_file, excluded_dirs, excluded_suffixes):
-                    continue
-                if container_path.rstrip("/") == "/var/lib/sentinel/creds" and _is_forbidden_sentinel_cred(rel_file):
-                    continue
-                if skip_cliproxy_root and len(rel_file.parts) == 1 and (
-                    rel_file.name in ("config.yaml", ".management-key", ".api-key")
-                    or rel_file.suffix == ".json"
-                ):
-                    continue
-                dest_file = dest_dir / rel_file
-                if is_sentinel:
-                    if _sudo_restore_sentinel_file(f, dest_file):
-                        restored += 1
-                    else:
-                        kept += 1
-                    continue
-                if dest_file.exists():
-                    kept += 1
-                    continue
-                dest_file.parent.mkdir(parents=True, exist_ok=True)
-                dest_file.write_bytes(f.read_bytes())
-                dest_file.chmod(0o700 if (f.stat().st_mode & 0o111) else 0o600)
-                restored += 1
-                print(f"[post_install] Restored {dest_file}", file=sys.stderr)
-            continue
-
-        src = secrets_root / rel
-        dest = Path(container_path)
-        if not src.exists():
-            continue
-        if is_sentinel:
-            if _sudo_restore_sentinel_file(src, dest):
-                restored += 1
-            else:
-                kept += 1
-            continue
-        if dest.exists():
-            kept += 1
-            continue
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(src.read_bytes())
-        # Owner-only, preserving executable bits so restored binaries stay runnable.
-        dest.chmod(0o700 if (src.stat().st_mode & 0o111) else 0o600)
-        restored += 1
-        print(f"[post_install] Restored {dest}", file=sys.stderr)
-
-    print(
-        f"[post_install] Credentials: {restored} restored, {kept} already present",
-        file=sys.stderr,
-    )
-    _mark_claude_onboarded()
 
 
 def _mark_claude_onboarded():
@@ -915,7 +696,7 @@ def main():
     setup_tmux_config()
     fix_directory_ownership()
     setup_global_gitignore()
-    setup_restored_credentials()
+    _mark_claude_onboarded()
     setup_pkexec_shim()
     setup_sentinel()
     setup_skills()

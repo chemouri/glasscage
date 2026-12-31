@@ -553,6 +553,190 @@ class InstallerAndCliTests(unittest.TestCase):
             self.assertEqual(forced.returncode, 0, forced.stderr)
             self.assertFalse((branch_dir / "LOCAL.txt").exists())
 
+    def test_install_sh_protects_detached_and_other_branches_and_allows_shallow_ff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            home = tmp_path / "home"
+            home.mkdir()
+            src_repo = tmp_path / "origin-repo"
+            src_repo.mkdir()
+
+            def git_src(*args: str) -> str:
+                return subprocess.run(
+                    ["git", "-C", str(src_repo), *args],
+                    check=True, capture_output=True, text=True,
+                ).stdout.strip()
+
+            git_src("init", "-b", "main")
+            git_src("config", "user.name", "test")
+            git_src("config", "user.email", "test@example.com")
+            for rel in (
+                "install.sh",
+                "scripts/gcage",
+                "scripts/_brand.sh",
+                "scripts/_tools.sh",
+                "scripts/gcage-completion.bash",
+                "scripts/gcage-completion.zsh",
+                ".devcontainer/brand.env",
+            ):
+                dst = src_repo / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / rel, dst)
+            marker = src_repo / "MARKER.txt"
+            marker.write_text("c1\n", encoding="utf-8")
+            git_src("add", "-A")
+            git_src("commit", "-m", "c1")
+            git_src("tag", "v0.1.0")
+
+            env = dict(os.environ)
+            env["HOME"] = str(home)
+            env["TERM"] = "dumb"
+            env["GCAGE_BASH_COMPLETION_SYSTEM"] = str(tmp_path / "no-comp")
+
+            # 1. Shallow clone on main upgrades cleanly when origin/main advances
+            co_dir = tmp_path / "co"
+            subprocess.run(
+                ["bash", str(ROOT / "install.sh"), "--repo", str(src_repo), "--dir", str(co_dir), "--ref", "main", "--no-deps"],
+                env=env, capture_output=True, text=True, check=True,
+            )
+            marker.write_text("c2\n", encoding="utf-8")
+            git_src("commit", "-am", "c2")
+            git_src("tag", "v0.2.0")
+            upg = subprocess.run(
+                ["bash", str(ROOT / "install.sh"), "--repo", str(src_repo), "--dir", str(co_dir), "--ref", "main", "--no-deps"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(upg.returncode, 0, upg.stderr)
+            self.assertEqual((co_dir / "MARKER.txt").read_text(encoding="utf-8").strip(), "c2")
+
+            # 2. Local feature branch with commits refuses switching to a tag without --force
+            subprocess.run(["git", "-C", str(co_dir), "config", "user.name", "test"], check=True)
+            subprocess.run(["git", "-C", str(co_dir), "config", "user.email", "test@example.com"], check=True)
+            subprocess.run(["git", "-C", str(co_dir), "checkout", "-q", "-b", "my-work"], check=True)
+            (co_dir / "WORK.txt").write_text("work\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(co_dir), "add", "WORK.txt"], check=True)
+            subprocess.run(["git", "-C", str(co_dir), "commit", "-qm", "local work"], check=True)
+            refuse_branch = subprocess.run(
+                ["bash", str(ROOT / "install.sh"), "--repo", str(src_repo), "--dir", str(co_dir), "--ref", "v0.2.0", "--no-deps"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(refuse_branch.returncode, 0)
+            self.assertIn("local commit(s)", refuse_branch.stderr)
+
+            # 3. Detached HEAD with a local commit refuses switching to main without --force
+            subprocess.run(["git", "-C", str(co_dir), "checkout", "-q", "--detach", "HEAD"], check=True)
+            refuse_detached = subprocess.run(
+                ["bash", str(ROOT / "install.sh"), "--repo", str(src_repo), "--dir", str(co_dir), "--ref", "main", "--no-deps"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(refuse_detached.returncode, 0)
+            self.assertIn("detached HEAD", refuse_detached.stderr)
+
+    def test_gcage_self_integrity_manifest_detects_tampering_and_refreshes_on_update(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            home = tmp_path / "home"
+            home.mkdir()
+            manifest = tmp_path / "state" / "integrity.sha256"
+            src_repo = tmp_path / "origin-repo"
+            src_repo.mkdir()
+
+            def git_src(*args: str) -> str:
+                return subprocess.run(
+                    ["git", "-C", str(src_repo), *args],
+                    check=True, capture_output=True, text=True,
+                ).stdout.strip()
+
+            git_src("init", "-b", "main")
+            git_src("config", "user.name", "test")
+            git_src("config", "user.email", "test@example.com")
+            for rel in (
+                "install.sh",
+                "scripts/gcage",
+                "scripts/_brand.sh",
+                "scripts/_tools.sh",
+                "scripts/gcage-completion.bash",
+                "scripts/gcage-completion.zsh",
+                ".devcontainer/brand.env",
+                "control-panel/backend/profiles.py",
+            ):
+                dst = src_repo / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / rel, dst)
+            (src_repo / ".devcontainer" / "profiles").mkdir(parents=True, exist_ok=True)
+            (src_repo / ".devcontainer" / "devcontainer.json").write_text("{}\n", encoding="utf-8")
+            (src_repo / ".devcontainer" / "profiles" / "lean.json").write_text('{"description":"lean","tools":[]}\n', encoding="utf-8")
+            git_src("add", "-A")
+            git_src("commit", "-m", "v1.0.0")
+            git_src("tag", "v1.0.0")
+
+            env = dict(os.environ)
+            env["HOME"] = str(home)
+            env["TERM"] = "dumb"
+            env["GCAGE_INTEGRITY_MANIFEST"] = str(manifest)
+            env["GCAGE_BASH_COMPLETION_SYSTEM"] = str(tmp_path / "no-comp")
+
+            install_dir = tmp_path / "installed"
+            subprocess.run(
+                ["bash", str(ROOT / "install.sh"), "--repo", str(src_repo), "--dir", str(install_dir), "--no-deps"],
+                env=env, capture_output=True, text=True, check=True,
+            )
+            self.assertTrue(manifest.is_file())
+            self.assertEqual(manifest.stat().st_mode & 0o777, 0o600)
+            m_text = manifest.read_text(encoding="utf-8")
+            self.assertIn(f"# repo_root={install_dir}", m_text)
+            self.assertIn("control-panel/backend/profiles.py", m_text)
+
+            # Clean invocation passes
+            ok = subprocess.run(
+                ["bash", str(install_dir / "scripts" / "gcage"), "profile", "show"],
+                cwd=install_dir, env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+
+            # Tampering a script fails closed until GCAGE_ALLOW_DIRTY=1
+            tools_sh = install_dir / "scripts" / "_tools.sh"
+            orig_tools = tools_sh.read_text(encoding="utf-8")
+            tools_sh.write_text(orig_tools + "\n# tampered\n", encoding="utf-8")
+            bad = subprocess.run(
+                ["bash", str(install_dir / "scripts" / "gcage"), "profile", "show"],
+                cwd=install_dir, env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("hash mismatch: scripts/_tools.sh", bad.stderr)
+            bypass = subprocess.run(
+                ["bash", str(install_dir / "scripts" / "gcage"), "profile", "show"],
+                cwd=install_dir, env=dict(env, GCAGE_ALLOW_DIRTY="1"), capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(bypass.returncode, 0, bypass.stderr)
+            tools_sh.write_text(orig_tools, encoding="utf-8")
+
+            # Unlisted script fails closed
+            evil = install_dir / "scripts" / "evil.sh"
+            evil.write_text("#!/bin/sh\n", encoding="utf-8")
+            unlisted = subprocess.run(
+                ["bash", str(install_dir / "scripts" / "gcage"), "profile", "show"],
+                cwd=install_dir, env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(unlisted.returncode, 0)
+            self.assertIn("unlisted or removed script", unlisted.stderr)
+            evil.unlink()
+
+            # Updating to v1.0.1 refreshes the manifest automatically
+            (src_repo / "scripts" / "_tools.sh").write_text(orig_tools + "\n# v1.0.1\n", encoding="utf-8")
+            git_src("commit", "-am", "v1.0.1")
+            git_src("tag", "v1.0.1")
+            upd = subprocess.run(
+                ["bash", str(install_dir / "scripts" / "gcage"), "update"],
+                cwd=install_dir, env=env, capture_output=True, text=True, check=True,
+            )
+            self.assertIn("Updated from v1.0.0 to v1.0.1", upd.stdout)
+            after = subprocess.run(
+                ["bash", str(install_dir / "scripts" / "gcage"), "profile", "show"],
+                cwd=install_dir, env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(after.returncode, 0, after.stderr)
+
     def test_install_ps1_resolves_latest_stable_release_tag(self):
         ps1 = (ROOT / "install.ps1").read_text(encoding="ascii")
         self.assertIn("$env:GLASSCAGE_REF", ps1)

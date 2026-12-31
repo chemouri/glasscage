@@ -119,6 +119,61 @@ if [[ "$IS_SHA" == "0" && -n "$(git ls-remote --tags --refs "$REPO_URL" "refs/ta
   IS_TAG=1
 fi
 
+check_checkout_safe_to_update() {
+  local dir="$1" ref="$2" fetch_sha="$3" is_sha="$4" is_tag="$5" old_origin="${6:-}"
+  local is_shallow cur_branch head_sha branch_sha ahead upstream_ref up_sha tags_at_head remote_match
+
+  is_shallow="$(git -C "$dir" rev-parse --is-shallow-repository 2>/dev/null || echo false)"
+  cur_branch="$(git -C "$dir" symbolic-ref --short -q HEAD 2>/dev/null || true)"
+  head_sha="$(git -C "$dir" rev-parse --verify -q HEAD 2>/dev/null || true)"
+
+  if [[ "$is_sha" == "0" && "$is_tag" == "0" ]]; then
+    if git -C "$dir" show-ref --verify --quiet "refs/heads/$ref"; then
+      branch_sha="$(git -C "$dir" rev-parse "refs/heads/$ref")"
+      if [[ "$branch_sha" != "$fetch_sha" ]] && ! git -C "$dir" merge-base --is-ancestor "$branch_sha" "$fetch_sha" 2>/dev/null; then
+        if [[ "$is_shallow" != "true" || "$branch_sha" != "$old_origin" ]]; then
+          ahead="$(git -C "$dir" rev-list --count "$fetch_sha..refs/heads/$ref" 2>/dev/null || echo 1)"
+          error "$dir branch '$ref' has ${ahead:-1} local commit(s) not on origin/$ref. Re-run with --force to discard."
+          exit 1
+        fi
+      fi
+    fi
+  fi
+
+  [[ -n "$head_sha" ]] || return 0
+  if [[ "$head_sha" == "$fetch_sha" ]] || git -C "$dir" merge-base --is-ancestor "$head_sha" "$fetch_sha" 2>/dev/null; then
+    return 0
+  fi
+
+  if [[ -n "$cur_branch" ]]; then
+    if [[ "$is_sha" == "0" && "$is_tag" == "0" && "$cur_branch" == "$ref" ]]; then
+      return 0
+    fi
+    upstream_ref="$(git -C "$dir" rev-parse --verify -q '@{u}' 2>/dev/null || git -C "$dir" rev-parse --verify -q "refs/remotes/origin/$cur_branch" 2>/dev/null || true)"
+    if [[ -n "$upstream_ref" ]]; then
+      up_sha="$(git -C "$dir" rev-parse --verify -q "$upstream_ref" 2>/dev/null || true)"
+      if [[ "$head_sha" != "$up_sha" ]] && ! git -C "$dir" merge-base --is-ancestor "$head_sha" "$up_sha" 2>/dev/null; then
+        error "$dir branch '$cur_branch' has local commit(s) not on its upstream. Re-run with --force to discard."
+        exit 1
+      fi
+    else
+      error "$dir is on local branch '$cur_branch' with local commit(s) and no matching upstream. Re-run with --force to discard."
+      exit 1
+    fi
+  else
+    tags_at_head="$(git -C "$dir" tag --points-at HEAD 2>/dev/null || true)"
+    if [[ -n "$tags_at_head" ]]; then
+      return 0
+    fi
+    remote_match="$(git -C "$dir" for-each-ref --format='%(objectname)' refs/remotes/origin 2>/dev/null | grep -Fx "$head_sha" || true)"
+    if [[ -n "$remote_match" ]]; then
+      return 0
+    fi
+    error "$dir is at detached HEAD (${head_sha:0:7}) with local commit(s). Re-run with --force to discard."
+    exit 1
+  fi
+}
+
 if [[ -d "$TARGET_DIR/.git" ]]; then
   if [[ "$FORCE" != "1" ]]; then
     if [[ -n "$(git -C "$TARGET_DIR" status --porcelain 2>/dev/null || true)" ]]; then
@@ -129,22 +184,21 @@ if [[ -d "$TARGET_DIR/.git" ]]; then
   info "Updating existing checkout in $TARGET_DIR (ref: $RESOLVED_REF)..."
   if [[ "$IS_SHA" == "1" ]]; then
     git -C "$TARGET_DIR" fetch --depth 1 origin "$RESOLVED_REF"
-    git -C "$TARGET_DIR" -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
+    FETCH_SHA="$(git -C "$TARGET_DIR" rev-parse FETCH_HEAD)"
+    [[ "$FORCE" == "1" ]] || check_checkout_safe_to_update "$TARGET_DIR" "$RESOLVED_REF" "$FETCH_SHA" "$IS_SHA" "$IS_TAG"
+    git -C "$TARGET_DIR" -c advice.detachedHead=false checkout -q --detach "$FETCH_SHA"
   elif [[ "$IS_TAG" == "1" ]]; then
     git -C "$TARGET_DIR" fetch --depth 1 origin "refs/tags/$RESOLVED_REF:refs/tags/$RESOLVED_REF"
+    FETCH_SHA="$(git -C "$TARGET_DIR" rev-parse "refs/tags/$RESOLVED_REF^{commit}")"
+    [[ "$FORCE" == "1" ]] || check_checkout_safe_to_update "$TARGET_DIR" "$RESOLVED_REF" "$FETCH_SHA" "$IS_SHA" "$IS_TAG"
     git -C "$TARGET_DIR" -c advice.detachedHead=false checkout -q --detach "refs/tags/$RESOLVED_REF"
   else
+    PREV_ORIGIN_SHA="$(git -C "$TARGET_DIR" rev-parse --verify -q "refs/remotes/origin/$RESOLVED_REF" 2>/dev/null || true)"
     git -C "$TARGET_DIR" fetch --depth 1 origin "$RESOLVED_REF"
-    if [[ "$FORCE" != "1" ]]; then
-      if git -C "$TARGET_DIR" show-ref --verify --quiet "refs/heads/$RESOLVED_REF"; then
-        local_ahead="$(git -C "$TARGET_DIR" rev-list --count "FETCH_HEAD..refs/heads/$RESOLVED_REF" 2>/dev/null || echo 0)"
-        if [[ "${local_ahead:-0}" -gt 0 ]]; then
-          error "$TARGET_DIR branch '$RESOLVED_REF' has $local_ahead local commit(s) not on origin/$RESOLVED_REF. Re-run with --force to discard."
-          exit 1
-        fi
-      fi
-    fi
-    git -C "$TARGET_DIR" checkout -q -B "$RESOLVED_REF" FETCH_HEAD
+    FETCH_SHA="$(git -C "$TARGET_DIR" rev-parse FETCH_HEAD)"
+    [[ "$FORCE" == "1" ]] || check_checkout_safe_to_update "$TARGET_DIR" "$RESOLVED_REF" "$FETCH_SHA" "$IS_SHA" "$IS_TAG" "$PREV_ORIGIN_SHA"
+    git -C "$TARGET_DIR" checkout -q -B "$RESOLVED_REF" "$FETCH_SHA"
+    git -C "$TARGET_DIR" update-ref "refs/remotes/origin/$RESOLVED_REF" "$FETCH_SHA"
   fi
 else
   if [[ -e "$TARGET_DIR" && -n "$(ls -A "$TARGET_DIR" 2>/dev/null || true)" ]]; then

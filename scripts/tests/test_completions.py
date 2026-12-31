@@ -15,82 +15,146 @@ ZSH_COMPLETION = ROOT / "scripts" / "gcage-completion.zsh"
 def _complete(*words: str) -> list[str]:
     res = subprocess.run(
         ["bash", str(GCAGE), "__complete", *words],
+        cwd=str(ROOT),
         capture_output=True,
         text=True,
+        timeout=30,
         check=True,
     )
     return [line.strip() for line in res.stdout.splitlines() if line.strip()]
 
 
 class GcageCompletionTest(unittest.TestCase):
-    def test_top_level_completions(self) -> None:
-        items = set(_complete())
-        for expected in (
-            "panel",
-            "up",
-            "status",
-            "rebuild",
-            "down",
-            "shell",
-            "egress",
-            "sentinel",
-            "gflow",
-            "profile",
-            "tools",
-            "vpn",
-            "desktop",
-            "help",
-        ):
-            self.assertIn(expected, items)
+    def assert_contains_unique(self, candidates: list[str], expected: list[str]) -> None:
+        self.assertEqual(len(candidates), len(set(candidates)), "duplicate candidates")
+        missing = [item for item in expected if item not in candidates]
+        self.assertEqual(missing, [], f"missing candidates: {missing}")
 
-    def test_panel_completions(self) -> None:
-        items = set(_complete("panel"))
-        for expected in ("start", "open", "status", "url", "stop", "--tls", "--json"):
-            self.assertIn(expected, items)
-        self.assertIn("--no-browser", set(_complete("panel", "start")))
+    def test_top_level_completions(self) -> None:
+        self.assert_contains_unique(
+            _complete(),
+            [
+                "panel",
+                "ui",
+                "up",
+                "status",
+                "rebuild",
+                "down",
+                "shell",
+                "egress",
+                "sentinel",
+                "gflow",
+                "profile",
+                "tools",
+                "vpn",
+                "desktop",
+                "cliproxy",
+                "link",
+                "mount",
+                "self-install",
+                "help",
+            ],
+        )
+
+    def test_panel_and_ui_alias_completions(self) -> None:
+        expected = [
+            "start",
+            "open",
+            "status",
+            "url",
+            "stop",
+            "--tls",
+            "--port",
+            "--no-browser",
+            "--detach",
+            "--json",
+        ]
+        self.assert_contains_unique(_complete("panel"), expected)
+        self.assert_contains_unique(_complete("ui"), expected)
+        self.assert_contains_unique(
+            _complete("panel", "start"),
+            ["--tls", "--port", "--no-browser", "--detach", "--json"],
+        )
         self.assertEqual(_complete("panel", "status"), ["--json"])
 
     def test_gflow_completions(self) -> None:
-        items = set(_complete("gflow"))
-        for expected in ("start", "stop", "status", "login", "logout", "credits", "mcp"):
-            self.assertIn(expected, items)
+        self.assert_contains_unique(
+            _complete("gflow"),
+            [
+                "start",
+                "stop",
+                "restart",
+                "status",
+                "url",
+                "port",
+                "key",
+                "apikey",
+                "rotate",
+                "update",
+                "version",
+                "backup",
+                "restore",
+                "logs",
+                "home",
+                "login",
+                "logout",
+                "doctor",
+                "credits",
+                "mcp",
+                "cli",
+            ],
+        )
 
-    def test_profile_completions(self) -> None:
-        items = set(_complete("profile"))
-        for expected in ("show", "list", "view", "apply", "lean"):
-            self.assertIn(expected, items)
+    def test_profile_completions_include_all_presets(self) -> None:
+        candidates = _complete("profile")
+        self.assert_contains_unique(candidates, ["show", "list", "view", "apply"])
+        profiles = sorted((ROOT / ".devcontainer" / "profiles").glob("*.json"))
+        self.assertTrue(profiles, "expected profile preset files")
+        for profile in profiles:
+            self.assertIn(profile.stem, candidates)
 
     def test_egress_completions(self) -> None:
-        items = set(_complete("egress"))
-        for expected in ("status", "enforce", "audit", "log", "logs", "test"):
-            self.assertIn(expected, items)
+        self.assert_contains_unique(
+            _complete("egress"),
+            ["status", "enforce", "audit", "log", "logs", "test"],
+        )
 
     def test_vpn_completions(self) -> None:
-        items = set(_complete("vpn"))
-        for expected in (
-            "up",
-            "down",
-            "switch",
-            "status",
-            "autostart",
-            "killswitch",
-            "logs",
-            "backup",
-            "restore",
-        ):
-            self.assertIn(expected, items)
-        self.assertEqual(set(_complete("vpn", "killswitch")), {"on", "off", "status"})
-        self.assertEqual(set(_complete("vpn", "autostart")), {"on", "off"})
+        self.assert_contains_unique(
+            _complete("vpn"),
+            [
+                "up",
+                "down",
+                "switch",
+                "status",
+                "list",
+                "update",
+                "check",
+                "logs",
+                "autostart",
+                "killswitch",
+                "ip",
+                "backup",
+                "restore",
+            ],
+        )
+        self.assertEqual(_complete("vpn", "killswitch"), ["on", "off", "status"])
+        self.assertEqual(_complete("vpn", "autostart"), ["on", "off"])
         self.assertEqual(
             set(_complete("vpn", "logs")),
             {"list", "tail", "last", "dir", "clean"},
         )
 
+    def test_unknown_command_returns_no_candidates(self) -> None:
+        self.assertEqual(_complete("not-a-command"), [])
+
     def test_bash_completion_syntax_and_delegation(self) -> None:
         res = subprocess.run(
             ["bash", "-n", str(BASH_COMPLETION)],
+            cwd=str(ROOT),
             capture_output=True,
             text=True,
+            timeout=30,
             check=False,
         )
         self.assertEqual(res.returncode, 0, res.stderr)
@@ -102,8 +166,10 @@ class GcageCompletionTest(unittest.TestCase):
             self.skipTest("zsh not installed")
         res = subprocess.run(
             ["zsh", "-n", str(ZSH_COMPLETION)],
+            cwd=str(ROOT),
             capture_output=True,
             text=True,
+            timeout=30,
             check=False,
         )
         self.assertEqual(res.returncode, 0, res.stderr)

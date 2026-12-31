@@ -43,6 +43,60 @@ if (-not $isSha) {
     $isTag = ($LASTEXITCODE -eq 0 -and $tagCheck.Count -gt 0)
 }
 
+function Test-CheckoutSafeToUpdate([string]$RepoDir, [string]$TargetRef, [string]$FetchSha, [bool]$TargetIsSha, [bool]$TargetIsTag, [string]$OldOriginSha = "") {
+    $isShallow = (git -C $RepoDir rev-parse --is-shallow-repository 2>$null)
+    $curBranch = (git -C $RepoDir symbolic-ref --short -q HEAD 2>$null)
+    if ($LASTEXITCODE -ne 0) { $curBranch = "" }
+    $headSha = (git -C $RepoDir rev-parse --verify -q HEAD 2>$null)
+    if ($LASTEXITCODE -ne 0) { $headSha = "" }
+
+    if (-not $TargetIsSha -and -not $TargetIsTag) {
+        git -C $RepoDir show-ref --verify --quiet "refs/heads/$TargetRef" 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            $branchSha = (git -C $RepoDir rev-parse "refs/heads/$TargetRef" 2>$null)
+            git -C $RepoDir merge-base --is-ancestor $branchSha $FetchSha 2>$null
+            $isAnc = ($LASTEXITCODE -eq 0)
+            if ($branchSha -ne $FetchSha -and -not $isAnc) {
+                if ($isShallow -ne "true" -or $branchSha -ne $OldOriginSha) {
+                    $ahead = (git -C $RepoDir rev-list --count "$FetchSha..refs/heads/$TargetRef" 2>$null)
+                    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($ahead)) { $ahead = "1" }
+                    throw "$RepoDir branch '$TargetRef' has $ahead local commit(s) not on origin/$TargetRef. Re-run with -Force to discard."
+                }
+            }
+        }
+    }
+
+    if (-not $headSha) { return }
+    git -C $RepoDir merge-base --is-ancestor $headSha $FetchSha 2>$null
+    if ($headSha -eq $FetchSha -or $LASTEXITCODE -eq 0) { return }
+
+    if ($curBranch) {
+        if (-not $TargetIsSha -and -not $TargetIsTag -and $curBranch -eq $TargetRef) { return }
+        $upstreamRef = (git -C $RepoDir rev-parse --verify -q "@{u}" 2>$null)
+        if ($LASTEXITCODE -ne 0 -or -not $upstreamRef) {
+            $upstreamRef = (git -C $RepoDir rev-parse --verify -q "refs/remotes/origin/$curBranch" 2>$null)
+            if ($LASTEXITCODE -ne 0) { $upstreamRef = "" }
+        }
+        if ($upstreamRef) {
+            $upSha = (git -C $RepoDir rev-parse --verify -q $upstreamRef 2>$null)
+            git -C $RepoDir merge-base --is-ancestor $headSha $upSha 2>$null
+            $onUp = ($LASTEXITCODE -eq 0)
+            if ($headSha -ne $upSha -and -not $onUp) {
+                throw "$RepoDir branch '$curBranch' has local commit(s) not on its upstream. Re-run with -Force to discard."
+            }
+        } else {
+            throw "$RepoDir is on local branch '$curBranch' with local commit(s) and no matching upstream. Re-run with -Force to discard."
+        }
+    } else {
+        $tagsAtHead = @(git -C $RepoDir tag --points-at HEAD 2>$null | Where-Object { $_ })
+        if ($tagsAtHead.Count -gt 0) { return }
+        $remoteRefs = @(git -C $RepoDir for-each-ref --format="%(objectname)" refs/remotes/origin 2>$null)
+        if ($remoteRefs -contains $headSha) { return }
+        $shortSha = $headSha.Substring(0, [Math]::Min(7, $headSha.Length))
+        throw "$RepoDir is at detached HEAD ($shortSha) with local commit(s). Re-run with -Force to discard."
+    }
+}
+
 # Clone or update repo
 if (Test-Path (Join-Path $Dir ".git")) {
     if (-not $Force) {
@@ -54,22 +108,22 @@ if (Test-Path (Join-Path $Dir ".git")) {
     Write-Info "Updating existing checkout in $Dir (ref: $resolvedRef)..."
     if ($isSha) {
         git -C $Dir fetch --depth 1 origin $resolvedRef
-        git -C $Dir -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
+        $fetchSha = (git -C $Dir rev-parse FETCH_HEAD)
+        if (-not $Force) { Test-CheckoutSafeToUpdate $Dir $resolvedRef $fetchSha $isSha $isTag }
+        git -C $Dir -c advice.detachedHead=false checkout -q --detach $fetchSha
     } elseif ($isTag) {
         git -C $Dir fetch --depth 1 origin "refs/tags/$resolvedRef:refs/tags/$resolvedRef"
+        $fetchSha = (git -C $Dir rev-parse "refs/tags/$resolvedRef^{commit}")
+        if (-not $Force) { Test-CheckoutSafeToUpdate $Dir $resolvedRef $fetchSha $isSha $isTag }
         git -C $Dir -c advice.detachedHead=false checkout -q --detach "refs/tags/$resolvedRef"
     } else {
+        $prevOriginSha = (git -C $Dir rev-parse --verify -q "refs/remotes/origin/$resolvedRef" 2>$null)
+        if ($LASTEXITCODE -ne 0) { $prevOriginSha = "" }
         git -C $Dir fetch --depth 1 origin $resolvedRef
-        if (-not $Force) {
-            git -C $Dir show-ref --verify --quiet "refs/heads/$resolvedRef" 2>$null
-            if ($LASTEXITCODE -eq 0) {
-                $ahead = (git -C $Dir rev-list --count "FETCH_HEAD..refs/heads/$resolvedRef" 2>$null)
-                if ($LASTEXITCODE -eq 0 -and [int]$ahead -gt 0) {
-                    throw "$Dir branch '$resolvedRef' has $ahead local commit(s) not on origin/$resolvedRef. Re-run with -Force to discard."
-                }
-            }
-        }
-        git -C $Dir checkout -q -B $resolvedRef FETCH_HEAD
+        $fetchSha = (git -C $Dir rev-parse FETCH_HEAD)
+        if (-not $Force) { Test-CheckoutSafeToUpdate $Dir $resolvedRef $fetchSha $isSha $isTag $prevOriginSha }
+        git -C $Dir checkout -q -B $resolvedRef $fetchSha
+        git -C $Dir update-ref "refs/remotes/origin/$resolvedRef" $fetchSha
     }
 } else {
     if ((Test-Path $Dir) -and ((Get-ChildItem -Force $Dir | Measure-Object).Count -gt 0)) {

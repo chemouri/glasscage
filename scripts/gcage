@@ -24,7 +24,8 @@ set -euo pipefail
 
 # Resolve symlinks to get actual script location (so `devc` works the same
 # whether run in-place or via the ~/.local/bin symlink from self-install).
-SOURCE="${BASH_SOURCE[0]}"
+INVOKED_SOURCE="${BASH_SOURCE[0]}"
+SOURCE="$INVOKED_SOURCE"
 while [[ -L "$SOURCE" ]]; do
   DIR="$(cd "$(dirname "$SOURCE")" && pwd)"
   SOURCE="$(readlink "$SOURCE")"
@@ -1962,6 +1963,158 @@ add_rc_block() {
   printf '\n%s\n%s\n%s\n' "$begin" "$body" "$end" >> "$rc"
 }
 
+gcage_integrity_manifest_path() {
+  printf '%s
+' "${GCAGE_INTEGRITY_MANIFEST:-${XDG_STATE_HOME:-$HOME/.local/state}/glasscage/integrity.sha256}"
+}
+
+gcage_sha256_file() {
+  local path="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$path" 2>/dev/null | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$path" 2>/dev/null | awk '{print $1}'
+  else
+    return 1
+  fi
+}
+
+gcage_integrity_files() {
+  local repo_root="$1"
+  local f rel
+  {
+    [[ -f "$repo_root/scripts/gcage" ]] && printf '%s
+' "scripts/gcage"
+    for f in "$repo_root"/scripts/*.sh "$repo_root"/scripts/*.py; do
+      [[ -f "$f" ]] || continue
+      printf 'scripts/%s
+' "$(basename "$f")"
+    done
+    if [[ -d "$repo_root/control-panel" ]]; then
+      while IFS= read -r f; do
+        [[ -n "$f" ]] || continue
+        rel="${f#"$repo_root"/}"
+        printf '%s
+' "$rel"
+      done < <(find "$repo_root/control-panel" -path '*/__pycache__' -prune -o -path "$repo_root/control-panel/tests" -prune -o -type f -name '*.py' -print 2>/dev/null)
+    fi
+  } | LC_ALL=C sort -u
+}
+
+write_self_integrity_manifest() {
+  local repo_root="$1"
+  local manifest manifest_dir tmp rel digest
+  manifest="$(gcage_integrity_manifest_path)"
+  if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then
+    log_warn "No sha256sum/shasum found; skipping integrity manifest generation"
+    return 0
+  fi
+  manifest_dir="$(dirname "$manifest")"
+  mkdir -p "$manifest_dir" || { log_warn "Could not create $manifest_dir; skipping integrity manifest"; return 0; }
+  chmod 700 "$manifest_dir" 2>/dev/null || true
+  tmp="$(mktemp "$manifest_dir/.integrity.XXXXXX")" || { log_warn "Could not create temp manifest in $manifest_dir"; return 0; }
+  {
+    printf '# repo_root=%s
+' "$repo_root"
+    while IFS= read -r rel; do
+      [[ -n "$rel" ]] || continue
+      digest="$(gcage_sha256_file "$repo_root/$rel")" || { rm -f "$tmp"; return 0; }
+      printf '%s  %s
+' "$digest" "$rel"
+    done < <(gcage_integrity_files "$repo_root")
+  } > "$tmp"
+  chmod 600 "$tmp" 2>/dev/null || true
+  mv -f "$tmp" "$manifest"
+}
+
+refresh_self_integrity_manifest_if_present() {
+  local repo_root="$1"
+  local manifest header
+  manifest="$(gcage_integrity_manifest_path)"
+  [[ -f "$manifest" ]] || return 0
+  IFS= read -r header < "$manifest" || return 0
+  if [[ "$header" == "# repo_root=$repo_root" ]]; then
+    write_self_integrity_manifest "$repo_root"
+  fi
+}
+
+verify_self_integrity() {
+  local command="$1"
+  case "$command" in
+    __complete|banner|help|--help|-h|self-install|update)
+      return 0
+      ;;
+  esac
+  if [[ -f /.dockerenv ]] || [[ "${DEVCONTAINER:-}" == "true" ]]; then
+    return 0
+  fi
+  if [[ "${GCAGE_ALLOW_DIRTY:-0}" == "1" ]]; then
+    return 0
+  fi
+
+  local repo_root manifest header line expected_hash rel actual_hash
+  local manifest_sorted current_files mismatch
+  repo_root="${SCRIPT_DIR%/scripts}"
+  manifest="$(gcage_integrity_manifest_path)"
+
+  if [[ -f "$manifest" ]]; then
+    IFS= read -r header < "$manifest" || header=""
+    if [[ "$header" == "# repo_root=$repo_root" ]]; then
+      if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then
+        log_warn "No sha256sum/shasum found; skipping integrity check"
+        return 0
+      fi
+      mismatch=""
+      while IFS= read -r line; do
+        [[ -n "$line" ]] || continue
+        [[ "$line" == '#'* ]] && continue
+        expected_hash="${line%%  *}"
+        rel="${line#*  }"
+        if [[ -z "$expected_hash" || -z "$rel" || "$rel" == "$line" ]]; then
+          mismatch="malformed manifest entry"
+          break
+        fi
+        if [[ ! -f "$repo_root/$rel" ]]; then
+          mismatch="missing file: $rel"
+          break
+        fi
+        actual_hash="$(gcage_sha256_file "$repo_root/$rel" || true)"
+        if [[ "$actual_hash" != "$expected_hash" ]]; then
+          mismatch="hash mismatch: $rel"
+          break
+        fi
+      done < "$manifest"
+      if [[ -z "$mismatch" ]]; then
+        manifest_sorted="$(awk '!/^#/ && NF>=2 { sub(/^[^ ]+  /, ""); print }' "$manifest" | LC_ALL=C sort -u)"
+        current_files="$(gcage_integrity_files "$repo_root")"
+        if [[ "$manifest_sorted" != "$current_files" ]]; then
+          mismatch="unlisted or removed script in scripts/ or control-panel/"
+        fi
+      fi
+      if [[ -n "$mismatch" ]]; then
+        log_error "Self-integrity check failed ($mismatch)."
+        log_error "Review local changes to scripts/ or control-panel/, re-run 'gcage self-install' if intentional, or pass GCAGE_ALLOW_DIRTY=1."
+        exit 1
+      fi
+      return 0
+    fi
+  fi
+
+  if [[ -d "$repo_root/.git" ]] && command -v git >/dev/null 2>&1; then
+    local dirty
+    dirty="$(git -C "$repo_root" status --porcelain -- scripts control-panel 2>/dev/null || true)"
+    if [[ -n "$dirty" ]]; then
+      if [[ "${GCAGE_STRICT_INTEGRITY:-0}" == "1" ]] || [[ "$INVOKED_SOURCE" == "$HOME/.local/bin/"* ]]; then
+        log_error "Unverified local modifications in scripts/ or control-panel/."
+        log_error "Review changes and run 'gcage self-install', or pass GCAGE_ALLOW_DIRTY=1."
+        exit 1
+      elif [[ -t 2 ]]; then
+        log_warn "Unverified local modifications in scripts/ or control-panel/ (set GCAGE_ALLOW_DIRTY=1 to silence)."
+      fi
+    fi
+  fi
+}
+
 cmd_self_install() {
   local install_dir="$HOME/.local/bin"
   local cli="${BRAND_CLI:-gcage}"
@@ -1980,6 +2133,7 @@ cmd_self_install() {
   done < <(brand_cli_names)
 
   install_completion
+  write_self_integrity_manifest "${SCRIPT_DIR%/scripts}"
 
   if [[ ":$PATH:" != *":$install_dir:"* ]]; then
     log_warn "$install_dir is not in your PATH"
@@ -2040,6 +2194,7 @@ cmd_update() {
     if [[ "$before_sha" == "$after_sha" && "$current_branch" == "main" ]]; then
       log_success "Already up to date (main @ ${after_sha:0:7})"
     else
+      refresh_self_integrity_manifest_if_present "$repo_root"
       log_success "Updated from $before_label to main (${after_sha:0:7})"
       log_info "Run 'gcage rebuild' to apply any Dockerfile/devcontainer.json changes"
     fi
@@ -2076,6 +2231,7 @@ cmd_update() {
     if [[ "$before_sha" == "$after_sha" ]]; then
       log_success "Already up to date ($latest_tag)"
     else
+      refresh_self_integrity_manifest_if_present "$repo_root"
       log_success "Updated from $before_label to $latest_tag"
       log_info "Run 'gcage rebuild' to apply any Dockerfile/devcontainer.json changes"
     fi
@@ -2093,6 +2249,7 @@ cmd_update() {
   if [[ "$before_sha" == "$after_sha" ]]; then
     log_success "Already up to date"
   else
+    refresh_self_integrity_manifest_if_present "$repo_root"
     log_success "Updated from ${before_sha:0:7} to ${after_sha:0:7}"
     log_info "Run 'gcage rebuild' to apply any Dockerfile/devcontainer.json changes"
   fi
@@ -2267,6 +2424,8 @@ main() {
 
   local command="$1"
   shift
+
+  verify_self_integrity "$command"
 
   case "$command" in
   panel|ui)

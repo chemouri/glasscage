@@ -3,7 +3,11 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
-## [Unreleased]
+## [0.8.1] - 2026-12-31
+
+### Added
+
+- **Expanded `scripts/tests/test_completions.py`** with duplicate-candidate checks, `ui` alias parity, full `gflow`/`vpn` command checks, dynamic `.devcontainer/profiles/*.json` coverage, and unknown-command verification (incorporating useful assertions from PR #13; thanks to `@maxlongartist`).
 
 ### Fixed
 
@@ -17,6 +21,9 @@ Versioning follows [Semantic Versioning](https://semver.org/); the current relea
 - **Verified binary/tarball downloads by SHA-256** (C-5): pinned per-arch SHA-256 digests for `git-delta` and `fzf` in `.devcontainer/Dockerfile`; enforced fail-closed GitHub release API `sha256` digest verification for `CLIProxyAPI`, `AIStudio2API`, and `Gemini-Web2API` in `.devcontainer/Dockerfile` and runtime updaters (`scripts/cliproxy-ctl.sh`, `scripts/aistudio2api-ctl.sh`, `scripts/geminiweb-ctl.sh`); and made Ghidra updates in `scripts/rea-ctl.sh` fail closed when a release asset lacks a SHA-256 digest.
 - **Expanded `scripts/check-repo-hygiene.py`** (C-1) to reject tracked `*.crt`, `*.pem`, `*.key`, `*.p12`, and `*.pfx` files as well as PEM private key blocks (with regression test).
 - **Added `git+ssh://` and `git://` to `pushInsteadOf` rules** (C-3) in `.devcontainer/Dockerfile` and added a behavioral test verifying `scripts/link-folder.py` defaults new links to read-only.
+- **Tightened `install.sh` and `install.ps1` checkout safety** to guard local commits across tag, SHA, other-branch, and detached-HEAD updates, while capturing the previous `refs/remotes/origin/<ref>` before `git fetch` so normal shallow branch upgrades succeed without false positives.
+- **Added `gcage` self-integrity manifest verification** (C-2): `gcage self-install` writes a `0600` SHA-256 manifest outside the repo (`${XDG_STATE_HOME:-$HOME/.local/state}/glasscage/integrity.sha256`, scoped by `# repo_root=`) covering `scripts/gcage`, `scripts/*.sh`, `scripts/*.py`, and `control-panel/**/*.py` (excluding `__pycache__` and `tests`); host invocations fail closed on mismatches or unlisted/removed scripts (`GCAGE_ALLOW_DIRTY=1` overrides); `gcage update` refreshes the manifest automatically; and dev checkouts without a manifest fall back to git-dirty checks.
+- **Removed the dead legacy `/secrets` mount/restore path from `.devcontainer/post_install.py`** (C-6), keeping `_mark_claude_onboarded()` and the exclusion helpers used by unit tests (host-side `scripts/restore-secrets.sh --seed` remains the sole seeder).
 
 ## [0.8.0] - 2026-12-31
 
