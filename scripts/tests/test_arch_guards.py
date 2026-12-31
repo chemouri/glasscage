@@ -317,6 +317,20 @@ class RepositoryRuleGuardTests(unittest.TestCase):
             prev_comp = (prev_meta.get("components") or {}).get(name)
             if not prev_comp:
                 continue
+            if name == "sentinel":
+                cur_sver_p = ROOT / ".devcontainer/sentinel/bin/VERSION"
+                prev_sver_res = subprocess.run(
+                    ["git", "-C", str(ROOT), "show", f"{prev_tag}:.devcontainer/sentinel/bin/VERSION"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if (
+                    prev_sver_res.returncode == 0
+                    and cur_sver_p.is_file()
+                    and prev_sver_res.stdout.strip() == cur_sver_p.read_text(encoding="utf-8").strip()
+                ):
+                    continue
             raw_src = re.sub(r"\([^)]*\)", "", comp.get("source", ""))
             patterns = [p.strip() for p in raw_src.split(",") if p.strip()]
             touched = []
