@@ -534,7 +534,7 @@ image_candidates() { # engine statefile : silent; fills IMG_USED / IMG_LOCAL / I
   done
   while read -r t; do
     [[ -z "$t" || "$t" == *"<none>"* ]] && continue
-    printf '%s\n' "${IMG_USED[@]}" | grep -qxF -- "$t" && continue
+    grep -qxF -- "$t" < <(printf '%s\n' "${IMG_USED[@]}") && continue
     IMG_OTHER+=("$t"); IMG_OTHER_BYTES=$((IMG_OTHER_BYTES + $(img_bytes "$e" "$t")))
   done < <(ecli "$e" images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null)
 }
@@ -586,7 +586,7 @@ compose_local_images_missing() { # args of 'docker compose' ; prints images that
   while read -r im; do
     [[ -n "$im" ]] || continue
     docker image inspect "$im" >/dev/null 2>&1 && continue
-    if printf '%s\n' "${IMG_SAVE[@]}" "${IMG_LOCAL[@]}" "${built[@]}" | grep -qxF -- "$im"; then echo "$im"; fi
+    if grep -qxF -- "$im" < <(printf '%s\n' "${IMG_SAVE[@]}" "${IMG_LOCAL[@]}" "${built[@]}"); then echo "$im"; fi
   done < <(docker compose "$@" config --images 2>/dev/null)
 }
 restore_running() { # engine statefile : offer to bring back what was running before the switch

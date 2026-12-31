@@ -43,7 +43,7 @@ case "$app" in
   *) echo "Unknown Qoder package: $app" >&2; exit 1 ;;
 esac
 chmod 0755 "$tmp/payload/$bin"
-file "$tmp/payload/$bin" | grep -q 'ELF 64-bit'
+grep -q 'ELF 64-bit' < <(file "$tmp/payload/$bin")
 readelf -h "$tmp/payload/$bin"
 # Never launch the IDE (including --version) during installation/build.
 mkdir -p "$root"

@@ -32,7 +32,6 @@
 set -uo pipefail
 
 STATE_DIR="${CURSOR_STATE_DIR:-$HOME/.cursor}"
-INSTALL_ROOT="/opt/cursor/.local/share/cursor-agent/versions"
 BIN="/usr/local/bin/cursor-agent"
 
 SCRATCH_DIR="${CURSOR_SCRATCH_DIR:-/scratchpad/cursor}"
@@ -94,9 +93,13 @@ do_restore() {
 # predates Cursor). The installer hardcodes $HOME paths, so HOME=/opt/cursor
 # keeps the 1.6 GB payload out of the chowned $HOME - same trick as the image.
 install_cursor() {
+  local helper="/usr/local/lib/verified-install.sh" manifest="/workspace/.devcontainer/installer-sha256s.txt" sha="${CURSOR_INSTALLER_SHA256:-}"
+  [ -x "$helper" ] || helper="/workspace/.devcontainer/bin/verified-install.sh"
+  [ -n "$sha" ] || sha="$(awk '$1 == "cursor" {print $2; exit}' "$manifest" 2>/dev/null || true)"
+  [ -n "$sha" ] || { err "missing pinned SHA-256 for cursor installer"; return 1; }
   sudo -n mkdir -p /opt/cursor || return 1
   sudo -n env HOME=/opt/cursor \
-    bash -c "curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 https://cursor.com/install | bash" >/dev/null || return 1
+    "$helper" https://cursor.com/install "$sha" >/dev/null || return 1
   local ver_dir
   ver_dir="$(echo /opt/cursor/.local/share/cursor-agent/versions/* | head -1)"
   sudo -n ln -sfn "$ver_dir/cursor-agent" /usr/local/bin/agent || return 1
@@ -151,7 +154,7 @@ cmd_sync_loop() {
 # Local login check: dev-auth.json is what `agent login` writes.
 logged_in() {
   [ -n "${CURSOR_API_KEY:-}" ] && return 0
-  find "$STATE_DIR" -maxdepth 2 -name 'dev-auth.json' -size +0 2>/dev/null | grep -q .
+  [ -n "$(find "$STATE_DIR" -maxdepth 2 -name 'dev-auth.json' -size +0 2>/dev/null | head -1)" ]
 }
 
 bin_version() {

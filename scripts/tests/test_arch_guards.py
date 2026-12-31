@@ -383,3 +383,71 @@ class RepositoryRuleGuardTests(unittest.TestCase):
         self.assertNotIn("Claude Code Sandbox", dc)
         sentinel = (ROOT / ".devcontainer/sentinel/sentinel.sh").read_text(encoding="utf-8")
         self.assertIn('version_gt "0.5.9" "$ver"', sentinel)
+
+    def test_remote_installers_are_sha256_pinned(self):
+        manifest = ROOT / ".devcontainer/installer-sha256s.txt"
+        self.assertTrue(manifest.is_file(), "Missing .devcontainer/installer-sha256s.txt (C-5)")
+        helper = ROOT / ".devcontainer/bin/verified-install.sh"
+        self.assertTrue(helper.is_file(), "Missing .devcontainer/bin/verified-install.sh (C-5)")
+        dockerfile = (ROOT / ".devcontainer/Dockerfile").read_text(encoding="utf-8")
+        self.assertNotRegex(dockerfile, r"curl\s+[^\n]*\|\s*(bash|sh)\b")
+        self.assertNotRegex(dockerfile, r"sh\s+-c\s+\"\$\(curl\b")
+        pinned = {}
+        for line in manifest.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            name, digest, _url = line.split(None, 2)
+            self.assertRegex(digest, r"^[0-9a-f]{64}$", f"Invalid digest for {name}")
+            pinned[name] = digest
+        for req in ("claude", "multica", "agy", "devin", "fnm", "kimi", "grok", "kiro", "cursor", "decepticon", "zsh-in-docker"):
+            self.assertIn(req, pinned, f"Missing pinned installer digest for {req}")
+            self.assertIn(pinned[req], dockerfile, f"Dockerfile missing pinned digest for {req}")
+        for ctl in ("scripts/grok-ctl.sh", "scripts/kimi-ctl.sh", "scripts/kiro-ctl.sh", "scripts/cursor-ctl.sh"):
+            src = (ROOT / ctl).read_text(encoding="utf-8")
+            self.assertNotRegex(src, r"curl\s+[^\n]*\|\s*(bash|sh)\b", f"Unpinned curl|bash in {ctl}")
+            self.assertIn("verified-install.sh", src)
+
+    def test_secrets_dir_not_mounted_into_container(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("links", ROOT / "scripts/link-folder.py")
+        links = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(links)
+        dc = (ROOT / ".devcontainer/devcontainer.json").read_text(encoding="utf-8")
+        self.assertNotIn("target=/secrets", dc)
+        self.assertFalse(any("target=/secrets" in m for m in links.CORE_MOUNTS))
+        restore = (ROOT / "scripts/restore-secrets.sh").read_text(encoding="utf-8")
+        self.assertIn("--seed", restore)
+        gcage = (ROOT / "scripts/gcage").read_text(encoding="utf-8")
+        self.assertIn('restore-secrets.sh" --seed', gcage)
+
+    def test_glassgate_ui_not_bound_to_all_interfaces(self):
+        sentinel = (ROOT / ".devcontainer/sentinel/sentinel.sh").read_text(encoding="utf-8")
+        self.assertNotIn("--ui-bind 0.0.0.0", sentinel)
+        self.assertIn("resolve_ui_bind", sentinel)
+        self.assertIn("apply_ui_ingress_guard", sentinel)
+        self.assertIn("GLASSGATE_UI", sentinel)
+        self.assertIn("/run/glassgate-ui.bind", sentinel)
+        sec = (ROOT / "scripts/security-runtime.py").read_text(encoding="utf-8")
+        self.assertNotIn("--ui-bind 0.0.0.0", sec)
+        self.assertIn("sec_ui_guard", sec)
+        inspect_py = (ROOT / "scripts/inspect-glassgate.py").read_text(encoding="utf-8")
+        self.assertIn("_resolve_ui_host", inspect_py)
+
+    def test_ci_runs_shellcheck_ruff_and_docker_build(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn("shellcheck -S warning", ci)
+        self.assertIn("ruff check --select E9,F,B", ci)
+        self.assertIn("docker-build:", ci)
+        self.assertIn("schedule:", ci)
+
+    def test_dockerfile_git_push_block_uses_add(self):
+        dockerfile = (ROOT / ".devcontainer/Dockerfile").read_text(encoding="utf-8")
+        for scheme in ("https://", "http://", "ssh://", "git@"):
+            expected = f'git config --system --add url."nopush://".pushInsteadOf "{scheme}"'
+            self.assertIn(expected, dockerfile, f"Missing --add for pushInsteadOf {scheme} in Dockerfile")
+
+    def test_sentinel_uses_src_dir_and_default_route_bind(self):
+        src = (ROOT / ".devcontainer/sentinel/sentinel.sh").read_text(encoding="utf-8")
+        self.assertNotIn("$SENTINEL_DIR/", src, "Undefined $SENTINEL_DIR in sentinel.sh (use $SENTINEL_SRC_DIR)")
+        self.assertIn("ip -4 route show default", src, "resolve_ui_bind should prefer default-route dev over VPN tun0")

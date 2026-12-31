@@ -579,9 +579,8 @@ cmd_restart() {
 }
 
 cmd_status() {
-  local running=0 pid=""
+  local pid=""
   if is_running; then
-    running=1
     [ -f "$PID_FILE" ] && pid="$(cat "$PID_FILE" 2>/dev/null)"
     info "running (pid ${pid:-?}) on :$PORT"
   else
@@ -693,7 +692,7 @@ cmd_restore() {
     do_stop
   fi
   if ! do_restore; then
-    err "restore failed: no backup found in $BACKUP_DIR or /secrets/aistudio2api"
+    err "restore failed: no backup found in $BACKUP_DIR (run gcage restore-secrets on the host)"
     [ "$was_running" = "1" ] && do_launch
     return 1
   fi

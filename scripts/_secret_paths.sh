@@ -10,6 +10,7 @@
 # An entry whose BOTH sides end with "/" is a whole directory (recursively
 # backed up / restored) - used for tools like the CLIProxyAPI gateway whose
 # auth-token files are dynamically named. Everything else is a single file.
+# shellcheck disable=SC2034
 SECRET_PATHS=(
   "/home/vscode/.claude/.credentials.json:claude/.credentials.json"
   # Two different files. The one in $HOME is machine state; the one in
@@ -267,5 +268,7 @@ SECRET_PATHS=(
 # SECRET_PATHS (backup-secrets.sh, restore-secrets.sh, post_install.py) so
 # rebuilds stop copying/restoring disposable logs, DB backups, stale PID files,
 # and command-host snapshots.
+# shellcheck disable=SC2034
 SECRET_EXCLUDED_DIRS=("logs" "call_logs" "db_backups" "toolhost/native-runcommand-snapshots")
+# shellcheck disable=SC2034
 SECRET_EXCLUDED_SUFFIXES=(".pid")

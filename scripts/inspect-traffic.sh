@@ -133,8 +133,8 @@ ensure_capture_running() {
   fi
   echo "[*] Glassgate isn't running - starting sentinel..." >&2
   docker exec "$container" /workspace/.devcontainer/sentinel/sentinel.sh start 2>&1 | sed "s/^/    /" >&2
-  local i
-  for i in $(seq 1 15); do
+  local _i
+  for _i in $(seq 1 15); do
     if docker exec "$container" pgrep -x glassgate >/dev/null 2>&1; then
       echo "[+] Glassgate is up." >&2
       return 0

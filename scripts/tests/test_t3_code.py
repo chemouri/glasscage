@@ -23,7 +23,7 @@ class T3CodeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             fixture = pathlib.Path(tmp) / 'tools.env'
             fixture.write_text('INSTALL_T3_CODE=0\n')
-            result = subprocess.run(["bash", "-c", f'. scripts/_tools.sh; tool_enabled t3-code "$1"', '_', str(fixture)], cwd=ROOT)
+            result = subprocess.run(["bash", "-c", '. scripts/_tools.sh; tool_enabled t3-code "$1"', '_', str(fixture)], cwd=ROOT)
             self.assertEqual(result.returncode, 1)
 
     def test_profiles(self):

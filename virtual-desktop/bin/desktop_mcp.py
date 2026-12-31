@@ -97,11 +97,11 @@ def discover_desktop_apps(cfg: DesktopConfig) -> dict[str, dict[str, Any]]:
             continue
         text = conf.read_text(encoding="utf-8", errors="replace")
 
-        def grab(key: str, default: str = "") -> str:
-            m = re.search(rf'^{key}=(.+)$', text, re.M)
+        def grab(key: str, default: str = "", _text: str = text) -> str:
+            m = re.search(rf'^{key}=(.+)$', _text, re.M)
             return _strip_quotes(m.group(1)) if m else default
 
-        def grab_port(key: str, app_key_suffix: str) -> int | None:
+        def grab_port(key: str, app_key_suffix: str, _app_id: str = app_id) -> int | None:
             raw = grab(key, "")
             m_def = re.search(r"\$\{[A-Za-z0-9_]+:-([0-9]+)\}", raw)
             port: int | None = None
@@ -109,7 +109,7 @@ def discover_desktop_apps(cfg: DesktopConfig) -> dict[str, dict[str, Any]]:
                 port = int(raw)
             elif m_def:
                 port = int(m_def.group(1))
-            env_key = f"{app_id.upper().replace('-', '_')}_{app_key_suffix}"
+            env_key = f"{_app_id.upper().replace('-', '_')}_{app_key_suffix}"
             if os.environ.get(env_key, "").isdigit():
                 port = int(os.environ[env_key])
             return port

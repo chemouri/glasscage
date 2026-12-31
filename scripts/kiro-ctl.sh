@@ -162,8 +162,12 @@ do_restore() {
 # Q_INSTALL_GLOBAL is what selects /usr/local/bin at all - it needs root, hence
 # sudo (the container gives vscode passwordless sudo).
 install_kiro() {
+  local helper="/usr/local/lib/verified-install.sh" manifest="/workspace/.devcontainer/installer-sha256s.txt" sha="${KIRO_INSTALLER_SHA256:-}"
+  [ -x "$helper" ] || helper="/workspace/.devcontainer/bin/verified-install.sh"
+  [ -n "$sha" ] || sha="$(awk '$1 == "kiro" {print $2; exit}' "$manifest" 2>/dev/null || true)"
+  [ -n "$sha" ] || { err "missing pinned SHA-256 for kiro installer"; return 1; }
   sudo -n env Q_INSTALL_GLOBAL=1 \
-    bash -c "curl -fsSL '$INSTALL_URL' | bash -s -- --no-modify-path --force ${1:+--version $1}" \
+    "$helper" "$INSTALL_URL" "$sha" --no-modify-path --force ${1:+--version "$1"} \
     || return 1
 }
 

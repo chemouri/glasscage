@@ -32,10 +32,8 @@ GW_LOG_DIR="$SCRATCH_DIR/logs"
 
 PORT="${GEMINIWEB_PORT:-8007}"
 HOST_PORT="${GEMINIWEB_HOST_PORT:-$PORT}"
-PREVIEW_PORT="${GEMINIWEB_PREVIEW_PORT:-2050}"
 
 UI_URL_HOST="http://127.0.0.1:${HOST_PORT}"
-PREVIEW_URL_HOST="http://127.0.0.1:${PREVIEW_PORT}"
 API_BASE_HOST="http://127.0.0.1:${HOST_PORT}"
 API_BASE_LOCAL="http://127.0.0.1:${PORT}"
 
@@ -553,9 +551,8 @@ cmd_restart() {
 }
 
 cmd_status() {
-  local running=0 pid=""
+  local pid=""
   if is_running; then
-    running=1
     [ -f "$PID_FILE" ] && pid="$(cat "$PID_FILE" 2>/dev/null)"
     info "running (pid ${pid:-?}) on :$PORT"
   else
@@ -666,7 +663,7 @@ cmd_restore() {
     do_stop
   fi
   if ! do_restore; then
-    err "restore failed: no backup found in $BACKUP_DIR or /secrets/geminiweb"
+    err "restore failed: no backup found in $BACKUP_DIR (run gcage restore-secrets on the host)"
     [ "$was_running" = "1" ] && do_launch
     return 1
   fi

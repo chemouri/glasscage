@@ -74,7 +74,7 @@ DOCKER_SHIM = SHIM_FILE.read_text().replace('@@HELPER@@', HELPER_IMAGE)
 DECEPTICON_FIXTURE_FILE = ROOT / 'scripts/security-tools/decepticon/compose-fixture.json'
 DECEPTICON_SHIM_FILE = ROOT / 'scripts/security-tools/decepticon/gcage-docker-shim'
 DEFAULT_ROUTER_CONFIG = """proxy_bind: 0.0.0.0
-ui_bind: 0.0.0.0
+ui_bind: 127.0.0.1
 ui_port: 8090
 http_proxy_port: 8080
 socks5_port: 1080
@@ -449,9 +449,11 @@ class RouterManager:
             'for i in $(seq 1 20); do ip -4 addr show | grep -q 10.234.0.2 && break; sleep 0.5; done; '
             'IFACE=$(ip -o -4 addr show | awk \'/10\\.234\\.0\\.2/{print $2; exit}\'); '
             '[ -n "$IFACE" ] && dnsmasq --interface="$IFACE" --bind-interfaces --port=53 --no-resolv --server=127.0.0.11 --log-facility=/gateway/cache/dnsmasq.log || true; '
+            'UI_BIND=$(ip -o -4 addr show scope global | awk \'$4 !~ /^10\\.234\\.0\\./ && $4 !~ /^127\\./ {split($4,a,"/"); print a[1]; exit}\'); '
+            '[ -n "$UI_BIND" ] || UI_BIND=127.0.0.1; '
             'rm -f /gateway/cache/daemon.pid; '
             'exec /glassgate --no-banner start --config /gateway/config.yaml '
-            '--transparent --containers --all-ports --strict-ports --ui-bind 0.0.0.0 --ui-port 8090'
+            '--transparent --containers --all-ports --strict-ports --ui-bind "$UI_BIND" --ui-port 8090'
         )
         _run([
             'docker', 'run', '-d', '--name', ROUTER_NAME,
@@ -485,6 +487,17 @@ class RouterManager:
                             # Enforce fail-closed raw FORWARD drop so nothing bypasses Glassgate
                             _run(['docker', 'exec', ROUTER_NAME, 'nft', 'add', 'chain', 'inet', 'glassgate',
                                   'sec_forward_drop', '{ type filter hook forward priority 10; policy drop; }'], check=False)
+                            # Restrict Glassgate UI (:8090) to loopback, router bridge IP, and bridge gateway
+                            _run(['docker', 'exec', ROUTER_NAME, 'sh', '-c',
+                                  'UI_BIND=$(ip -o -4 addr show scope global | awk \'$4 !~ /^10\\.234\\.0\\./ && $4 !~ /^127\\./ {split($4,a,"/"); print a[1]; exit}\'); '
+                                  'GW_IP=$(ip -4 route show default | awk \'{for(i=1;i<=NF;i++) if($i=="via"){print $(i+1); exit}}\'); '
+                                  'nft add chain inet glassgate sec_ui_guard "{ type filter hook input priority -10; policy accept; }" 2>/dev/null || true; '
+                                  'nft flush chain inet glassgate sec_ui_guard 2>/dev/null || true; '
+                                  'nft add rule inet glassgate sec_ui_guard iifname "lo" tcp dport 8090 accept 2>/dev/null || true; '
+                                  'nft add rule inet glassgate sec_ui_guard ct state established,related tcp dport 8090 accept 2>/dev/null || true; '
+                                  '[ -n "$UI_BIND" ] && nft add rule inet glassgate sec_ui_guard ip saddr "$UI_BIND" tcp dport 8090 accept 2>/dev/null || true; '
+                                  '[ -n "$GW_IP" ] && nft add rule inet glassgate sec_ui_guard ip saddr "$GW_IP" tcp dport 8090 accept 2>/dev/null || true; '
+                                  'nft add rule inet glassgate sec_ui_guard tcp dport 8090 drop 2>/dev/null || true'], check=False)
                             try:
                                 self.sync_ip_redirects()
                             except RuntimeError as exc:

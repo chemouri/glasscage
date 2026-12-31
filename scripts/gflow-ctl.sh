@@ -508,14 +508,14 @@ ensure_desktop_login_prompt() {
 
   if [ -x "$display_ctl" ]; then
     status_out="$("$display_ctl" status 2>/dev/null || true)"
-    if ! printf '%s\n' "$status_out" | grep -q 'running' || ! printf '%s\n' "$status_out" | grep -q 'noVNC Web UI : http'; then
+    if ! grep -q 'running' <<<"$status_out" || ! grep -q 'noVNC Web UI : http' <<<"$status_out"; then
       info "virtual desktop is not running; starting display service..."
       if ! "$display_ctl" start >/dev/null 2>&1; then
         warn "could not start virtual desktop; run 'gcage display start' and 'gcage display logs'"
       fi
       status_out="$("$display_ctl" status 2>/dev/null || true)"
     fi
-    if printf '%s\n' "$status_out" | grep -q 'running'; then
+    if grep -q 'running' <<<"$status_out"; then
       display_state="running"
     else
       display_state="stopped"

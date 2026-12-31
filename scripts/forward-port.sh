@@ -107,7 +107,7 @@ cmd_add() {
 
   # Refuse rather than fail obscurely: socat would just exit and leave a stale
   # pidfile, and "address already in use" buried in /dev/null is no help.
-  if ss -tlnH "sport = :$host_port" 2>/dev/null | grep -q .; then
+  if grep -q . < <(ss -tlnH "sport = :$host_port" 2>/dev/null); then
     echo "Error: host port $host_port is already in use." >&2
     echo "       Pick another: $0 add $port <other-host-port>" >&2
     exit 1
@@ -117,14 +117,14 @@ cmd_add() {
   # container was created, so a rebuild is pending. The relay is the right
   # stopgap - but say so, because the relay is also what gets released when
   # that rebuild finally happens.
-  if appport_host_ports | grep -qx "$host_port"; then
+  if grep -qx "$host_port" < <(appport_host_ports); then
     echo "[*] Host port $host_port is already in appPort, so a rebuild is pending."
     echo "    This relay covers the gap until then, and 'devc rebuild' releases it."
   fi
 
   local container
   container="$(find_container "$REPO_ROOT")"
-  if ! docker exec "$container" ss -lnt 2>/dev/null | grep -qE "[:.]$port( |$)"; then
+  if ! grep -qE "[:.]$port( |$)" < <(docker exec "$container" ss -lnt 2>/dev/null); then
     echo "Note: nothing is listening on container port $port yet - the relay will"
     echo "      wait, and start working when your app comes up."
   fi

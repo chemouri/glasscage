@@ -176,7 +176,11 @@ do_restore() {
 install_grok() {
   ensure_dirs
   wire_downloads
-  GROK_BIN_DIR="$BIN_DIR" bash -c "curl -fsSL '$INSTALL_URL' | bash -s -- ${1:-}" || return 1
+  local helper="/usr/local/lib/verified-install.sh" manifest="/workspace/.devcontainer/installer-sha256s.txt" sha="${GROK_INSTALLER_SHA256:-}"
+  [ -x "$helper" ] || helper="/workspace/.devcontainer/bin/verified-install.sh"
+  [ -n "$sha" ] || sha="$(awk '$1 == "grok" {print $2; exit}' "$manifest" 2>/dev/null || true)"
+  [ -n "$sha" ] || { err "missing pinned SHA-256 for grok installer"; return 1; }
+  GROK_BIN_DIR="$BIN_DIR" "$helper" "$INSTALL_URL" "$sha" ${1:+"$1"} || return 1
 }
 
 ensure_installed() {

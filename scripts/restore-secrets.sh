@@ -20,12 +20,15 @@ set -euo pipefail
 
 FORCE=0
 DRY_RUN=0
+SEED_ONLY=0
 for arg in "$@"; do
   case "$arg" in
     -f|--force)   FORCE=1 ;;
     -n|--dry-run) DRY_RUN=1 ;;
+    --seed|--if-missing) SEED_ONLY=1 ;;
     -h|--help)
-      echo "Usage: restore-secrets.sh [--dry-run] [--force]"
+      echo "Usage: restore-secrets.sh [--seed] [--dry-run] [--force]"
+      echo "  --seed     only populate missing files/uninitialized volumes (safe on up/rebuild)"
       echo "  --dry-run  show what would be pushed or skipped, change nothing"
       echo "  --force    push even where the container's copy is newer"
       exit 0 ;;
@@ -141,7 +144,29 @@ host_newest_mtime() {
 # fresh-container case and is always safe to fill in.
 # $3 (optional) = secrets/-relative path, passed to host_newest_mtime for the
 # scratchpad backup lookup on gateway directories.
+# Pre-run snapshot for --seed guards (mirrors post_install.py).
+A2A_ENV_BEFORE=0
+KIMI_INIT_BEFORE=0
+if [ "$SEED_ONLY" -eq 1 ]; then
+  docker exec "$CONTAINER" test -f /home/vscode/.aistudio2api/.env 2>/dev/null && A2A_ENV_BEFORE=1 || true
+  if docker exec "$CONTAINER" sh -c 'test -f /home/vscode/.kimi-code/device_id || test -f /home/vscode/.kimi-code/config.toml' 2>/dev/null; then
+    KIMI_INIT_BEFORE=1
+  fi
+fi
+
 would_clobber_newer() {
+  if [ "$SEED_ONLY" -eq 1 ]; then
+    local p="${1%/}" rel="${3:-}"
+    local norm="${rel%/}"
+    if [ "$norm" = "aistudio2api/auth" ] && [ "$A2A_ENV_BEFORE" -eq 1 ]; then
+      return 0
+    fi
+    if { [ "$norm" = "kimi/credentials" ] || [ "$norm" = "kimi/workspace-trust" ]; } && [ "$KIMI_INIT_BEFORE" -eq 1 ]; then
+      return 0
+    fi
+    [ -n "${CONTAINER_MTIME[$p]:-}" ] && return 0
+    return 1
+  fi
   [ "$FORCE" -eq 1 ] && return 1
   local cm="${CONTAINER_MTIME[${1%/}]:-}"
   [ -n "$cm" ] || return 1
@@ -393,13 +418,13 @@ if [ -f "$REPO_ROOT/scripts/sentinel-env-sync.py" ]; then
   [ "$FORCE" -eq 1 ] && env_sync_args+=(--force)
   if [ "$DRY_RUN" -eq 1 ]; then
     env_probe_out="$(python3 "$REPO_ROOT/scripts/sentinel-env-sync.py" "${env_sync_args[@]}" --dry-run)"
-    if printf '%s\n' "$env_probe_out" | grep -q '^SENTINEL_ENV_CHANGED=1$'; then
+    if grep -q '^SENTINEL_ENV_CHANGED=1$' <<<"$env_probe_out"; then
       printf '%s\n' "$env_probe_out" | grep -v '^SENTINEL_ENV_CHANGED=1$'
       pushed=$((pushed + 1))
     fi
   else
     env_probe_out="$(python3 "$REPO_ROOT/scripts/sentinel-env-sync.py" "${env_sync_args[@]}" --dry-run)"
-    if printf '%s\n' "$env_probe_out" | grep -q '^SENTINEL_ENV_CHANGED=1$'; then
+    if grep -q '^SENTINEL_ENV_CHANGED=1$' <<<"$env_probe_out"; then
       stop_owner "/workspace/.devcontainer/sentinel/sentinel.sh"
       env_apply_out="$(python3 "$REPO_ROOT/scripts/sentinel-env-sync.py" "${env_sync_args[@]}")"
       printf '%s\n' "$env_apply_out" | grep -v '^SENTINEL_ENV_CHANGED=1$' || true

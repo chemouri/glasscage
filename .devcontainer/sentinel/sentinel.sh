@@ -423,8 +423,8 @@ scope_nat_proxy_port_returns() {
     # Glassgate >= 0.5.9 scopes those rules with `-m addrtype --dst-type LOCAL`.
     command -v iptables >/dev/null 2>&1 || return 0
     local ver=""
-    if [ -f "$SENTINEL_DIR/bin/VERSION" ]; then
-        ver="$(tr -d '[:space:]' < "$SENTINEL_DIR/bin/VERSION" 2>/dev/null || true)"
+    if [ -f "$SENTINEL_SRC_DIR/bin/VERSION" ]; then
+        ver="$(tr -d '[:space:]' < "$SENTINEL_SRC_DIR/bin/VERSION" 2>/dev/null || true)"
     fi
     if [ -n "$ver" ] && ! version_gt "0.5.9" "$ver"; then
         return 0
@@ -435,6 +435,63 @@ scope_nat_proxy_port_returns() {
     for p in "$SOCKS_PORT" "$HTTP_PORT" "$UI_PORT" "$TRANSPARENT_PORT"; do
         while "${ipt[@]}" -t nat -D GLASSGATE -p tcp -m tcp --dport "$p" -j RETURN 2>/dev/null; do :; done
     done
+}
+
+resolve_ui_bind() {
+    if [ -n "${SENTINEL_UI_BIND:-}" ]; then
+        printf '%s\n' "$SENTINEL_UI_BIND"
+        return 0
+    fi
+    local ip=""
+    if command -v ip >/dev/null 2>&1; then
+        # Prefer the default-gateway interface (eth0 on Docker bridge), NOT tun0/wg0
+        # when a VPN is connected. `ip -4 route show default` survives OpenVPN's
+        # 0.0.0.0/1 + 128.0.0.0/1 split routes.
+        local gw_dev
+        gw_dev="$(ip -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}' || true)"
+        if [ -n "$gw_dev" ]; then
+            ip="$(ip -o -4 addr show dev "$gw_dev" scope global 2>/dev/null | awk '{split($4,a,"/"); print a[1]; exit}' || true)"
+        fi
+        if [ -z "$ip" ]; then
+            ip="$(ip -o -4 addr show scope global 2>/dev/null | awk '$2 !~ /^(tun|tap|wg|lo)/ {split($4,a,"/"); print a[1]; exit}' || true)"
+        fi
+    fi
+    if [ -z "$ip" ] && command -v hostname >/dev/null 2>&1; then
+        ip="$(hostname -I 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && $i !~ /^127\./){print $i; exit}}' || true)"
+    fi
+    printf '%s\n' "${ip:-127.0.0.1}"
+}
+
+apply_ui_ingress_guard() {
+    command -v iptables >/dev/null 2>&1 || return 0
+    local ui_bind="${1:-}"
+    local -a ipt=(iptables)
+    [ "$(id -u)" -ne 0 ] && ipt=(sudo iptables)
+    "${ipt[@]}" -N GLASSGATE_UI 2>/dev/null || "${ipt[@]}" -F GLASSGATE_UI 2>/dev/null || return 0
+    "${ipt[@]}" -A GLASSGATE_UI -i lo -j RETURN 2>/dev/null || true
+    "${ipt[@]}" -A GLASSGATE_UI -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN 2>/dev/null || true
+    if [ -n "$ui_bind" ] && [[ "$ui_bind" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        "${ipt[@]}" -A GLASSGATE_UI -s "${ui_bind}/32" -j RETURN 2>/dev/null || true
+    fi
+    local gw=""
+    if command -v ip >/dev/null 2>&1; then
+        gw="$(ip -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="via"){print $(i+1); exit}}' || true)"
+    fi
+    if [ -n "$gw" ] && [[ "$gw" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        "${ipt[@]}" -A GLASSGATE_UI -s "${gw}/32" -j RETURN 2>/dev/null || true
+    fi
+    "${ipt[@]}" -A GLASSGATE_UI -j DROP 2>/dev/null || true
+    "${ipt[@]}" -C INPUT -p tcp --dport "$UI_PORT" -j GLASSGATE_UI 2>/dev/null || \
+        "${ipt[@]}" -I INPUT 1 -p tcp --dport "$UI_PORT" -j GLASSGATE_UI 2>/dev/null || true
+}
+
+remove_ui_ingress_guard() {
+    command -v iptables >/dev/null 2>&1 || return 0
+    local -a ipt=(iptables)
+    [ "$(id -u)" -ne 0 ] && ipt=(sudo iptables)
+    while "${ipt[@]}" -D INPUT -p tcp --dport "$UI_PORT" -j GLASSGATE_UI 2>/dev/null; do :; done
+    "${ipt[@]}" -F GLASSGATE_UI 2>/dev/null || true
+    "${ipt[@]}" -X GLASSGATE_UI 2>/dev/null || true
 }
 
 start_daemon() {
@@ -449,7 +506,9 @@ start_daemon() {
     fi
     ensure_shared_files
     ensure_ca_trusted
-    echo "[*] Starting Glassgate (pure-Rust transparent L7 proxy + Web UI :$UI_PORT)..."
+    local ui_bind
+    ui_bind="$(resolve_ui_bind)"
+    echo "[*] Starting Glassgate (pure-Rust transparent L7 proxy + Web UI ${ui_bind}:$UI_PORT)..."
     local -a extra_args=()
     if [ -n "$INTERCEPT_PORTS" ]; then
         extra_args+=(--intercept-ports "$INTERCEPT_PORTS")
@@ -458,7 +517,7 @@ start_daemon() {
         extra_args+=(--all-ports)
     fi
     run_sentinel_root start -d \
-        --ui-bind 0.0.0.0 \
+        --ui-bind "$ui_bind" \
         --ui-port "$UI_PORT" \
         --http-port "$HTTP_PORT" \
         --socks-port "$SOCKS_PORT" \
@@ -470,7 +529,15 @@ start_daemon() {
     if [ $rc -ne 0 ]; then
         return $rc
     fi
+    if [ "$(id -u)" -eq 0 ]; then
+        printf '%s\n' "$ui_bind" > /run/glassgate-ui.bind
+        chmod 644 /run/glassgate-ui.bind 2>/dev/null || true
+    else
+        printf '%s\n' "$ui_bind" | sudo tee /run/glassgate-ui.bind >/dev/null 2>&1 || true
+        sudo chmod 644 /run/glassgate-ui.bind 2>/dev/null || true
+    fi
     scope_nat_proxy_port_returns
+    apply_ui_ingress_guard "$ui_bind"
     apply_dns_egress_guard
     apply_ipv6_egress_guard
     local stale
@@ -488,6 +555,8 @@ stop_daemon() {
     echo "[*] Stopping Glassgate..."
     remove_ipv6_egress_guard
     remove_dns_egress_guard
+    remove_ui_ingress_guard
+    rm -f /run/glassgate-ui.bind 2>/dev/null || sudo rm -f /run/glassgate-ui.bind 2>/dev/null || true
     run_sentinel_root stop || true
     run_sentinel_root mode off >/dev/null 2>&1 || true
     echo "[+] Glassgate stopped."

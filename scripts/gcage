@@ -31,7 +31,6 @@ while [[ -L "$SOURCE" ]]; do
   [[ $SOURCE != /* ]] && SOURCE="$DIR/$SOURCE"
 done
 SCRIPT_DIR="$(cd "$(dirname "$SOURCE")" && pwd)"
-SCRIPT_NAME="$(basename "$0")"
 WORKSPACE_NAME="$(basename "${SCRIPT_DIR%/scripts}")"
 
 # Seamless docker access: if current shell lacks docker group in its active
@@ -42,7 +41,7 @@ ensure_docker_access() {
     return 0
   fi
   local user="${USER:-$(id -un)}"
-  if getent group docker 2>/dev/null | grep -qw "$user" && command -v sg >/dev/null 2>&1; then
+  if grep -qw "$user" < <(getent group docker 2>/dev/null) && command -v sg >/dev/null 2>&1; then
     export DEVC_SG_REEXEC=1
     exec sg docker -c "export DEVC_SG_REEXEC=1; exec $(printf '%q ' "$0" "$@")"
   fi
@@ -656,6 +655,9 @@ cmd_up() {
   log_info "Starting devcontainer in $workspace_folder..."
 
   devcontainer up --workspace-folder "$workspace_folder"
+  if [[ -x "$SCRIPT_DIR/restore-secrets.sh" ]] && [[ -d "$workspace_folder/secrets" ]]; then
+    "$SCRIPT_DIR/restore-secrets.sh" --seed || log_warn "Host-side secret seed returned non-zero"
+  fi
   sync_host_sentinel_ca "$workspace_folder"
   "$SCRIPT_DIR/forward-port.sh" sync-appport 2>/dev/null || true
   python3 "$SCRIPT_DIR/security-runtime.py" check-drift --workspace "$workspace_folder" || true
@@ -678,6 +680,9 @@ cmd_rebuild() {
   pick_cliproxy_host_port "$workspace_folder" up
   pick_gflow_host_port "$workspace_folder" up
   python3 "$SCRIPT_DIR/rebuild-rollout.py" "$workspace_folder"
+  if [[ -x "$SCRIPT_DIR/restore-secrets.sh" ]] && [[ -d "$workspace_folder/secrets" ]]; then
+    "$SCRIPT_DIR/restore-secrets.sh" --seed || log_warn "Host-side secret seed returned non-zero"
+  fi
   sync_host_sentinel_ca "$workspace_folder"
   log_success "Devcontainer rollout complete"
 
@@ -1544,7 +1549,7 @@ cmd_sync() {
     status=$(docker inspect --format '{{.State.Status}}' "$cid")
 
     if [[ -n "$filter" ]]; then
-      if ! echo "$name" | grep -qi "$filter"; then
+      if ! grep -qi "$filter" <<<"$name"; then
         continue
       fi
     fi
@@ -1573,7 +1578,7 @@ cmd_sync() {
     name=$(sync_get_project_name "$cid")
 
     if [[ -n "$filter" ]]; then
-      if ! echo "$name" | grep -qi "$filter"; then
+      if ! grep -qi "$filter" <<<"$name"; then
         continue
       fi
     fi

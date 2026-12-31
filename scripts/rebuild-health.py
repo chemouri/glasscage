@@ -36,10 +36,30 @@ def check():
     for service, port in ports.items():
         if service != 'display' and not tools.get(service, True):
             continue
-        try:
-            with socket.create_connection(('127.0.0.1', port), timeout=1):
+        hosts = ['127.0.0.1']
+        if service == 'sentinel':
+            bind_file = pathlib.Path('/run/glassgate-ui.bind')
+            if bind_file.is_file():
+                val = bind_file.read_text(encoding='utf-8', errors='replace').strip()
+                if val and val not in hosts:
+                    hosts.insert(0, val)
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                    s.connect(('1.1.1.1', 80))
+                    ip = s.getsockname()[0]
+                    if ip not in hosts:
+                        hosts.append(ip)
+            except OSError:
                 pass
-        except OSError:
+        ok = False
+        for host in hosts:
+            try:
+                with socket.create_connection((host, port), timeout=1):
+                    ok = True
+                    break
+            except OSError:
+                pass
+        if not ok:
             errors.append(f'{service}: port {port} not ready')
     for app, default in (('trae-ide', 9335), ('openwork', 9336), ('qoder-ide', 9337)):
         if not tools.get(app, True):

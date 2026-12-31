@@ -6,7 +6,7 @@ Runs on container creation to set up:
 - Claude settings (bypassPermissions mode)
 - Tmux configuration (200k history, mouse support)
 - Directory ownership fixes for mounted volumes
-- Credential restore from the read-only /secrets mount (Claude, multica, agy)
+- Optional legacy credential restore if /secrets is explicitly mounted (host-side restore-secrets.sh --seed is default)
 - Glassgate tool deployment + Root CA generation/trust
 - Shipping skills/ into Claude Code and Antigravity (no marketplace)
 """

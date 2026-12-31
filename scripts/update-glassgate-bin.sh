@@ -101,7 +101,7 @@ install_binary() {
   local dest_bin="$BIN_DIR/glassgate-linux-${arch}"
   mkdir -p "$BIN_DIR"
   case "$arch" in amd64|arm64) ;; *) echo "Error: unsupported arch $arch" >&2; return 1 ;; esac
-  file "$src_bin" | grep -q "ELF 64-bit" || { echo "Error: not an ELF binary" >&2; return 1; }
+  grep -q "ELF 64-bit" < <(file "$src_bin") || { echo "Error: not an ELF binary" >&2; return 1; }
   install -m 0755 "$src_bin" "$dest_bin"
   (cd "$BIN_DIR" && sha256sum "$(basename "$dest_bin")" > "$(basename "$dest_bin").sha256")
   echo "[+] Updated $dest_bin"

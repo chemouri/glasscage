@@ -226,6 +226,28 @@ def _read_local_token() -> str:
         raise RuntimeError(f"Cannot read Glassgate UI token at {TOKEN_PATH}: {exc}") from exc
 
 
+def _resolve_ui_host(port: int) -> str:
+    env_host = os.environ.get("SENTINEL_UI_BIND", "").strip()
+    if env_host:
+        return env_host
+    bind_file = pathlib.Path("/run/glassgate-ui.bind")
+    if bind_file.is_file():
+        val = bind_file.read_text(encoding="utf-8", errors="replace").strip()
+        if val:
+            return val
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+            return "127.0.0.1"
+    except OSError:
+        pass
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("1.1.1.1", 80))
+            return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+
+
 def _api_request(
     port: int,
     token: str,
@@ -235,12 +257,13 @@ def _api_request(
     body: Optional[Dict[str, Any]] = None,
     timeout: float = 5.0,
 ) -> Any:
-    url = f"http://127.0.0.1:{port}{path}"
+    host = _resolve_ui_host(port)
+    url = f"http://{host}:{port}{path}"
     data = None
     headers = {
         "Authorization": f"Bearer {token}",
-        "Host": f"127.0.0.1:{port}",
-        "Origin": f"http://127.0.0.1:{port}",
+        "Host": f"{host}:{port}",
+        "Origin": f"http://{host}:{port}",
     }
     if body is not None:
         data = json.dumps(body).encode("utf-8")
@@ -290,12 +313,13 @@ def _ws_stream_flows(port: int, token: str, rx: Optional[re.Pattern], verbose: b
         hashlib.sha1((key + WS_GUID).encode("ascii")).digest()
     ).decode("ascii")
 
-    sock = socket.create_connection(("127.0.0.1", port), timeout=10.0)
+    ui_host = _resolve_ui_host(port)
+    sock = socket.create_connection((ui_host, port), timeout=10.0)
     try:
         req = (
-            f"GET /ws/flows HTTP/1.1\r\n"
-            f"Host: 127.0.0.1:{port}\r\n"
-            f"Origin: http://127.0.0.1:{port}\r\n"
+            "GET /ws/flows HTTP/1.1\r\n"
+            f"Host: {ui_host}:{port}\r\n"
+            f"Origin: http://{ui_host}:{port}\r\n"
             f"Authorization: Bearer {token}\r\n"
             f"Upgrade: websocket\r\n"
             f"Connection: Upgrade\r\n"

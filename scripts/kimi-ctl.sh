@@ -177,9 +177,13 @@ do_restore() {
 # container built before Kimi was part of the image.
 install_kimi() {
   local version="${1:-}"
+  local helper="/usr/local/lib/verified-install.sh" manifest="/workspace/.devcontainer/installer-sha256s.txt" sha="${KIMI_INSTALLER_SHA256:-}"
+  [ -x "$helper" ] || helper="/workspace/.devcontainer/bin/verified-install.sh"
+  [ -n "$sha" ] || sha="$(awk '$1 == "kimi" {print $2; exit}' "$manifest" 2>/dev/null || true)"
+  [ -n "$sha" ] || { err "missing pinned SHA-256 for kimi installer"; return 1; }
   mkdir -p "$INSTALL_DIR" 2>/dev/null || true
   KIMI_INSTALL_DIR="$INSTALL_DIR" KIMI_NO_MODIFY_PATH=1 KIMI_VERSION="$version" \
-    bash -c "curl -fsSL '$INSTALL_BASE/install.sh' | bash" || return 1
+    "$helper" "$INSTALL_BASE/install.sh" "$sha" || return 1
 }
 
 ensure_installed() {

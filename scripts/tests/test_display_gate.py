@@ -840,7 +840,6 @@ class McpAndCdpTests(GatewayFixture):
     def test_cdp_http_and_websocket_proxy_with_auth_and_rewrite(self):
         import base64
         import hashlib
-        import http.server
 
         # Fake Electron CDP HTTP + WebSocket server on container loopback
         class FakeCdpServer:
@@ -1139,8 +1138,8 @@ class McpAndCdpTests(GatewayFixture):
 
         # Pre-auth oversized POST with invalid Host must be rejected with 403, not 413.
         resp_host = send_raw(
-            f"POST /mcp HTTP/1.1\r\nHost: evil.example\r\n"
-            f"Content-Length: 9999999\r\n\r\n".encode()
+            "POST /mcp HTTP/1.1\r\nHost: evil.example\r\n"
+            "Content-Length: 9999999\r\n\r\n".encode()
         )
         self.assertIn(b" 403 ", resp_host.split(b"\r\n", 1)[0])
 

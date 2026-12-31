@@ -117,7 +117,7 @@ cmd_sync_loop() {
 # Credential presence is only a heuristic; vendor status is authoritative.
 logged_in() {
   [ -n "${QODER_CLI_API_KEY:-}" ] && return 0
-  find "$STATE_DIR" -maxdepth 2 -name 'subscription_credentials.json' -size +0 2>/dev/null | grep -q .
+  [ -n "$(find "$STATE_DIR" -maxdepth 2 -name 'subscription_credentials.json' -size +0 2>/dev/null | head -1)" ]
 }
 
 bin_version() {

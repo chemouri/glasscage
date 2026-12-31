@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    # Weekly full devcontainer build verification (C-10).
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -26,6 +30,18 @@ jobs:
         # PyYAML parses the YAML fixtures in scripts/tests (rea, router policy);
         # the runtime scripts themselves stay stdlib-only.
         run: python3 -m pip install --disable-pip-version-check -q 'PyYAML>=6,<7'
+
+      - name: ShellCheck (warnings+)
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(git ls-files '*.sh' scripts/gcage .devcontainer/bin/verified-install.sh | sort -u)
+          shellcheck -S warning -f gcc "${files[@]}"
+          echo "ShellCheck OK (${#files[@]} files)."
+
+      - name: Ruff lint check
+        run: |
+          python3 -m pip install --disable-pip-version-check -q ruff
+          ruff check --select E9,F,B scripts control-panel virtual-desktop .devcontainer/post_install.py
 
       - name: Bash syntax check
         run: |
@@ -64,3 +80,42 @@ jobs:
 
       - name: Repository hygiene guard
         run: python3 -B scripts/check-repo-hygiene.py
+
+  docker-build:
+    name: Full Devcontainer Image Build
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Build devcontainer image (all tools enabled)
+        run: |
+          set -euo pipefail
+          docker build \
+            -f .devcontainer/Dockerfile \
+            --build-arg INSTALL_CLAUDE=1 \
+            --build-arg INSTALL_MULTICA=1 \
+            --build-arg INSTALL_AGY=1 \
+            --build-arg INSTALL_DEVIN=1 \
+            --build-arg INSTALL_CLIPROXY=1 \
+            --build-arg INSTALL_OMNIROUTE=1 \
+            --build-arg INSTALL_AISTUDIO2API=1 \
+            --build-arg INSTALL_GFLOW=1 \
+            --build-arg INSTALL_KIMI=1 \
+            --build-arg INSTALL_GROK=1 \
+            --build-arg INSTALL_KIRO=1 \
+            --build-arg INSTALL_VIBE=1 \
+            --build-arg INSTALL_CURSOR=1 \
+            --build-arg INSTALL_QODER_CLI=1 \
+            --build-arg INSTALL_QODER_IDE=1 \
+            --build-arg INSTALL_T3_CODE=1 \
+            --build-arg INSTALL_TRAE_IDE=1 \
+            --build-arg INSTALL_OPENWORK=1 \
+            --build-arg INSTALL_STRIX=1 \
+            --build-arg INSTALL_DECEPTION=1 \
+            --build-arg INSTALL_OPENHACK=1 \
+            --build-arg INSTALL_REA=1 \
+            --build-arg INSTALL_SENTINEL=1 \
+            -t glasscage-ci:full .

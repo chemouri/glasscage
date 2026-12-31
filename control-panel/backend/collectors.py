@@ -199,8 +199,8 @@ def discover_desktop_apps(workspace: pathlib.Path) -> list[dict[str, Any]]:
     for conf in sorted(apps_dir.glob("*.conf")):
         app_id = conf.stem
         text = conf.read_text(encoding="utf-8", errors="replace")
-        def _grab(var: str, default: str = "") -> str:
-            m = re.search(rf'^\s*{var}=(?:"([^"]*)"|\'([^\']*)\'|([^#\s]+))', text, re.M)
+        def _grab(var: str, default: str = "", _text: str = text) -> str:
+            m = re.search(rf'^\s*{var}=(?:"([^"]*)"|\'([^\']*)\'|([^#\s]+))', _text, re.M)
             if not m:
                 return default
             raw = m.group(1) or m.group(2) or m.group(3) or default
@@ -578,6 +578,15 @@ gateways = {
 # 4. Glassgate (Egress Guard)
 sentinel_pid = pid_alive("/shared/daemon.pid", "glassgate") or pid_alive("/shared/logs/sentinel.pid")
 sentinel_ui = tcp_open(8090)
+if not sentinel_ui:
+    try:
+        _bf = pathlib.Path("/run/glassgate-ui.bind")
+        _bh = _bf.read_text(encoding="utf-8", errors="replace").strip() if _bf.is_file() else ""
+        if _bh:
+            with socket.create_connection((_bh, 8090), timeout=0.3):
+                sentinel_ui = True
+    except OSError:
+        pass
 sentinel_installed = bool(shutil.which("glassgate")) or pathlib.Path("/usr/local/bin/glassgate").exists()
 
 # 5. VPN

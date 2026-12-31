@@ -165,8 +165,8 @@ have_openvpn() { command -v openvpn >/dev/null 2>&1; }
 # and no v6 default route has nothing to block and does not need the noise.
 have_ipv6_egress() {
   command -v ip6tables >/dev/null 2>&1 || return 1
-  ip -6 route show default 2>/dev/null | grep -q . && return 0
-  ip -6 -o addr show scope global 2>/dev/null | grep -q 'inet6'
+  grep -q . < <(ip -6 route show default 2>/dev/null) && return 0
+  grep -q 'inet6' < <(ip -6 -o addr show scope global 2>/dev/null)
 }
 
 # One place that explains the pre-rebuild state, used by ensure and status.
@@ -373,8 +373,8 @@ refresh_sentinel_pool() {
 # reconnecting. This only undoes what one attempt set up.
 teardown_attempt() {
   sudo pkill -f "openvpn --config $STATE_DIR" 2>/dev/null || true
-  local i
-  for i in $(seq 1 10); do [ -z "$(tunnel_ip)" ] && break; sleep 1; done
+  local _i
+  for _i in $(seq 1 10); do [ -z "$(tunnel_ip)" ] && break; sleep 1; done
   sudo rm -f "$PID_FILE" 2>/dev/null || true
   # Only restore DNS once the tunnel is really gone: restoring it while a tun
   # is still up leaves lookups pointed at a resolver the tunnel cannot reach.
@@ -537,7 +537,7 @@ do_up() {
   # that still looks connected, so walk them until one actually carries
   # traffic. Attempt 0 is the same gateway the old single-shot code would have
   # picked, so the common case is unchanged and costs nothing extra.
-  local n tries attempt cfg gw ok=0 i
+  local n tries attempt cfg gw ok=0
   n="$(gateway_count "$loc")"
   tries="$VPN_MAX_GATEWAY_TRIES"
   [ "$tries" -gt "$n" ] && tries="$n"
@@ -550,7 +550,7 @@ do_up() {
     sudo openvpn --config "$cfg" --daemon --writepid "$PID_FILE" \
          --log-append "$LOG_FILE" --verb 3 >/dev/null 2>&1
     # openvpn --daemon forks immediately; wait for the tunnel, don't guess.
-    for i in $(seq 1 30); do
+    for _i in $(seq 1 30); do
       [ -n "$(tunnel_ip)" ] && break
       sleep 1
     done
@@ -593,7 +593,7 @@ do_down() {
   [ "$keep" = "keep" ] || killswitch_clear
   if is_up; then
     sudo kill "$(cat "$PID_FILE" 2>/dev/null)" 2>/dev/null
-    local i; for i in $(seq 1 10); do is_up || break; sleep 1; done
+    local _i; for _i in $(seq 1 10); do is_up || break; sleep 1; done
   fi
   sudo pkill -f "openvpn --config $STATE_DIR" 2>/dev/null || true
   sudo rm -f "$PID_FILE" 2>/dev/null || true

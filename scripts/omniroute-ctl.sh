@@ -80,7 +80,6 @@ DEVIN_REAL_DATA="$HOME/.local/share/devin"    # devin's real XDG_DATA_HOME/devin
 # replace. Selection is by content (grep), because the chunk filenames are
 # content hashes that change every release - same reason as the kimi patch.
 DEVIN_BIN="${DEVIN_BIN:-devin}"
-DEVIN_CATALOG_ANCHOR='"DEVIN_MODEL_CATALOG",0,['
 DEVIN_CATALOG_PATCH_VERSION=2
 
 # The dashboard writes settings, provider credentials and OAuth tokens straight

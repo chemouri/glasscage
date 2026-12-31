@@ -17,6 +17,7 @@ TOOLS_ENV_FILE="${TOOLS_ENV_FILE:-$_TOOLS_SH_DIR/../.devcontainer/tools.env}"
 
 # Every tool with a switch, in Dockerfile order. Lower-case names, matching the
 # INSTALL_<NAME> keys upper-cased.
+# shellcheck disable=SC2034
 TOOL_NAMES=(claude multica agy devin cliproxy omniroute aistudio2api gflow kimi grok kiro vibe cursor qoder-cli qoder-ide trae-ide openwork t3-code strix decepticon openhack rea sentinel)
 
 # tool_env_key <name> - the INSTALL_<KEY> in tools.env for a tool name.

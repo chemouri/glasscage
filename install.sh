@@ -223,7 +223,8 @@ printf '\n'
 info "${BRAND_NAME:-Glasscage} is installed at $TARGET_DIR"
 
 if [[ ":$PATH:" != *":$HOME/.local/bin:"* ]]; then
-  warn "~/.local/bin is not in your current PATH."
+  # shellcheck disable=SC2088
+  warn '~/.local/bin is not in your current PATH.'
   printf '  Add this to your shell profile (~/.bashrc or ~/.zshrc):\n'
   printf '    export PATH="$HOME/.local/bin:$PATH"\n\n'
 fi

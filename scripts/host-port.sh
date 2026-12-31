@@ -90,7 +90,7 @@ cmd_add() {
   if [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null; then
     echo "[*] Port $port is already exposed (relay pid $(cat "$pidfile"))."
   else
-    if [ -z "$quiet" ] && ! ss -tlnH "sport = :$port" 2>/dev/null | grep -q .; then
+    if [ -z "$quiet" ] && ! grep -q . < <(ss -tlnH "sport = :$port" 2>/dev/null); then
       echo "Note: nothing is listening on host port $port yet - the relay will"
       echo "      wait, and start working when your app comes up."
     fi

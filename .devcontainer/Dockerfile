@@ -87,10 +87,10 @@ RUN mkdir -p /commandhistory /workspace /home/vscode/.claude /home/vscode/.multi
   touch /commandhistory/.bash_history && \
   touch /commandhistory/.zsh_history && \
   chown -R vscode:vscode /commandhistory /home/vscode/.claude /home/vscode/.multica /home/vscode/.gemini /home/vscode/.cli-proxy-api /home/vscode/.omniroute /home/vscode/.aistudio2api /home/vscode/.geminiweb /shared /opt /opt/npm-global && \
-  git config --system url."nopush://".pushInsteadOf "https://" && \
-  git config --system url."nopush://".pushInsteadOf "http://" && \
-  git config --system url."nopush://".pushInsteadOf "ssh://" && \
-  git config --system url."nopush://".pushInsteadOf "git@"
+  git config --system --add url."nopush://".pushInsteadOf "https://" && \
+  git config --system --add url."nopush://".pushInsteadOf "http://" && \
+  git config --system --add url."nopush://".pushInsteadOf "ssh://" && \
+  git config --system --add url."nopush://".pushInsteadOf "git@"
 
 # Set environment variables
 ENV DEVCONTAINER=true
@@ -121,10 +121,13 @@ ENV PATH="/home/vscode/.fnm:/home/vscode/.fnm/aliases/default/bin:/home/vscode/.
 # Every agent CLI / gateway below has an INSTALL_<TOOL> switch (1 = install, 0 =
 # skip) fed from .devcontainer/tools.env by `devc` - see that file. Each tool
 # stays in its own RUN so a switch only invalidates that tool's layer onward.
+COPY --chmod=0755 .devcontainer/bin/verified-install.sh /usr/local/lib/verified-install.sh
+
 ARG INSTALL_CLAUDE=1
 ARG CLAUDE_CODE_VERSION=""
+ARG CLAUDE_INSTALLER_SHA256="2c5506d110560bf618bbe88f678f2c2a0047c86a9c6585fc84976120b1de0b44"
 RUN if [ "${INSTALL_CLAUDE:-1}" = 1 ]; then \
-    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 https://claude.ai/install.sh | bash -s -- "${CLAUDE_CODE_VERSION}" && \
+    /usr/local/lib/verified-install.sh https://claude.ai/install.sh "${CLAUDE_INSTALLER_SHA256}" "${CLAUDE_CODE_VERSION}" && \
     claude plugin marketplace add anthropics/skills && \
     claude plugin marketplace add trailofbits/skills && \
     claude plugin marketplace add trailofbits/skills-curated; \
@@ -134,14 +137,16 @@ RUN if [ "${INSTALL_CLAUDE:-1}" = 1 ]; then \
 # omitting --with-server skips the git clone / GHCR image pulls entirely, so this
 # tool never depends on multica's docker registry, only on their GitHub release CDN).
 ARG INSTALL_MULTICA=1
+ARG MULTICA_INSTALLER_SHA256="9567261dd60ef7dbefeb5baf593370a6ca52efe7486b7ff2c5485be88c46a898"
 RUN if [ "${INSTALL_MULTICA:-1}" = 1 ]; then \
-    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash; \
+    /usr/local/lib/verified-install.sh https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh "${MULTICA_INSTALLER_SHA256}"; \
   else echo "INSTALL_MULTICA=0: skipping multica"; fi
 
 # Install the Antigravity CLI (agy) natively
 ARG INSTALL_AGY=1
+ARG AGY_INSTALLER_SHA256="588bcc376fb7c3ba60f3720bccb3c431644e1e19aebffb32db2be857dcbd15d5"
 RUN if [ "${INSTALL_AGY:-1}" = 1 ]; then \
-    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 https://antigravity.google/cli/install.sh | bash; \
+    /usr/local/lib/verified-install.sh https://antigravity.google/cli/install.sh "${AGY_INSTALLER_SHA256}"; \
   else echo "INSTALL_AGY=0: skipping Antigravity (agy)"; fi
 
 # Install Devin CLI natively (cli.devin.ai/install.sh). DEVIN_CLI_VERSION
@@ -149,12 +154,13 @@ RUN if [ "${INSTALL_AGY:-1}" = 1 ]; then \
 # interactive setup wizard during build so it never fails on unattended login.
 ARG INSTALL_DEVIN=1
 ARG DEVIN_CLI_VERSION=""
+ARG DEVIN_INSTALLER_SHA256="a872477de0c731ff5da42193c65852de84ac48f81f19c42f6c312993600c3f0d"
 RUN if [ "${INSTALL_DEVIN:-1}" = 1 ]; then \
     set -euo pipefail; \
-    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 https://cli.devin.ai/install.sh \
-      | sed -e 's/"\$VERSION_DIR\/bin\/\$COMPILED_BIN_NAME" setup/true/' \
-            -e "s/PINNED_VERSION=\"\"/PINNED_VERSION=\"\${DEVIN_CLI_VERSION}\"/" \
-      | bash; \
+    /usr/local/lib/verified-install.sh \
+      --sed 's/"\$VERSION_DIR\/bin\/\$COMPILED_BIN_NAME" setup/true/' \
+      --sed "s/PINNED_VERSION=\"\"/PINNED_VERSION=\"${DEVIN_CLI_VERSION}\"/" \
+      https://cli.devin.ai/install.sh "${DEVIN_INSTALLER_SHA256}"; \
     /home/vscode/.local/bin/devin --version; \
   else echo "INSTALL_DEVIN=0: skipping Devin CLI"; fi
 
@@ -235,8 +241,9 @@ RUN uv tool install ast-grep-cli
 
 # Install fnm (Fast Node Manager) and Node 22
 ARG NODE_VERSION=22
+ARG FNM_INSTALLER_SHA256="8431644b1c205ad25d4b09cfe10e0688944d1d2cd542f38d7b3b10e954db8ad9"
 ENV FNM_DIR="/home/vscode/.fnm"
-RUN curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 https://fnm.vercel.app/install | bash -s -- --install-dir "$FNM_DIR" --skip-shell && \
+RUN /usr/local/lib/verified-install.sh https://fnm.vercel.app/install "${FNM_INSTALLER_SHA256}" --install-dir "$FNM_DIR" --skip-shell && \
   export PATH="$FNM_DIR:$PATH" && \
   eval "$(fnm env)" && \
   fnm install ${NODE_VERSION} && \
@@ -347,13 +354,14 @@ ENV PATH="/opt/kimi-code/bin:/opt/grok/bin:$PATH"
 # refresh it live between rebuilds.
 ARG INSTALL_KIMI=1
 ARG KIMI_CODE_VERSION=""
+ARG KIMI_INSTALLER_SHA256="cb166061b79c0aebff70732ddc781a0beeed080c4a49cd542fee315b4a83ae2a"
 RUN if [ "${INSTALL_KIMI:-1}" = 1 ]; then \
     set -euo pipefail; \
     mkdir -p /opt/kimi-code /home/vscode/.kimi-code; \
     KIMI_INSTALL_DIR=/opt/kimi-code \
     KIMI_NO_MODIFY_PATH=1 \
     KIMI_VERSION="${KIMI_CODE_VERSION}" \
-    bash -c 'curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 https://code.kimi.ai/kimi-code/install.sh | bash'; \
+    /usr/local/lib/verified-install.sh https://code.kimi.ai/kimi-code/install.sh "${KIMI_INSTALLER_SHA256}"; \
     /opt/kimi-code/bin/kimi --version; \
   else echo "INSTALL_KIMI=0: skipping Kimi Code"; fi
 
@@ -375,12 +383,13 @@ RUN if [ "${INSTALL_KIMI:-1}" = 1 ]; then \
 # Empty GROK_CLI_VERSION installs the latest stable; set it to pin (e.g. 1.0.5).
 ARG INSTALL_GROK=1
 ARG GROK_CLI_VERSION=""
+ARG GROK_INSTALLER_SHA256="ccec6470ae378051141a8f4860b1a9d59c5b2d97950e94307bee1ab6759cd304"
 RUN if [ "${INSTALL_GROK:-1}" = 1 ]; then \
     set -euo pipefail; \
     mkdir -p /opt/grok/bin /opt/grok/downloads /home/vscode/.grok; \
     ln -sfn /opt/grok/downloads /home/vscode/.grok/downloads; \
     SHELL= GROK_BIN_DIR=/opt/grok/bin \
-    bash -c "curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 https://x.ai/cli/install.sh | bash -s -- ${GROK_CLI_VERSION}"; \
+    /usr/local/lib/verified-install.sh https://x.ai/cli/install.sh "${GROK_INSTALLER_SHA256}" ${GROK_CLI_VERSION:+"$GROK_CLI_VERSION"}; \
     /opt/grok/bin/grok --version; \
   else echo "INSTALL_GROK=0: skipping Grok CLI"; fi
 
@@ -409,13 +418,14 @@ RUN if [ "${INSTALL_GROK:-1}" = 1 ]; then \
 # 3.8.2). `devc upgrade` / `devc kiro update` refresh it live between rebuilds.
 ARG INSTALL_KIRO=1
 ARG KIRO_CLI_VERSION=""
+ARG KIRO_INSTALLER_SHA256="a8bce4c6b740deb61009e3ad10995ec3027a51e6345025f1a2e5048ffdbf4b84"
 USER root
 RUN if [ "${INSTALL_KIRO:-1}" = 1 ]; then \
     set -euo pipefail; \
     mkdir -p /home/vscode/.kiro /home/vscode/.local/share/kiro-cli; \
     chown vscode:vscode /home/vscode/.kiro /home/vscode/.local/share/kiro-cli; \
     Q_INSTALL_GLOBAL=1 \
-    bash -c "curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 https://cli.kiro.dev/install | bash -s -- --no-modify-path --force ${KIRO_CLI_VERSION:+--version $KIRO_CLI_VERSION}"; \
+    /usr/local/lib/verified-install.sh https://cli.kiro.dev/install "${KIRO_INSTALLER_SHA256}" --no-modify-path --force ${KIRO_CLI_VERSION:+--version "$KIRO_CLI_VERSION"}; \
     kiro-cli --version; \
   else echo "INSTALL_KIRO=0: skipping Kiro CLI"; fi
 USER vscode
@@ -463,11 +473,12 @@ RUN if [ "${INSTALL_VIBE:-1}" = 1 ]; then \
 # The installer only ever ships the latest dated lab build - there is no
 # version pin - so INSTALL_CURSOR is the only switch.
 ARG INSTALL_CURSOR=1
+ARG CURSOR_INSTALLER_SHA256="f7e14ef42a9979a2b78dcbcc851b3687590fb098f2f47db353587bc2ea5eaf47"
 USER root
 RUN if [ "${INSTALL_CURSOR:-1}" = 1 ]; then \
     set -euo pipefail; \
     mkdir -p /opt/cursor; \
-    HOME=/opt/cursor bash -c "curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 https://cursor.com/install | bash" >/dev/null; \
+    HOME=/opt/cursor /usr/local/lib/verified-install.sh https://cursor.com/install "${CURSOR_INSTALLER_SHA256}" >/dev/null; \
     ver_dir="$(echo /opt/cursor/.local/share/cursor-agent/versions/*)"; \
     ln -sfn "$ver_dir/cursor-agent" /usr/local/bin/agent; \
     ln -sfn "$ver_dir/cursor-agent" /usr/local/bin/cursor-agent; \
@@ -700,6 +711,7 @@ RUN if [ "${INSTALL_STRIX:-1}" = 1 ]; then \
 # real docker CLI (mounted at runtime via the host socket) is never shadowed.
 ARG INSTALL_DECEPTION=1
 ARG DECEPTICON_VERSION=""
+ARG DECEPTICON_INSTALLER_SHA256="3c504628abe544fa4cb7ad16b20dda9511cd7d70637fe1ad28cbbbe4c87908f1"
 USER root
 RUN if [ "${INSTALL_DECEPTION:-1}" = 1 ]; then \
     set -euo pipefail; \
@@ -709,7 +721,7 @@ RUN if [ "${INSTALL_DECEPTION:-1}" = 1 ]; then \
     ver_env=""; [ -n "$DECEPTICON_VERSION" ] && ver_env="VERSION=$DECEPTICON_VERSION"; \
     env HOME=/opt/decepticon DECEPTICON_HOME=/opt/decepticon/.decepticon SKIP_PULL=true \
       $ver_env \
-      bash -c "curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 https://decepticon.red/install | bash" >/dev/null; \
+      /usr/local/lib/verified-install.sh https://decepticon.red/install "${DECEPTICON_INSTALLER_SHA256}" >/dev/null; \
     rm -f /usr/local/bin/docker; \
     ln -sfn /opt/decepticon/.local/bin/decepticon /usr/local/bin/decepticon; \
     chown -R vscode:vscode /opt/decepticon /home/vscode/.decepticon; \
@@ -829,7 +841,10 @@ USER vscode
 # Install Oh My Zsh
 # renovate: datasource=github-releases depName=deluan/zsh-in-docker
 ARG ZSH_IN_DOCKER_VERSION=1.2.1
-RUN sh -c "$(curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 https://github.com/deluan/zsh-in-docker/releases/download/v${ZSH_IN_DOCKER_VERSION}/zsh-in-docker.sh)" -- \
+ARG ZSH_IN_DOCKER_INSTALLER_SHA256="0cf15b6f9c63a8103eb33bad87dc4b43fed0e0ad5884dff90f943ee1e868796e"
+RUN /usr/local/lib/verified-install.sh --shell sh \
+  "https://github.com/deluan/zsh-in-docker/releases/download/v${ZSH_IN_DOCKER_VERSION}/zsh-in-docker.sh" \
+  "${ZSH_IN_DOCKER_INSTALLER_SHA256}" \
   -p git \
   -x
 

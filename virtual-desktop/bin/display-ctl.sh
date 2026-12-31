@@ -336,8 +336,8 @@ do_start_tigervnc() {
   echo $! > "$SERVER_PID_FILE"
   echo "tigervnc" > "$BACKEND_STATE_FILE"
 
-  local i
-  for i in $(seq 1 20); do
+  local _i
+  for _i in $(seq 1 20); do
     if command -v xdpyinfo >/dev/null 2>&1; then
       DISPLAY="$DISPLAY_NUM" xdpyinfo >/dev/null 2>&1 && break
     elif [ -S "/tmp/.X11-unix/X${lock_num}" ]; then
@@ -377,8 +377,8 @@ do_start_xvfb() {
   ( exec setsid nohup Xvfb "$DISPLAY_NUM" -screen 0 "$RESOLUTION" -nolisten tcp -ac </dev/null >>"$LOG_FILE" 2>&1 ) &
   echo $! > "$XVFB_PID_FILE"
   echo "xvfb" > "$BACKEND_STATE_FILE"
-  local i
-  for i in $(seq 1 10); do
+  local _i
+  for _i in $(seq 1 10); do
     if command -v xdpyinfo >/dev/null 2>&1; then
       DISPLAY="$DISPLAY_NUM" xdpyinfo >/dev/null 2>&1 && break
     elif [ -S "/tmp/.X11-unix/X${lock_num}" ]; then
@@ -1087,7 +1087,7 @@ do_start() {
   # Start X11 with NumLock ON (matching standard desktop keyboards) so native
   # VNC clients do not suffer inverted numpad state.
   if command -v xset >/dev/null 2>&1 && command -v xdotool >/dev/null 2>&1; then
-    if DISPLAY="$DISPLAY_NUM" xset q 2>/dev/null | grep -q "Num Lock:[[:space:]]*off"; then
+    if grep -q "Num Lock:[[:space:]]*off" < <(DISPLAY="$DISPLAY_NUM" xset q 2>/dev/null); then
       DISPLAY="$DISPLAY_NUM" xdotool key Num_Lock >/dev/null 2>&1 || true
     fi
   fi
@@ -1546,8 +1546,8 @@ PY
         kill -INT "$pid" 2>/dev/null || true
       done
       info "sent SIGINT to ffmpeg (pids: ${pids[*]}), waiting up to ${wait_s}s for MP4 finalization..."
-      local i
-      for i in $(seq 1 "$((wait_s * 2))"); do
+      local _i
+      for _i in $(seq 1 "$((wait_s * 2))"); do
         local alive=0
         for pid in "${pids[@]}"; do
           kill -0 "$pid" 2>/dev/null && alive=1

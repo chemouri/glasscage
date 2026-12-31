@@ -1,0 +1,14 @@
+# Pinned SHA-256 digests for remote installer scripts (C-5).
+# Format: <id> <sha256> <url>
+# Keep matching ARG *_INSTALLER_SHA256 values in .devcontainer/Dockerfile in sync.
+claude 2c5506d110560bf618bbe88f678f2c2a0047c86a9c6585fc84976120b1de0b44 https://claude.ai/install.sh
+multica 9567261dd60ef7dbefeb5baf593370a6ca52efe7486b7ff2c5485be88c46a898 https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh
+agy 588bcc376fb7c3ba60f3720bccb3c431644e1e19aebffb32db2be857dcbd15d5 https://antigravity.google/cli/install.sh
+devin a872477de0c731ff5da42193c65852de84ac48f81f19c42f6c312993600c3f0d https://cli.devin.ai/install.sh
+fnm 8431644b1c205ad25d4b09cfe10e0688944d1d2cd542f38d7b3b10e954db8ad9 https://fnm.vercel.app/install
+kimi cb166061b79c0aebff70732ddc781a0beeed080c4a49cd542fee315b4a83ae2a https://code.kimi.ai/kimi-code/install.sh
+grok ccec6470ae378051141a8f4860b1a9d59c5b2d97950e94307bee1ab6759cd304 https://x.ai/cli/install.sh
+kiro a8bce4c6b740deb61009e3ad10995ec3027a51e6345025f1a2e5048ffdbf4b84 https://cli.kiro.dev/install
+cursor f7e14ef42a9979a2b78dcbcc851b3687590fb098f2f47db353587bc2ea5eaf47 https://cursor.com/install
+decepticon 3c504628abe544fa4cb7ad16b20dda9511cd7d70637fe1ad28cbbbe4c87908f1 https://decepticon.red/install
+zsh-in-docker 0cf15b6f9c63a8103eb33bad87dc4b43fed0e0ad5884dff90f943ee1e868796e https://github.com/deluan/zsh-in-docker/releases/download/v1.2.1/zsh-in-docker.sh

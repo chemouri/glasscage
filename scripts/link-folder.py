@@ -87,7 +87,6 @@ CORE_MOUNTS = [
     "source=devc-${localWorkspaceFolderBasename}-decepticon-${devcontainerId},target=/home/vscode/.decepticon,type=volume",
     "source=devc-${localWorkspaceFolderBasename}-vpn-${devcontainerId},target=/home/vscode/.riseup-vpn,type=volume",
     "source=${localWorkspaceFolder}/shared,target=/shared,type=bind",
-    "source=${localWorkspaceFolder}/secrets,target=/secrets,type=bind,readonly",
     "source=${localWorkspaceFolder}/scratchpad,target=/scratchpad,type=bind",
 ]
 

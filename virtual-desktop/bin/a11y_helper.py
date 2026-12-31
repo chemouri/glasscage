@@ -158,13 +158,13 @@ def _find_node(app_name: str, path_str: str | None, role_filter: str, name_filte
             continue
         found: list[tuple[Atspi.Accessible, list[int]]] = []
 
-        def search(node: Atspi.Accessible, depth: int) -> None:
-            if found or depth > 12 or node is None:
+        def search(node: Atspi.Accessible, depth: int, _found: list[tuple[Atspi.Accessible, list[int]]] = found) -> None:
+            if _found or depth > 12 or node is None:
                 return
             r = (node.get_role_name() or "").lower()
             n = (node.get_name() or "").lower()
             if (not role_filter or role_filter in r) and (not name_filter or name_filter in n):
-                found.append((node, []))
+                _found.append((node, []))
                 return
             try:
                 cnt = node.get_child_count()

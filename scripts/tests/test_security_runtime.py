@@ -370,7 +370,6 @@ class OpenHackPluginTests(unittest.TestCase):
 
     def test_ensure_pentest_docker_no_world_writable_dir_and_cleans_up(self):
         import stat
-        import subprocess
         source = (ROOT / 'scripts/security-runtime.py').read_text(encoding='utf-8')
         self.assertNotIn('0o777', source)
 
@@ -466,10 +465,10 @@ class OpenHackPluginTests(unittest.TestCase):
             ):
                 with self.subTest(case=label):
                     calls.clear()
-                    def populate_copy(args, **kwargs):
+                    def populate_copy(args, _populate=populate, **kwargs):
                         calls.append(list(args))
                         if args[:2] == ['docker', 'cp'] and ':/out/.' in args[2]:
-                            populate(pathlib.Path(args[3]))
+                            _populate(pathlib.Path(args[3]))
                         return ''
                     with patch.object(module.subprocess, 'run', side_effect=fake_subproc_run):
                         with patch.object(module, '_run', side_effect=populate_copy):
@@ -797,7 +796,8 @@ class DecepticonEnforcementTests(unittest.TestCase):
         import ipaddress
         sec = ipaddress.ip_network(module.SEC_SUBNET)
         nets = [ipaddress.ip_network(n['subnet']) for n in self.fx['networks'].values()]
-        for spec, net in zip(self.fx['networks'].values(), nets):
+        for idx, spec in enumerate(self.fx['networks'].values()):
+            net = nets[idx]
             self.assertIn(ipaddress.ip_address(spec['router_ip']), net)
             self.assertFalse(net.overlaps(sec))
         self.assertFalse(any(a.overlaps(b) for i, a in enumerate(nets) for b in nets[i + 1:]))

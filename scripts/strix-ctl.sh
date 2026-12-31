@@ -176,7 +176,7 @@ docker_check() {
 logged_in() {
   [ -n "${LLM_API_KEY:-}" ] && return 0
   [ -x "$BIN" ] || return 1
-  "$BIN" auth status </dev/null 2>/dev/null | grep -qiE "logged in|authenticated|active" && return 0
+  grep -qiE "logged in|authenticated|active" < <("$BIN" auth status </dev/null 2>/dev/null) && return 0
   return 1
 }
 
