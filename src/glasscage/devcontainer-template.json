@@ -1,0 +1,47 @@
+{
+  "id": "glasscage",
+  "version": "0.9.0",
+  "name": "Glasscage Agent Workstation",
+  "documentationURL": "https://github.com/chemouri/glasscage/tree/main/src/glasscage",
+  "licenseURL": "https://github.com/chemouri/glasscage/blob/main/LICENSE",
+  "description": "Disposable Ubuntu devcontainer workstation for coding agents with optional TigerVNC/noVNC desktop, per-process Glasstap egress firewall, blocked git push by default, and selectable coding CLIs.",
+  "platforms": [
+    "Any"
+  ],
+  "publisher": "chemouri",
+  "keywords": [
+    "devcontainer",
+    "ai-agents",
+    "sandbox",
+    "egress-firewall",
+    "glasstap",
+    "desktop"
+  ],
+  "options": {
+    "desktop": {
+      "type": "boolean",
+      "default": true,
+      "description": "Install lightweight virtual X11 desktop (TigerVNC + noVNC + Openbox) inside the container."
+    },
+    "firewallProfile": {
+      "type": "string",
+      "proposals": [
+        "enforce",
+        "audit",
+        "strict"
+      ],
+      "default": "enforce",
+      "description": "Glasstap egress mode ('enforce', 'audit', or 'strict' which sets default_action: block)."
+    },
+    "agents": {
+      "type": "string",
+      "proposals": [
+        "claude",
+        "claude,codex",
+        "minimal"
+      ],
+      "default": "claude",
+      "description": "Comma-separated agent CLIs to prepare ('claude', 'codex', or 'minimal')."
+    }
+  }
+}

@@ -272,7 +272,7 @@ RUN if [ "${INSTALL_GEMINIWEB:-1}" = 1 ]; then \
 RUN uv python install 3.13 --default
 
 # Install ast-grep (AST-based code search)
-RUN uv tool install ast-grep-cli
+RUN uv tool install --no-cache ast-grep-cli
 
 # Install fnm (Fast Node Manager) and Node 22
 ARG NODE_VERSION=22
@@ -491,7 +491,7 @@ RUN if [ "${INSTALL_VIBE:-1}" = 1 ]; then \
     UV_TOOL_DIR=/opt/vibe/tools \
     UV_PYTHON_INSTALL_DIR=/opt/vibe/python \
     UV_TOOL_BIN_DIR=/usr/local/bin \
-    uv tool install --python 3.14 "$spec"; \
+    uv tool install --no-cache --python 3.14 "$spec"; \
     chown -R vscode:vscode /opt/vibe /home/vscode/.vibe; \
     vibe --version; \
   else echo "INSTALL_VIBE=0: skipping Mistral Vibe CLI"; fi
@@ -533,7 +533,8 @@ RUN if [ "${INSTALL_QODER_CLI:-1}" = 1 ]; then \
     apt-get update && apt-get install -y --no-install-recommends file binutils jq && \
     bash /usr/local/lib/install-qoder.sh cli && \
     mkdir -p /home/vscode/.config/qoder-cli && \
-    chown vscode:vscode /home/vscode/.config/qoder-cli; \
+    chown vscode:vscode /home/vscode/.config/qoder-cli && \
+    apt-get clean && rm -rf /var/lib/apt/lists/*; \
   else echo "INSTALL_QODER_CLI=0: skipping Qoder CLI"; fi
 RUN if [ "${INSTALL_QODER_IDE:-1}" = 1 ]; then \
     apt-get update && apt-get install -y --no-install-recommends \
@@ -721,7 +722,7 @@ RUN if [ "${INSTALL_STRIX:-1}" = 1 ]; then \
     UV_TOOL_DIR=/opt/strix/tools \
     UV_PYTHON_INSTALL_DIR=/opt/strix/python \
     UV_TOOL_BIN_DIR=/usr/local/bin \
-    uv tool install --python 3.14 "$spec"; \
+    uv tool install --no-cache --python 3.14 "$spec"; \
     chown -R vscode:vscode /opt/strix /home/vscode/.strix; \
     strix --version; \
   else echo "INSTALL_STRIX=0: skipping Strix"; fi
@@ -980,6 +981,7 @@ RUN if [ "${INSTALL_GFLOW:-1}" = 1 ]; then \
         | sudo -n tee /etc/apt/sources.list.d/google-chrome.list >/dev/null && \
       sudo -n apt-get update && \
       sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends google-chrome-stable && \
+      sudo -n apt-get clean && \
       sudo -n rm -rf /var/lib/apt/lists/*; \
     else \
       echo "INFO: google-chrome-stable is amd64-only (arch=${ARCH}); will install Playwright Chromium fallback"; \
@@ -992,7 +994,7 @@ RUN if [ "${INSTALL_GFLOW:-1}" = 1 ]; then \
     ARCH="$(dpkg --print-architecture)"; \
     sudo -n mkdir -p /opt/gflow && sudo -n chown vscode:vscode /opt/gflow; \
     uv venv --python 3.13 /opt/gflow; \
-    uv pip install --python /opt/gflow/bin/python "gflow-cli[chain,tts]==${GFLOW_VERSION}"; \
+    uv pip install --no-cache --python /opt/gflow/bin/python "gflow-cli[chain,tts]==${GFLOW_VERSION}"; \
     if [ "$ARCH" != "amd64" ]; then \
       /opt/gflow/bin/playwright install chromium && \
       (sudo -n /opt/gflow/bin/playwright install-deps chromium || true); \
@@ -1001,6 +1003,9 @@ RUN if [ "${INSTALL_GFLOW:-1}" = 1 ]; then \
     mkdir -p /home/vscode/.gflow && chmod 700 /home/vscode/.gflow; \
     gflow --version; \
   else echo "INSTALL_GFLOW=0: skipping gflow-cli"; fi
+
+# Trim transient package-manager caches while keeping Playwright browser payloads intact.
+RUN sudo -n rm -rf /home/vscode/.cache/uv /home/vscode/.cache/pip /home/vscode/.npm/_cacache /root/.cache /tmp/* 2>/dev/null || true
 
 # Copy post_install script
 COPY --chown=vscode:vscode .devcontainer/post_install.py /opt/post_install.py

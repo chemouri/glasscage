@@ -461,10 +461,12 @@ class RepositoryRuleGuardTests(unittest.TestCase):
         links = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(links)
         dc = (ROOT / ".devcontainer/devcontainer.json").read_text(encoding="utf-8")
+        prebuilt = (ROOT / ".devcontainer/devcontainer.prebuilt.json").read_text(encoding="utf-8")
         for rel in (".devcontainer", ".git", "scripts", "control-panel", "startup.d", "virtual-desktop", "install.sh", "install.ps1"):
             expected = f"source=${{localWorkspaceFolder}}/{rel},target=/workspace/{rel},type=bind,readonly"
             self.assertIn(expected, links.CORE_MOUNTS, f"Missing readonly CORE_MOUNT for {rel}")
             self.assertIn(expected, dc, f"Missing readonly mount in devcontainer.json for {rel}")
+            self.assertIn(expected, prebuilt, f"Missing readonly mount in devcontainer.prebuilt.json for {rel}")
         dockerfile = (ROOT / ".devcontainer/Dockerfile").read_text(encoding="utf-8")
         self.assertNotIn("chown -R vscode:vscode /commandhistory /workspace", dockerfile)
 
@@ -517,7 +519,9 @@ class RepositoryRuleGuardTests(unittest.TestCase):
         links = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(links)
         dc = (ROOT / ".devcontainer/devcontainer.json").read_text(encoding="utf-8")
+        prebuilt = (ROOT / ".devcontainer/devcontainer.prebuilt.json").read_text(encoding="utf-8")
         self.assertNotIn("target=/secrets", dc)
+        self.assertNotIn("target=/secrets", prebuilt)
         self.assertFalse(any("target=/secrets" in m for m in links.CORE_MOUNTS))
         restore = (ROOT / "scripts/restore-secrets.sh").read_text(encoding="utf-8")
         self.assertIn("--seed", restore)

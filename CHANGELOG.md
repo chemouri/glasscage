@@ -3,6 +3,18 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
+## [Unreleased]
+
+### Added
+
+- **Prebuilt multi-arch GHCR image workflow & `gcage up --prebuilt` support** (Q2 / Gate C3): added `.github/workflows/image.yml` to build native `linux/amd64` and `linux/arm64` images on tags (`v*`) and weekly schedules, merge into `ghcr.io/chemouri/glasscage:<tag>` / `:latest`, sign with keyless Sigstore `cosign`, attach an SPDX SBOM (`syft`), and attest SLSA build provenance. Added `.devcontainer/devcontainer.prebuilt.json`, `scripts/prebuilt_config.py`, and `gcage up [--prebuilt|--build]` (automatically using the verified GHCR image when available and uncustomized, verifying `cosign` signatures when installed, and falling back to local builds otherwise).
+- **Glasscage Dev Container Template & Glasstap Feature** (Q3): added `src/glasscage/` (`devcontainer-template.json` with `desktop`, `firewallProfile`, and `agents` options, default `nopush://` git push blocking, and loopback port bindings) and `features/src/glasstap/` (installing SHA-256/Cosign-verified `Correlens/glasstap` releases, generating a unique container Root CA at runtime via `postStartCommand`, never bundled), along with `.github/workflows/devcontainers.yml` and unit/container regression tests (`scripts/tests/test_prebuilt_and_devcontainers.py`).
+
+### Changed
+
+- **Trimmed transient package-manager caches in `.devcontainer/Dockerfile`** (`--no-cache` on `uv` installs, `apt-get clean` in Qoder/Chrome layers, and final cleanup of `uv`/`pip`/`npm` build caches while keeping Playwright payloads).
+- **Documented GHCR pull-vs-build, `cosign verify` / `gh attestation verify`, and Dev Container Template/Feature usage in `README.md`**.
+
 ## [0.8.1] - 2026-12-31
 
 ### Added

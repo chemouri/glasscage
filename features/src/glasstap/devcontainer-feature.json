@@ -1,0 +1,41 @@
+{
+  "id": "glasstap",
+  "version": "1.0.0",
+  "name": "Glasstap L7 Egress Proxy & Firewall",
+  "documentationURL": "https://github.com/chemouri/glasscage/tree/main/features/src/glasstap",
+  "licenseURL": "https://github.com/Correlens/glasstap/blob/main/LICENSE",
+  "description": "Installs signed Glasstap from Correlens/glasstap, generates a unique per-container Root CA at runtime (never bundled), and starts the transparent or proxy L7 inspector via postStartCommand.",
+  "options": {
+    "version": {
+      "type": "string",
+      "proposals": ["latest", "v0.6.0"],
+      "default": "latest",
+      "description": "Glasstap release tag to install ('latest' or explicit tag such as 'v0.6.0')."
+    },
+    "transparent": {
+      "type": "boolean",
+      "default": true,
+      "description": "Enable transparent iptables/nftables TCP interception + DNS/QUIC/IPv6 bypass guards."
+    },
+    "ui_port": {
+      "type": "string",
+      "proposals": ["8090", "8095"],
+      "default": "8090",
+      "description": "Glasstap Web Inspector listen port inside the container."
+    }
+  },
+  "capAdd": [
+    "NET_ADMIN",
+    "NET_RAW"
+  ],
+  "portsAttributes": {
+    "8090": {
+      "label": "Glasstap Web UI",
+      "onAutoForward": "notify"
+    }
+  },
+  "postStartCommand": "/usr/local/bin/glasstap-feature-start",
+  "installsAfter": [
+    "ghcr.io/devcontainers/features/common-utils"
+  ]
+}

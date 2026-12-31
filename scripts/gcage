@@ -90,7 +90,9 @@ Control Panel (default when run with no arguments in an interactive terminal):
                         --json. Set DEVC_NO_PANEL=1 to disable bare launch.
 
 Container lifecycle:
-    up                  Start the devcontainer in current directory
+    up [--prebuilt|--build] [workspace]
+                        Start the devcontainer (auto-uses signed GHCR image when
+                        available and unmodified; pass --build to force local build)
     status [workspace]  Show whether the workspace container is running
     rebuild             Build-first rollout with readiness + rollback (preserves volumes; prunes
                         dangling images afterwards - DEVC_NO_PRUNE=1 to skip)
@@ -641,9 +643,75 @@ cmd_status() {
   [[ -n "$states" ]]
 }
 
+prebuilt_image_ref() {
+  local workspace_folder="$1"
+  if [[ -n "${GCAGE_PREBUILT_IMAGE:-}" ]]; then
+    printf '%s\n' "$GCAGE_PREBUILT_IMAGE"
+    return 0
+  fi
+  local tag="latest"
+  if [[ -f "$workspace_folder/metadata.json" ]] && command -v python3 >/dev/null 2>&1; then
+    local meta_ver=""
+    meta_ver="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("version",""))' "$workspace_folder/metadata.json" 2>/dev/null || true)"
+    if [[ "$meta_ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      tag="v${meta_ver}"
+    fi
+  fi
+  printf 'ghcr.io/chemouri/glasscage:%s\n' "$tag"
+}
+
+verify_prebuilt_image() {
+  local image="$1"
+  if [[ "${GCAGE_ALLOW_UNVERIFIED_IMAGE:-0}" == "1" ]]; then
+    return 0
+  fi
+  if ! command -v cosign >/dev/null 2>&1; then
+    return 0
+  fi
+  local resolved=""
+  resolved="$(docker image inspect --format '{{index .RepoDigests 0}}' "$image" 2>/dev/null || true)"
+  local target="${resolved:-$image}"
+  log_info "Verifying Cosign signature for $target..."
+  cosign verify "$target" \
+    --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+    --certificate-identity-regexp '^https://github\.com/chemouri/glasscage/\.github/workflows/image\.yml@' >/dev/null
+}
+
+pull_and_verify_prebuilt_image() {
+  local image="$1"
+  if ! docker image inspect "$image" >/dev/null 2>&1; then
+    log_info "Pulling prebuilt Glasscage image ($image)..."
+    docker pull "$image" || return 1
+  fi
+  verify_prebuilt_image "$image" || return 1
+}
+
 cmd_up() {
+  local mode="auto"
+  local target_dir=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --prebuilt) mode="prebuilt"; shift ;;
+      --build)    mode="build"; shift ;;
+      -h|--help)
+        echo "Usage: gcage up [--prebuilt|--build] [workspace_folder]"
+        return 0
+        ;;
+      --) shift; break ;;
+      -*)
+        log_error "Unknown option for 'gcage up': $1"
+        return 2
+        ;;
+      *)
+        target_dir="$1"; shift ;;
+    esac
+  done
+  if [[ -z "$target_dir" && $# -gt 0 ]]; then
+    target_dir="$1"
+  fi
+
   local workspace_folder
-  workspace_folder="$(checked_workspace_folder "${1:-}")" || return 1
+  workspace_folder="$(checked_workspace_folder "$target_dir")" || return 1
 
   check_docker_ready || return 1
   check_devcontainer_cli
@@ -660,9 +728,52 @@ cmd_up() {
   fi
   pick_cliproxy_host_port "$workspace_folder" up
   pick_gflow_host_port "$workspace_folder" up
-  log_info "Starting devcontainer in $workspace_folder..."
 
-  devcontainer up --workspace-folder "$workspace_folder"
+  local -a up_args=(--workspace-folder "$workspace_folder")
+  local override_cfg=""
+  local cleanup_override=0
+  if [[ "$mode" == "auto" && "${GCAGE_NO_PREBUILT:-0}" != "1" ]]; then
+    if [[ "${GCAGE_PREBUILT:-0}" == "1" ]]; then
+      mode="prebuilt"
+    elif [[ -f "$SCRIPT_DIR/prebuilt_config.py" ]] \
+      && python3 "$SCRIPT_DIR/prebuilt_config.py" can-use-auto --workspace "$workspace_folder" >/dev/null 2>&1; then
+      local pre_img
+      pre_img="$(prebuilt_image_ref "$workspace_folder")"
+      if docker image inspect "$pre_img" >/dev/null 2>&1 || docker manifest inspect "$pre_img" >/dev/null 2>&1; then
+        if pull_and_verify_prebuilt_image "$pre_img" >/dev/null 2>&1; then
+          mode="prebuilt_resolved"
+          override_cfg="$(mktemp "${TMPDIR:-/tmp}/gcage-prebuilt.XXXXXX.json")"
+          cleanup_override=1
+          python3 "$SCRIPT_DIR/prebuilt_config.py" write --workspace "$workspace_folder" --out "$override_cfg" --image "$pre_img"
+          up_args+=(--override-config "$override_cfg")
+          log_info "Using verified prebuilt image: $pre_img (pass --build to build locally)"
+        else
+          log_warn "Prebuilt image ($pre_img) could not be pulled/verified; falling back to local build."
+        fi
+      fi
+    fi
+  elif [[ "$mode" == "prebuilt" ]]; then
+    local pre_img
+    pre_img="$(prebuilt_image_ref "$workspace_folder")"
+    if ! pull_and_verify_prebuilt_image "$pre_img"; then
+      log_error "Failed to pull or verify prebuilt image $pre_img (pass --build to build locally)."
+      return 1
+    fi
+    override_cfg="$(mktemp "${TMPDIR:-/tmp}/gcage-prebuilt.XXXXXX.json")"
+    cleanup_override=1
+    python3 "$SCRIPT_DIR/prebuilt_config.py" write --workspace "$workspace_folder" --out "$override_cfg" --image "$pre_img"
+    up_args+=(--override-config "$override_cfg")
+    log_info "Using prebuilt image: $pre_img"
+  fi
+
+  log_info "Starting devcontainer in $workspace_folder..."
+  local rc=0
+  devcontainer up "${up_args[@]}" || rc=$?
+  [[ "$cleanup_override" -eq 1 && -n "$override_cfg" ]] && rm -f "$override_cfg"
+  if [[ "$rc" -ne 0 ]]; then
+    return "$rc"
+  fi
+
   if [[ -x "$SCRIPT_DIR/restore-secrets.sh" ]] && [[ -d "$workspace_folder/secrets" ]]; then
     "$SCRIPT_DIR/restore-secrets.sh" --seed || log_warn "Host-side secret seed returned non-zero"
   fi
@@ -1886,6 +1997,7 @@ cmd_complete() {
     esac ;;
   link)      [[ -z "$sub" ]] && printf '%s\n' add remove enable disable ro rw list ;;
   pin-claude) [[ -z "$sub" ]] && printf '%s\n' off status ;;
+  up)        [[ -z "$sub" ]] && printf '%s\n' --prebuilt --build ;;
   tools)     [[ -z "$sub" ]] && printf '%s\n' status enable disable || printf '%s\n' "${TOOL_NAMES[@]}" ;;
   autostart) [[ -z "$sub" ]] && printf '%s\n' install uninstall status ;;
   inspect|wireshark) printf '%s\n' --web --file --stdout --verbose --stats --reconnect ;;

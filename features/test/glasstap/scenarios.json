@@ -1,0 +1,8 @@
+{
+  "glasstap_default": {
+    "image": "mcr.microsoft.com/devcontainers/base:ubuntu26.04",
+    "features": {
+      "glasstap": {}
+    }
+  }
+}

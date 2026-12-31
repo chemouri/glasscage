@@ -87,10 +87,23 @@ For Docker Desktop WSL2 integration, remote daemons, line endings, and path perf
 git clone https://github.com/chemouri/glasscage.git
 cd glasscage
 ./scripts/gcage self-install         # Links `gcage`, `glasscage`, and `devc` + completions
-gcage profile lean                   # Optional: minimal image before first build
-gcage up                             # Build and start container (~5 min first time)
+gcage up                             # Pulls signed GHCR multi-arch image when available, else builds locally
 gcage                                # Open the offline local Web Control Panel
 ```
+
+**Prebuilt GHCR images vs. local build:**
+- `gcage up` automatically uses the multi-arch `ghcr.io/chemouri/glasscage` image (`linux/amd64` + `linux/arm64`) when your workspace matches the default tool switches and the tag is published — verifying its keyless Sigstore `cosign` signature when `cosign` is installed. Pass `--prebuilt` to require the prebuilt image, or `--build` (or customize `.devcontainer/tools.local.env` / `gcage profile lean`) to build locally from `.devcontainer/Dockerfile`.
+- Verify a published image manually:
+
+```bash
+cosign verify ghcr.io/chemouri/glasscage:latest \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/chemouri/glasscage/\.github/workflows/image\.yml@'
+
+gh attestation verify oci://ghcr.io/chemouri/glasscage:latest --owner chemouri
+```
+
+- **Dev Container Template & Glasstap Feature:** Standalone definitions live in [`src/glasscage/`](src/glasscage/README.md) (`ghcr.io/chemouri/devcontainer-templates/glasscage`) and [`features/src/glasstap/`](features/src/glasstap/README.md) (`ghcr.io/chemouri/devcontainer-features/glasstap`).
 
 After your first `gcage up`, log in to the tools you plan to use inside the container (`gcage shell`, or via the virtual desktop for GUI apps), then snapshot your credentials to the host:
 

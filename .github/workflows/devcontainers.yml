@@ -1,0 +1,117 @@
+name: Dev Container Template & Feature
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "features/**"
+      - ".github/workflows/devcontainers.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "features/**"
+      - ".github/workflows/devcontainers.yml"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish Template & Feature to GHCR (requires Correlens/glasstap release live)"
+        required: false
+        default: "false"
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-package:
+    name: Validate Template & Feature Metadata
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "20"
+
+      - name: Install @devcontainers/cli
+        run: npm install -g @devcontainers/cli
+
+      - name: Package & validate Template and Feature offline
+        run: |
+          set -euo pipefail
+          devcontainer features package -f features/src/glasstap -o /tmp/pkg-feature
+          test -f /tmp/pkg-feature/devcontainer-collection.json
+          python3 -m json.tool src/glasscage/devcontainer-template.json >/dev/null
+          python3 -m json.tool features/src/glasstap/devcontainer-feature.json >/dev/null
+          bash -n features/src/glasstap/install.sh
+          bash -n features/test/glasstap/test.sh
+          bash -n src/glasscage/.devcontainer/setup.sh
+
+      - name: Validate Feature schema via devcontainers/action
+        uses: devcontainers/action@bef2cf2d1a019b00b45e184f83035e01bd1972f3 # v1.4.4
+        with:
+          validate-only: "true"
+          base-path-to-features: "features/src"
+
+  test-feature:
+    name: Test Glasstap Feature (${{ matrix.runner }})
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+          - runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "20"
+      - name: Install @devcontainers/cli
+        run: npm install -g @devcontainers/cli
+      - name: Run devcontainer features test
+        run: devcontainer features test -p features -f glasstap -i mcr.microsoft.com/devcontainers/base:ubuntu26.04
+
+  publish-feature:
+    name: Publish Glasstap Feature to GHCR
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == 'true'
+    needs: [validate-and-package, test-feature]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Publish Feature
+        uses: devcontainers/action@bef2cf2d1a019b00b45e184f83035e01bd1972f3 # v1.4.4
+        with:
+          publish-features: "true"
+          base-path-to-features: "features/src"
+          oci-registry: "ghcr.io"
+          features-namespace: "${{ github.repository_owner }}/devcontainer-features"
+
+  publish-template:
+    name: Publish Glasscage Template to GHCR
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == 'true'
+    needs: [validate-and-package, publish-feature]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Publish Template
+        uses: devcontainers/action@bef2cf2d1a019b00b45e184f83035e01bd1972f3 # v1.4.4
+        with:
+          publish-templates: "true"
+          base-path-to-templates: "src"
+          oci-registry-for-templates: "ghcr.io"
+          templates-namespace: "${{ github.repository_owner }}/devcontainer-templates"

@@ -1,0 +1,27 @@
+{
+  "name": "Glasscage Agent Workstation",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu26.04@sha256:e15941f70f26542ef9b0ef4bb64f88b8ecdfe8c3372e730ab6e405792805e742",
+  "features": {
+    "ghcr.io/chemouri/devcontainer-features/glasstap:1": {
+      "transparent": true,
+      "ui_port": "8090"
+    }
+  },
+  "runArgs": [
+    "--cap-add=NET_ADMIN",
+    "--cap-add=NET_RAW",
+    "--shm-size=2g"
+  ],
+  "appPort": [
+    "127.0.0.1:8090:8090",
+    "127.0.0.1:7900:7900"
+  ],
+  "containerEnv": {
+    "GLASSCAGE_DESKTOP": "${templateOption:desktop}",
+    "GLASSCAGE_FIREWALL_PROFILE": "${templateOption:firewallProfile}",
+    "GLASSCAGE_AGENTS": "${templateOption:agents}"
+  },
+  "postCreateCommand": "bash .devcontainer/setup.sh",
+  "postStartCommand": "/usr/local/bin/glasstap-feature-start",
+  "remoteUser": "vscode"
+}

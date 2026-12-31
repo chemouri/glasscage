@@ -132,9 +132,11 @@ class InstallerAndCliTests(unittest.TestCase):
             outside = tmp_path / "outside"
             outside.mkdir()
             # No explicit path: auto-discovers checkout root (GC-01)
+            iso_env = dict(os.environ, XDG_STATE_HOME=str(tmp_path / "xdg-state"))
             prof = subprocess.run(
                 ["bash", str(ROOT / "scripts" / "gcage"), "profile", "show"],
                 cwd=outside,
+                env=iso_env,
                 capture_output=True,
                 text=True,
                 check=False,
@@ -144,6 +146,7 @@ class InstallerAndCliTests(unittest.TestCase):
             tools = subprocess.run(
                 ["bash", str(ROOT / "scripts" / "gcage"), "tools", "status"],
                 cwd=outside,
+                env=iso_env,
                 capture_output=True,
                 text=True,
                 check=False,
@@ -156,6 +159,7 @@ class InstallerAndCliTests(unittest.TestCase):
                 res = subprocess.run(
                     ["bash", str(ROOT / "scripts" / "gcage"), *args],
                     cwd=outside,
+                    env=iso_env,
                     capture_output=True,
                     text=True,
                     check=False,
@@ -206,6 +210,7 @@ class InstallerAndCliTests(unittest.TestCase):
             docker_stub.chmod(0o755)
             env = dict(os.environ)
             env["PATH"] = f"{stub_bin}:{env.get('PATH', '')}"
+            env["XDG_STATE_HOME"] = str(tmp_path / "xdg-state")
             res = subprocess.run(
                 ["bash", str(ROOT / "scripts" / "gcage"), "status"],
                 cwd=ROOT,
@@ -245,9 +250,11 @@ class InstallerAndCliTests(unittest.TestCase):
             (ws / ".devcontainer" / "devcontainer.json").write_text("{}\n", encoding="utf-8")
             tools_env = ws / ".devcontainer" / "tools.env"
             tools_env.write_text("INSTALL_CLAUDE=1\nINSTALL_T3_CODE=1\n", encoding="utf-8")
+            iso_env = dict(os.environ, XDG_STATE_HOME=str(tmp_path / "xdg-state"))
             dis = subprocess.run(
                 ["bash", str(ROOT / "scripts" / "gcage"), "tools", "disable", "t3-code"],
                 cwd=ws,
+                env=iso_env,
                 capture_output=True,
                 text=True,
                 check=False,
@@ -257,6 +264,7 @@ class InstallerAndCliTests(unittest.TestCase):
             ena = subprocess.run(
                 ["bash", str(ROOT / "scripts" / "gcage"), "tools", "enable", "t3-code"],
                 cwd=ws,
+                env=iso_env,
                 capture_output=True,
                 text=True,
                 check=False,
