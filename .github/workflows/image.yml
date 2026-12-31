@@ -188,6 +188,13 @@ jobs:
             --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
             --certificate-identity-regexp "^https://github\\.com/${{ github.repository }}/\\.github/workflows/image\\.yml@"
 
+      - name: Attest SLSA build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE_NAME }}
+          subject-digest: ${{ steps.merge.outputs.digest }}
+          push-to-registry: true
+
       - name: Generate SPDX SBOM
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
@@ -195,7 +202,25 @@ jobs:
           format: spdx-json
           output-file: glasscage-sbom.spdx.json
 
-      - name: Attest SPDX SBOM (GitHub Attestations)
+      - name: Compress and Cosign-sign SPDX SBOM
+        id: sbom_prep
+        run: |
+          set -euo pipefail
+          raw_bytes="$(stat -c%s glasscage-sbom.spdx.json)"
+          gzip -9 -c glasscage-sbom.spdx.json > glasscage-sbom.spdx.json.gz
+          gz_bytes="$(stat -c%s glasscage-sbom.spdx.json.gz)"
+          echo "raw_bytes=${raw_bytes}" >> "$GITHUB_OUTPUT"
+          echo "gz_bytes=${gz_bytes}" >> "$GITHUB_OUTPUT"
+          if (( raw_bytes <= 16777216 )); then
+            echo "fits_attest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "fits_attest=false" >> "$GITHUB_OUTPUT"
+            echo "SPDX SBOM is ${raw_bytes} bytes (> 16 MiB GitHub attestation limit); publishing gzip-compressed, Cosign-signed artifact (${gz_bytes} bytes)."
+          fi
+          cosign sign-blob --yes --bundle glasscage-sbom.spdx.json.gz.sigstore.json glasscage-sbom.spdx.json.gz
+
+      - name: Attest SPDX SBOM (when <= 16 MiB)
+        if: steps.sbom_prep.outputs.fits_attest == 'true'
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:
           subject-name: ${{ env.IMAGE_NAME }}
@@ -203,16 +228,11 @@ jobs:
           sbom-path: glasscage-sbom.spdx.json
           push-to-registry: true
 
-      - name: Upload SPDX SBOM workflow artifact
+      - name: Upload signed SPDX SBOM workflow artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: glasscage-sbom-spdx
-          path: glasscage-sbom.spdx.json
+          path: |
+            glasscage-sbom.spdx.json.gz
+            glasscage-sbom.spdx.json.gz.sigstore.json
           if-no-files-found: error
-
-      - name: Attest SLSA build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-name: ${{ env.IMAGE_NAME }}
-          subject-digest: ${{ steps.merge.outputs.digest }}
-          push-to-registry: true
