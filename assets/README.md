@@ -2,7 +2,7 @@
 
 Concept: a **C** ring is the cage. A green bar closes its opening: the gate.
 The dot inside is the tool under observation; the short line shows its traffic
-reaching the gate and stopping there. Sibling of the Glassgate mark (G ring with
+reaching the gate and stopping there. Sibling of the Glasstap mark (G ring with
 traffic passing through its opening): same 6.5-unit stroke, same palette, same
 64-unit grid.
 

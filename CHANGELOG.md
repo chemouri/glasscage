@@ -12,6 +12,7 @@ Versioning follows [Semantic Versioning](https://semver.org/); the current relea
 
 ### Changed
 
+- **Refreshed landing-site Control Panel screenshots (`control-panel-tools.png`, `control-panel-vitals.png`) and `1280x640` `docs/site/assets/social-preview.png`** with the new cage-and-gate logo and **Glasstap** (`0.6.0`) branding (replacing stale `0.3.0` / `Glassgate` / old-icon captures), and updated `og:image:width`/`og:image:height` in `docs/site/index.html`.
 - **Trimmed transient package-manager caches in `.devcontainer/Dockerfile`** (`--no-cache` on `uv` installs, `apt-get clean` in Qoder/Chrome layers, and final cleanup of `uv`/`pip`/`npm` build caches while keeping Playwright payloads).
 - **Documented GHCR pull-vs-build, `cosign verify` / `gh attestation verify`, and Dev Container Template/Feature usage in `README.md`**.
 
