@@ -8,9 +8,11 @@ Versioning follows [Semantic Versioning](https://semver.org/); the current relea
 ### Added
 
 - **Expanded `scripts/tests/test_completions.py`** with duplicate-candidate checks, `ui` alias parity, full `gflow`/`vpn` command checks, dynamic `.devcontainer/profiles/*.json` coverage, and unknown-command verification (incorporating useful assertions from PR #13; thanks to `@maxlongartist`).
+- **Expanded `docs/demo/` CLI & desktop demo assets**: added `docs/demo/egress-and-secrets.tape` (`status`, `egress status`/`enforce`/`test`, `backup-secrets`/`restore-secrets`) and `docs/demo/record.sh` (45s `ffmpeg`/`x11grab` desktop MP4 + <=5 MB GIF capture helper), and updated `docs/demo/README.md`.
 
 ### Changed
 
+- **Tightened `README.md` above-the-fold layout** with the canonical throwaway-workstation pitch, 3-line quickstart, explicit **"What you get / What it is not"** summary (Docker vs. VM, `default_action: allow` unless tightened, OS support), and [Glasstap](https://github.com/Correlens/glasstap) pairing link; updated `llms.txt` to reference `skills/glasstap/SKILL.md` and Glasstap `v0.6.0`.
 - **Upgraded and rebranded vendored L7 proxy from Glassgate `0.5.9` to Glasstap `0.6.0`** (`Correlens/glasstap`, `gtap`, `GLASSTAP_*` env vars, `inet glasstap` / `GLASSTAP_*` firewall chains, `/usr/local/share/ca-certificates/glasstap-ca.crt`, and synced `skills/glasstap/SKILL.md`), incorporating Glasstap `0.6.0` security fixes (symlink-safe `O_NOFOLLOW`/`fchown` root config/CA/updater ownership, fail-closed release checksum + Sigstore cosign verification, `gtap ca rotate`, persistent File Vault PIN lockout, configurable `tls_fail_threshold`, and Windows OS-root guard fixes). Compatibility wrappers/symlinks (`glassgate`, `ggate`, `update-glassgate-bin.sh`) and dual-env exports remain in place so existing un-rebuilt containers continue working until rebuilt.
 
 ### Fixed
