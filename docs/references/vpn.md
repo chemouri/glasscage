@@ -97,7 +97,7 @@ config behind. `ensure` refreshes anything stale on every container start, and a
 watchdog renews the certificate when it drops under 7 days and reconnects if the
 tunnel dies. That is the "certs and configs auto-update from their server" part.
 
-### It does not blind sentinel
+### It does not blind Glasstap
 
 Worth being explicit, because the sandbox's whole premise is full visibility:
 

@@ -59,7 +59,7 @@ and `scripts/tests/test_t3_code.py` enforces the contract.
 
 ## Egress and privacy
 
-The sentinel rule `t3-code` (process `t3code` incl. children) is fail-closed:
+The Glasstap rule `t3-code` (process `t3code` incl. children) is fail-closed:
 T3's own hosts (`t3.codes`, `app.t3.codes`), GitHub (release self-update and
 provider installs) and npmjs are allowed; crash/telemetry hosts are blocked.
 Provider CLIs T3 spawns run under their own comm names with their own rules.

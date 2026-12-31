@@ -3,7 +3,7 @@
 Two more vendored agent CLIs on the same seam as kimi/grok/kiro: image install
 behind an `INSTALL_*` switch, a named volume for the login, a scratchpad work
 dir + credential backup, `gcage <tool>` control, `gcage upgrade` support, and a
-fail-closed sentinel egress policy.
+fail-closed Glasstap egress policy.
 
 > **Amazon Q Developer CLI is deliberately absent**: AWS deprecated it —
 > "no longer actively maintained... now available as Kiro CLI" — and its
@@ -76,12 +76,12 @@ gcage profile full     # everything on
 gcage rebuild          # presets apply from the next image build
 ```
 
-## Sentinel
+## Glasstap (Egress Policy)
 
 Both CLIs have fail-closed entries in `shared/egress.yaml` (seed:
 `.devcontainer/sentinel/egress.yaml`): `vibe`/`vibe-rs`/`vibe-acp` may reach
 `api.mistral.ai`, `console.mistral.ai`, `chat.mistral.ai`, `auth.mistral.ai`,
 PyPI (uv tool management) and GitHub; `agent`/`cursor-agent` may reach
 `api2.cursor.sh`, `cursor.com`, `downloads.cursor.com` and GitHub. Everything
-else is blocked when the sentinel daemon runs (`INSTALL_SENTINEL=1` by
+else is blocked when Glasstap runs (`INSTALL_SENTINEL=1` by
 default).

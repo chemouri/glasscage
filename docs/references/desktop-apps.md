@@ -69,7 +69,7 @@ desktop apps log in through their own GUI in the noVNC window.
    (the mounts array is regenerated from it - without this the volume is
    silently dropped on the next `gcage up`); add its state paths to
    `scripts/_secret_paths.sh`; add `/scratchpad/<app>` to initializeCommand.
-5. **Egress**: a fail-closed sentinel entry in
+5. **Egress**: a fail-closed Glasstap entry in
    `.devcontainer/sentinel/egress.yaml` matched on the app's process name.
 6. **Startup**: nothing to add - `startup.d/39-desktop.sh` loops over
    `desktop-apps/*.conf` and ensures every enabled app.

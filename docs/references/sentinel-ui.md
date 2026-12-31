@@ -18,7 +18,7 @@ A self-contained, local SecOps web interface for monitoring AI coding agents ins
 
 ## 1. Architecture
 
-Sentinel runs as the pure-Rust single binary **`glasstap`** (`/usr/local/bin/glasstap`, vendored at `.devcontainer/sentinel/bin/glasstap-linux-amd64`) launched as `root` with an embedded offline Web UI on `0.0.0.0:8090` (published host-loopback-only at `127.0.0.1:8090:8090`), root-only credentials in `/var/lib/sentinel/creds/` (`0700`/`0600`), and live shared configs/captures/logs under `/shared/` (`egress.yaml`, `rewrites.yaml`, `captures/`, `logs/`).
+Glasstap runs as the pure-Rust single binary **`glasstap`** (`/usr/local/bin/glasstap`, vendored at `.devcontainer/sentinel/bin/glasstap-linux-amd64`) launched as `root` with an embedded offline Web UI on the container bridge interface (`:8090`, ingress-guarded and published host-loopback-only at `127.0.0.1:8090:8090`), root-only credentials in `/var/lib/sentinel/creds/` (`0700`/`0600`), and live shared configs/captures/logs under `/shared/` (`egress.yaml`, `rewrites.yaml`, `captures/`, `logs/`).
 
 Core capabilities built into the single binary:
 
@@ -56,7 +56,7 @@ Untrusted or prompt-injected AI agents run inside the container as the `vscode` 
 ./scripts/gcage sentinel url          # Print authenticated host URL (http://127.0.0.1:8090/?token=...)
 ./scripts/gcage inspect --web         # Alias for `gcage sentinel url`
 ./scripts/gcage sentinel token        # Print raw persistent bearer token
-./scripts/gcage sentinel token rotate # Rotate persistent UI token and restart sentinel-ui
+./scripts/gcage sentinel token rotate # Rotate persistent UI token and restart Glasstap
 ./scripts/gcage sentinel status       # Show capture daemon + Web UI status
 ./scripts/gcage sentinel ui restart   # Restart the combined proxy + Web UI daemon
 ./scripts/gcage sentinel logs         # Tail /shared/logs/daemon.log
@@ -71,7 +71,7 @@ Untrusted or prompt-injected AI agents run inside the container as the `vscode` 
 3. **Tab 3 — Endpoints, DNS & Exfiltration Monitor**: Autocomplete search (`<datalist>` across domains, processes, services, IPs), process & policy-status filters, explicit `WHITELISTED` / `BLOCKED` / `UNLISTED` / `AUDIT` policy badges, sortable columns (Endpoints & DNS tables), inline `Allow`/`Block`/`Copy` actions, and live DNS queries + `SENTINEL_DNS` drop counters.
 4. **Tab 4 — Policy & Firewall Workbench**: Domain + URI path rule tester (exact regex/glob parity with the live proxy engine), mitigation status (`block_dns_tunneling`, `block_direct_ip`, `enforce_sni_host_match`), per-service rule cards with allowed/blocked domains and URI/path-level blocking rules (`blocked_paths`), **live YAML syntax-highlighted `/shared/egress.yaml` editor** with schema validation + diff confirmation, and live tail of `/shared/logs/egress-violations.log`.
 5. **Tab 5 — Dissector Plugins & Rules Registry**: Displays all registered L7 dissector plugins, their target host/path/content-type matchers, and live `schemas/custom_rules.json` routing rules with one-click `Reload Custom Rules`.
-6. **Tab 6 — Match & Replace Studio**: Live proxy match-and-replace rule workbench backed by `/shared/rewrites.yaml` and hot-reloaded in the proxy engine. Ships with 6 disabled placeholder templates covering all scopes (`Request Body`, `Response Body`, `URL / Path`, `Header`, `Any Scope`, and `Binary / Hex Patch`). Supports toggling, creating, editing, deleting, and **Copy & Edit** cloning with a built-in **Live Dry-Run Tester** (`POST /api/rewrites/test`). The right-hand **Matched & Replaced Traffic** table logs live swaps (`/shared/logs/rewrite-hits.jsonl`) and **deep-links directly into Tab 1's Flow Inspector & Dissector** with an emerald `MATCH & REPLACE` banner and highlighted replaced tokens across both dissected and raw payload views. Rewritten flows remain inspectable even after scrolling past the 500-row live window, eviction from the 2,000-flow in-memory ring buffer, or `sentinel-ui` restarts: full flow snapshots & raw bytes are archived to `/shared/logs/rewrite-flows/` (`ARCHIVED SNAPSHOT`), older log-only hits synthesize a `LOG SUMMARY` view, and deep-linked flows are automatically pinned into Tab 1.
+6. **Tab 6 — Match & Replace Studio**: Live proxy match-and-replace rule workbench backed by `/shared/rewrites.yaml` and hot-reloaded in the proxy engine. Ships with 6 disabled placeholder templates covering all scopes (`Request Body`, `Response Body`, `URL / Path`, `Header`, `Any Scope`, and `Binary / Hex Patch`). Supports toggling, creating, editing, deleting, and **Copy & Edit** cloning with a built-in **Live Dry-Run Tester** (`POST /api/rewrites/test`). The right-hand **Matched & Replaced Traffic** table logs live swaps (`/shared/logs/rewrite-hits.jsonl`) and **deep-links directly into Tab 1's Flow Inspector & Dissector** with an emerald `MATCH & REPLACE` banner and highlighted replaced tokens across both dissected and raw payload views. Rewritten flows remain inspectable even after scrolling past the 500-row live window, eviction from the 2,000-flow in-memory ring buffer, or `glasstap` restarts: full flow snapshots & raw bytes are archived to `/shared/logs/rewrite-flows/` (`ARCHIVED SNAPSHOT`), older log-only hits synthesize a `LOG SUMMARY` view, and deep-linked flows are automatically pinned into Tab 1.
 
 ---
 

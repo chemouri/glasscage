@@ -68,7 +68,7 @@ requires adding reviewed checksums. Build checks use `file` and `readelf`,
 **never launch the GUI**. Executable trees are not volume-mounted or included
 in `_secret_paths.sh`.
 
-Sentinel rules match vendor process names and allow only listed international
+Glasstap rules match vendor process names and allow only listed international
 Qoder auth/inference/release hosts and selected marketplace/GitHub hosts.
 Unknown destinations fail closed while enforcement is active; Sentry,
 PostHog, Umeng and mmstat analytics hosts are explicitly blocked. Interactive

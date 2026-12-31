@@ -49,7 +49,7 @@ scoped to that one port from the bridge subnet. Your app keeps listening on
 `0.0.0.0` would do. Nothing survives a host reboot.
 
 **Don't reach for `--network=host`.** Besides giving the container your whole
-network stack, sentinel's iptables rules would then be rewriting traffic on
+network stack, Glasstap's iptables rules would then be rewriting traffic on
 the *host*, not in a namespace.
 
 Host traffic opened this way still goes through the transparent proxy, so it
@@ -165,6 +165,6 @@ Point it at `http://host.docker.internal:<port>` after `gcage host-port add`.
 Two things worth knowing before you get there: Chromium needs a large
 `/dev/shm` (add `--shm-size=1g` to `runArgs`, or run with
 `--disable-dev-shm-usage`), and browser traffic is captured and decrypted by
-sentinel like everything else, so a Playwright run doubles as a network trace
+Glasstap like everything else, so a Playwright run doubles as a network trace
 of your app.
 

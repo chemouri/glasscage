@@ -57,7 +57,7 @@ gcage trae-ide run -- <args>  # pass args straight to the IDE binary
   `scripts/_secret_paths.sh` (`trae-ide/config/...` + `trae-ide/home/...`).
   Control via `gcage desktop trae-ide <cmd>` (or the `gcage trae-ide` shim,
   which just execs the generic controller); profile presets include
-  `trae-ide` (on in default/full, off in lean), sentinel entry `trae-ide`.
+  `trae-ide` (on in default/full, off in lean), Glasstap egress entry `trae-ide`.
   Adding another desktop app = one conf file, see
   `docs/references/desktop-apps.md`.
 
@@ -82,7 +82,7 @@ off**, with a hardware-derived machine ID that survives reinstalls.
    regardless** (plaintext is deleted server-side after embedding, only the
    embeddings are kept) - disable codebase indexing in IDE settings for
    sensitive repos.
-3. **Sentinel (network-level backstop)**: the `trae-ide` entry in
+3. **Glasstap (network-level backstop)**: the `trae-ide` entry in
    `.devcontainer/sentinel/egress.yaml` matches process `trae` fail-closed;
    allowed are the `*.trae.ai` realm (login/API/portal), `*.traeapi.us`
    (model API), `lf-cdn.trae.ai` / `update.trae.ai` (releases), the VS Code

@@ -30,7 +30,7 @@ self-updates by default; here that is switched off (`updateCheck off`,
 `OPENHACK_NO_UPDATE_CHECK=1`, read-only mount) so the reviewed pin cannot drift
 mid-engagement. Telemetry is off (`OPENHACK_TELEMETRY=off`). The optional hosted
 sign-in (`OPENHACK_ACCOUNT=1`, `*.openhack.com`) is not enabled and the hosts are
-blocked in the sentinel rule.
+blocked in the Glasstap rule.
 
 ## Commands (run on the host)
 

@@ -5,7 +5,7 @@ every other tool:
 
 - **The `kiro-cli` agent CLI** (`/scratchpad/kiro`, `gcage kiro ...`) - same
   shape as kimi/grok: named volumes for its state, scratchpad for logs and
-  credential backups, `gcage upgrade` support, sentinel egress policy.
+  credential backups, `gcage upgrade` support, Glasstap egress policy.
 - **The `kiro` provider plugin for the CLIProxyAPI gateway** - expose your
   Kiro account as an OpenAI/Anthropic/Gemini-compatible API on
 `http://127.0.0.1:8318` for every agent in the sandbox, managed by
@@ -135,7 +135,7 @@ Builder ID instead: the dialog's device flow shows a code to enter at
 `https://view.awsapps.com/start/#/device` - no browser inside the sandbox
 needed either.
 
-### Sentinel
+### Glasstap (Egress Policy)
 
 `kiro-cli` / `kiro-cli-chat` traffic is governed by the `kiro` entry in
 `shared/egress.yaml` (seed: `.devcontainer/sentinel/egress.yaml`): fail-closed

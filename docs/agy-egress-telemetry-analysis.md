@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-22  
 **Target binary:** `/home/vscode/.local/bin/agy` (`1.5.14`, Go binary)  
-**Test harness:** Sentinel (`tcpdump` + `mitmdump` transparent proxy + `SSLKEYLOGFILE` + `strace`) inside the devcontainer  
+**Test harness:** Originally captured via the legacy transparent `mitmdump`/`tcpdump` harness; now enforced and inspected directly by **[Glasstap](https://github.com/Correlens/glasstap)** (`glasstap` / `gtap`, Web UI on `:8090` via `gcage sentinel url`) inside the devcontainer  
 **Test workload:** `agy --dangerously-skip-permissions -p "Summarize the architecture..."` on a shallow clone of `pallets/click` (`/scratchpad/agy/stub-repo`)
 
 ---
@@ -15,7 +15,7 @@ In addition, `agy` made unrequested outbound requests to:
 - `lh3.googleusercontent.com` (downloading the user's Google profile avatar PNG even in headless `-p` CLI mode)
 - `github.com` (`HEAD /pallets/click` triggered automatically by inspecting `.git/config` — note: `github.com` is kept in `allowed_domains` because coding agents legitimately need GitHub when asked by the user)
 
-While investigating remediation, we also uncovered and fixed **two enforcement bugs** in Sentinel's `egress_guard.py` that previously allowed `agy`'s out-of-scope traffic to pass unlogged and unblocked.
+While investigating remediation on the earlier Python harness, we also caught and fixed **two enforcement bugs** (later superseded by the pure-Rust **Glasstap** engine; see Section 3).
 
 ### 1.1 Plain-English Verdict: Do My Codebase & Chat Interactions Go to `play.googleapis.com`?
 
@@ -25,7 +25,7 @@ There are **two separate Google endpoints**, and they behave very differently:
    - **Yes:** Your prompts, tool outputs, and every file `agy` reads or edits are sent here via `POST /v1internal:streamGenerateContent?alt=sse`.
    - On a **`free-tier`** account, `loadCodeAssist` explicitly returns a `privacyNotice` stating that Google collects prompts, related code, generated output, code edits, and feedback, and that human reviewers may read and annotate disconnected copies for up to **18 months**.
 
-2. **`play.googleapis.com/log` (Google Play Clearcut Telemetry — Blocked by Sentinel)**
+2. **`play.googleapis.com/log` (Google Play Clearcut Telemetry — Blocked by Glasstap)**
    - **What was observed in live canary captures:** Running `agy` against a canary directory containing unique prompt (`CANARY_PROMPT_123456`) and source code (`CANARY_SOURCE_CODE_987654`) markers confirmed that **neither the prompt text nor the source file contents appeared** in the captured Clearcut protobuf payloads (`0` matches). Instead, `agy` uploaded **6.8–12.2 KB per batch** of operational & diagnostic telemetry: persistent `installation_id` UUID, OS/arch/CLI version (`linux`, `amd64`, `1.5.14`), account tier (`free-tier`), country (`DE`), sandbox auto-execution policy, startup/reconcile timings, `time_to_first_token`, model name, `sessionID`, tool-call names & call IDs (`run_command`, `write_file`), and **full Go internal stack traces & error messages** (`LS_ERROR`, `google3/third_party/jetski/...`).
    - **What the binary is *capable* of sending to Clearcut:** Static protobuf/symbol inspection of `/home/vscode/.local/bin/agy` proves the Clearcut client embeds schemas and Go methods designed to upload full agent trajectories, step contents, fetched web pages, and sensitive metadata under `devtools/jetski/telemetry/extensions/`:
      - `cortex_trajectory.proto` (`CortexTrajectory`, `trajectory_id`, `cascade_id`, `RedactionInfo`)
@@ -35,7 +35,7 @@ There are **two separate Google endpoints**, and they behave very differently:
      - `observability_data.proto` (`ObservabilityData` with `non_sensitive_data`, `sensitive_data`, `sensitive_user_data`)
      - `feedback_metadata.proto`, `command_usage_metadata.proto`, `completions_metadata.proto`
      - Go methods in `google3/devtools/jetski/telemetry/client/telemetryclient`: `RecordCortexTrajectory`, `RecordCortexTrajectoryStep`, `RecordReadURLContent`, `RecordCommandUsage`, `RecordCompletions`, alongside opt-out/redaction hooks (`payloadIsOptedOut`, `redactUserDataInPlace`, `redactPayload`, `EnableDeferredRedaction`).
-   - **Bottom line:** Even when telemetry is disabled in settings, `agy` still attempts to push operational Clearcut telemetry and Go stack traces to `play.googleapis.com/log`, and the binary contains the full Clearcut pipeline to upload trajectories and web content whenever server-side flags or opt-in allow it. Blocking `play.googleapis.com` in Sentinel guarantees **zero bytes** ever reach Clearcut, while Sentinel's pre-drop payload capture + `ClearcutDissector` in `sentinel-ui` (`:8090`) decodes every blocked attempt locally for auditability.
+   - **Bottom line:** Even when telemetry is disabled in settings, `agy` still attempts to push operational Clearcut telemetry and Go stack traces to `play.googleapis.com/log`, and the binary contains the full Clearcut pipeline to upload trajectories and web content whenever server-side flags or opt-in allow it. Blocking `play.googleapis.com` in **Glasstap** guarantees **zero bytes** ever reach Clearcut, while Glasstap's pre-drop payload capture + built-in Clearcut dissector in the Web UI (`:8090`, opened via `gcage sentinel url`) decodes every blocked attempt locally for auditability.
 
 ---
 
@@ -227,17 +227,17 @@ Content-Type: text/html; charset=utf-8
 
 ---
 
-## 3. Sentinel Egress Guard Fixes
+## 3. From Legacy Proxy Fixes to Glasstap
 
-Testing the new `antigravity` policy against live `agy` traffic revealed two bugs in Sentinel:
+The original investigation on the legacy Python/`mitmproxy` harness uncovered two bugs that motivated moving to the pure-Rust **Glasstap** (`glasstap` / `gtap`) proxy engine:
 
-1. **`ProcessMapper` `EACCES` in Docker (`.devcontainer/sentinel/net_sentinel.py`, `.devcontainer/sentinel/egress_guard.py`)**
-   - `mitmdump` runs as `root` (required for `iptables --uid-owner 0` loop avoidance), while `agy` and other tools run as `vscode` (`uid 1000`). Without `CAP_SYS_PTRACE`, `os.readlink('/proc/<vscode_pid>/fd/*')` fails with `Errno 13: Permission denied`, causing `ProcessMapper` to return `(None, None)` and fall back to `default_action: allow`.
-   - **Fix:** `net_sentinel.py` (running as `vscode`) now serves a local Unix socket (`/tmp/sentinel_procmap.sock`) to resolve `vscode`-owned socket ports to `(proc_name, pid)` for `egress_guard.py`.
+1. **Historical: `ProcessMapper` `EACCES` in Docker (superseded by Glasstap)**
+   - In the old Python proxy, `mitmdump` ran as `root` while `agy` ran as `vscode` (`uid 1000`); without `CAP_SYS_PTRACE`, `/proc/<pid>/fd/*` failed with `Errno 13: Permission denied` and fell back to `default_action: allow`.
+   - **Current architecture (Glasstap):** Glasstap runs natively as `root` with built-in `/proc` socket-to-process mapping and socket marking (`SO_MARK = 0x1337`), eliminating the Python Unix-socket sidecar.
 
-2. **`mitmproxy 8.1.1` `tcp_hosts=.*` Enforcement Bypass (`.devcontainer/sentinel/egress_guard.py`)**
-   - `data.context.error = ...` in `tls_clienthello` was a no-op in `mitmproxy 8.1.1`, and `flow.kill()` in `tcp_start` still allowed `TCPLayer` to forward `tcp_message` frames.
-   - **Fix:** `tcp_start` now evaluates TLS SNI against `evaluate_request(...)`, marks blocked flows with `flow.metadata["egress_blocked"] = True`, and `tcp_message` drops all payload bytes (`flow.messages[-1].content = b""`).
+2. **Historical: `mitmproxy 8.1.1` `tcp_hosts=.*` Enforcement Bypass (superseded by Glasstap)**
+   - `data.context.error = ...` in `tls_clienthello` was a no-op in `mitmproxy 8.1.1`, and `flow.kill()` in `tcp_start` still forwarded `tcp_message` frames.
+   - **Current architecture (Glasstap):** Glasstap terminates TLS in-process and enforces the egress policy across HTTP, CONNECT, TLS-passthrough SNI, and raw TCP before connecting upstream (including `block_dns_tunneling`, `block_direct_ip`, and `enforce_sni_host_match`).
 
 ---
 

@@ -142,4 +142,4 @@ Kuna static `musl` (dual-arch, SHA-256 verified, Apache-2.0) ship with
 The container-wide telemetry opt-outs in `containerEnv`
 (`DO_NOT_TRACK=1`, `OTEL_SDK_DISABLED=true`, …) apply to these too; set
 `TRACELOOP_API_KEY` only if you want Strix's tracing (its host is blocked in
-the sentinel policy by default).
+the Glasstap policy by default).

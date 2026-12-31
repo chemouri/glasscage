@@ -12,6 +12,7 @@ Versioning follows [Semantic Versioning](https://semver.org/); the current relea
 ### Fixed
 
 - **Switched GHCR SBOM attestation in `.github/workflows/image.yml` to `actions/attest-sbom`** (`v4.1.0`, SHA-pinned) to avoid Sigstore Rekor `502 Bad Gateway` rejections on large multi-arch SPDX SBOM payloads during `cosign attest`.
+- **Updated legacy "Sentinel" / `mitmproxy` / `GLASSGATE_*` doc jargon to Glasstap** across `docs/agy-egress-telemetry-analysis.md`, `SECURITY.md`, `docs/references/sentinel-ui.md` (also correcting the UI bind description from `0.0.0.0` to the container bridge interface), and 11 reference docs under `docs/references/`.
 
 ## [0.9.0] - 2026-12-31
 

@@ -87,7 +87,7 @@ gcage openwork run -- <args>  # pass args straight to /opt/openwork/openwork
    - OpenWork's free model (**GPT-6 Luna / OpenWork Models (Free)**) uses `desktop-free-signer.mjs`, which refuses to mint `desktop-free-identity.bin` if Electron's `safeStorage.getSelectedStorageBackend()` returns `"basic_text"`.
    - `scripts/display-ctl.sh` starts a persistent user D-Bus session bus (`unix:path=/shared/logs/dbus-session.sock`) and an unlocked `gnome-keyring-daemon` (`org.freedesktop.secrets`), and `scripts/desktop-ctl.sh` passes `--password-store=gnome-libsecret` to Electron apps. This gives OpenWork a real `gnome_libsecret` backend in the headless container so **GPT-6 Luna (Free)** is immediately ready (`state: "ready"`, `$0.10` daily allowance), with `~/.local/share/keyrings/` backed up alongside `desktop-free-identity.bin`.
    - Additionally, `desktop_seed_openwork()` generates a persistent 256-bit key in `~/.config/openwork/vault-encryption.key` (mode `0600`) and exports `OPENWORK_ENCRYPTION_KEY` + `OPENWORK_GOOGLE_WORKSPACE_ALLOW_PLAINTEXT_VAULT=1` for local managed MCP vaults.
-4. **Sentinel (network-level backstop)**:
+4. **Glasstap (network-level backstop)**:
    The `openwork` entry in `.devcontainer/sentinel/egress.yaml` matches
    processes `openwork`, `opencode`, and `opencode2` fail-closed: allows
    `*.openworklabs.com`, `*.opencode.ai`, `models.dev`, LLM provider APIs/OAuth,
