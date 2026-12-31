@@ -625,12 +625,14 @@ Steps:
         </div>
         <div class="hero-actions">
           ${running
-            ? `<button class="btn btn-sm" data-life="sync_skills" ${state.busyKeys.has('life:sync_skills') ? 'disabled' : ''}>Sync Skills</button>
+            ? `<button class="btn btn-sm" data-life="doctor" ${state.busyKeys.has('life:doctor') ? 'disabled' : ''}>Run Doctor</button>
+               <button class="btn btn-sm" data-life="sync_skills" ${state.busyKeys.has('life:sync_skills') ? 'disabled' : ''}>Sync Skills</button>
                <button class="btn btn-sm" data-life="backup_secrets" ${state.busyKeys.has('life:backup_secrets') ? 'disabled' : ''}>Backup Secrets</button>
                <button class="btn btn-sm" data-life="upgrade" ${state.busyKeys.has('life:upgrade') ? 'disabled' : ''}>Upgrade CLIs</button>
                <button class="btn btn-sm btn-warn" data-confirm-life="rebuild">Rebuild</button>
                <button class="btn btn-sm btn-crit" data-confirm-life="down">Stop</button>`
-            : `<button class="btn btn-sm btn-good" data-life="up" ${state.busyKeys.has('life:up') ? 'disabled' : ''}>Start Container</button>
+            : `<button class="btn btn-sm" data-life="doctor" ${state.busyKeys.has('life:doctor') ? 'disabled' : ''}>Run Doctor</button>
+               <button class="btn btn-sm btn-good" data-life="up" ${state.busyKeys.has('life:up') ? 'disabled' : ''}>Start Container</button>
                <button class="btn btn-sm btn-warn" data-confirm-life="rebuild">Rebuild</button>`}
         </div>
       </section>

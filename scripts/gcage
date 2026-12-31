@@ -94,6 +94,9 @@ Container lifecycle:
                         Start the devcontainer (auto-uses signed GHCR image when
                         available and unmodified; pass --build to force local build)
     status [workspace]  Show whether the workspace container is running
+    doctor [--json] [--check-updates] [workspace]
+                        Check prerequisites, shell completions, version/updates,
+                        self-integrity, Glasstap checksums, and security sidecar images
     rebuild             Build-first rollout with readiness + rollback (preserves volumes; prunes
                         dangling images afterwards - DEVC_NO_PRUNE=1 to skip)
     down                Stop the devcontainer
@@ -684,6 +687,29 @@ pull_and_verify_prebuilt_image() {
     docker pull "$image" || return 1
   fi
   verify_prebuilt_image "$image" || return 1
+}
+
+cmd_doctor() {
+  local -a args=()
+  local target_dir=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --json|--check-updates) args+=("$1"); shift ;;
+      -h|--help)
+        echo "Usage: gcage doctor [--json] [--check-updates] [workspace_folder]"
+        return 0
+        ;;
+      *)
+        target_dir="$1"; shift ;;
+    esac
+  done
+  local workspace_folder=""
+  workspace_folder="$(checked_workspace_folder "$target_dir" 2>/dev/null || printf '%s\n' "${SCRIPT_DIR%/scripts}")"
+  if ! command -v python3 >/dev/null 2>&1; then
+    log_error "python3 is required for 'gcage doctor'."
+    return 1
+  fi
+  python3 -B "$SCRIPT_DIR/doctor.py" --workspace "$workspace_folder" "${args[@]}"
 }
 
 cmd_up() {
@@ -1916,7 +1942,7 @@ cmd_cp() {
 #   gcage cliproxy <TAB>     -> "cliproxy" -> that command's subcommands
 #   gcage vpn switch <TAB>   -> "vpn switch" -> the provider's locations
 # Filtering the partial word is the shell's job, not ours.
-DEVC_COMMANDS="panel ui up status rebuild down shell exec destroy upgrade pin-claude tools sentinel egress \
+DEVC_COMMANDS="panel ui up status doctor rebuild down shell exec destroy upgrade pin-claude tools sentinel egress \
 cliproxy omniroute aistudio2api aistudio geminiweb gflow display kimi grok kiro vibe cursor qoder-cli qoder-ide trae-ide openwork t3-code desktop security-tool strix decepticon openhack rea profile devin vpn inspect wireshark autostart prune host-port \
 forward sync-skills link backup-secrets restore-secrets mount sync cp \
 self-install update banner help"
@@ -2005,6 +2031,7 @@ cmd_complete() {
     esac ;;
   link)      [[ -z "$sub" ]] && printf '%s\n' add remove enable disable ro rw list ;;
   pin-claude) [[ -z "$sub" ]] && printf '%s\n' off status ;;
+  doctor)    printf '%s\n' --json --check-updates ;;
   up)        [[ -z "$sub" ]] && printf '%s\n' --prebuilt --build ;;
   tools)     [[ -z "$sub" ]] && printf '%s\n' status enable disable || printf '%s\n' "${TOOL_NAMES[@]}" ;;
   autostart) [[ -z "$sub" ]] && printf '%s\n' install uninstall status ;;
@@ -2174,7 +2201,7 @@ refresh_self_integrity_manifest_if_present() {
 verify_self_integrity() {
   local command="$1"
   case "$command" in
-    __complete|banner|help|--help|-h|self-install|update)
+    __complete|banner|doctor|help|--help|-h|self-install|update)
       return 0
       ;;
   esac
@@ -2569,6 +2596,9 @@ main() {
     ;;
   status)
     cmd_status "$@"
+    ;;
+  doctor)
+    cmd_doctor "$@"
     ;;
   rebuild)
     cmd_rebuild "$@"

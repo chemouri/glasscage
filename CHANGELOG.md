@@ -3,6 +3,16 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
+## [Unreleased]
+
+### Added
+
+- **Host prerequisite & security diagnostics (`gcage doctor` / `scripts/doctor.py`)**: mirrors Glasstap's `gtap doctor` workflow to check Docker, Git, Python 3.9+, Node.js 20+, `@devcontainers/cli`, optional `cosign`, CLI symlinks/`$PATH`, bash/zsh shell completions, CLI self-integrity manifest, installed vs. latest Glasscage release (`--check-updates`), vendored Glasstap binary SHA-256 integrity, container read-only mount boundaries, running workspace container, security-profile routing helper image (`gcage-sec-helper:*`), `gcage-sec-router`, security drift, and host Glasstap CA. Supports `--json` for agents/scripts and is wired as a **Run Doctor** button in the offline Control Panel hero actions (streaming live output via the Activity Log Drawer).
+
+### Fixed
+
+- **Switched GHCR SBOM attestation in `.github/workflows/image.yml` to `actions/attest-sbom`** (`v4.1.0`, SHA-pinned) to avoid Sigstore Rekor `502 Bad Gateway` rejections on large multi-arch SPDX SBOM payloads during `cosign attest`.
+
 ## [0.9.0] - 2026-12-31
 
 ### Added

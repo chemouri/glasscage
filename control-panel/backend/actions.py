@@ -176,7 +176,7 @@ class ActionDispatcher:
     UPDATE_TOOLS = UI_UPDATE_TOOLS
     PINNED_UPDATES = PINNED_UPDATE_TOOLS
     SERVICE_ACTIONS = frozenset({"start", "stop", "restart"})
-    LIFECYCLE_ACTIONS = frozenset({"up", "down", "rebuild", "upgrade", "sync_skills", "backup_secrets", "prune"})
+    LIFECYCLE_ACTIONS = frozenset({"up", "down", "rebuild", "upgrade", "sync_skills", "backup_secrets", "doctor", "prune"})
 
     def __init__(self, workspace: pathlib.Path, collector: SandboxCollector, jobs: JobManager) -> None:
         self.workspace = workspace.resolve()
@@ -440,6 +440,7 @@ class ActionDispatcher:
             "upgrade": ([self.gcage, "upgrade"], "Upgrade agent CLIs & gateways (gcage upgrade)", False),
             "sync_skills": ([self.gcage, "sync-skills"], "Sync skills into container (gcage sync-skills)", False),
             "backup_secrets": ([self.gcage, "backup-secrets"], "Backup container secrets (gcage backup-secrets)", False),
+            "doctor": ([self.gcage, "doctor", "--check-updates"], "Run prerequisite & system doctor (gcage doctor)", False),
             "prune": ([self.gcage, "prune"], "Prune dangling images (gcage prune)", False),
         }
         argv, label, exclusive = mapping[action]

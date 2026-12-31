@@ -38,6 +38,7 @@ class GcageCompletionTest(unittest.TestCase):
                 "ui",
                 "up",
                 "status",
+                "doctor",
                 "rebuild",
                 "down",
                 "shell",
