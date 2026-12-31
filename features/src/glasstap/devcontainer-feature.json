@@ -28,12 +28,6 @@
     "NET_ADMIN",
     "NET_RAW"
   ],
-  "portsAttributes": {
-    "8090": {
-      "label": "Glasstap Web UI",
-      "onAutoForward": "notify"
-    }
-  },
   "postStartCommand": "/usr/local/bin/glasstap-feature-start",
   "installsAfter": [
     "ghcr.io/devcontainers/features/common-utils"
