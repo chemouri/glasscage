@@ -745,7 +745,11 @@ cmd_up() {
           override_cfg="$(mktemp "${TMPDIR:-/tmp}/gcage-prebuilt.XXXXXX.json")"
           cleanup_override=1
           python3 "$SCRIPT_DIR/prebuilt_config.py" write --workspace "$workspace_folder" --out "$override_cfg" --image "$pre_img"
-          up_args+=(--override-config "$override_cfg")
+          local override_cfg_cli="$override_cfg"
+          if [[ -n "${MSYSTEM:-}" ]] && command -v cygpath >/dev/null 2>&1; then
+            override_cfg_cli="$(cygpath -w "$override_cfg")"
+          fi
+          up_args+=(--override-config "$override_cfg_cli")
           log_info "Using verified prebuilt image: $pre_img (pass --build to build locally)"
         else
           log_warn "Prebuilt image ($pre_img) could not be pulled/verified; falling back to local build."
@@ -762,7 +766,11 @@ cmd_up() {
     override_cfg="$(mktemp "${TMPDIR:-/tmp}/gcage-prebuilt.XXXXXX.json")"
     cleanup_override=1
     python3 "$SCRIPT_DIR/prebuilt_config.py" write --workspace "$workspace_folder" --out "$override_cfg" --image "$pre_img"
-    up_args+=(--override-config "$override_cfg")
+    local override_cfg_cli="$override_cfg"
+    if [[ -n "${MSYSTEM:-}" ]] && command -v cygpath >/dev/null 2>&1; then
+      override_cfg_cli="$(cygpath -w "$override_cfg")"
+    fi
+    up_args+=(--override-config "$override_cfg_cli")
     log_info "Using prebuilt image: $pre_img"
   fi
 
