@@ -3,15 +3,20 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
-## [Unreleased]
+## [0.9.1] - 2026-12-31
 
 ### Added
 
 - **Host prerequisite & security diagnostics (`gcage doctor` / `scripts/doctor.py`)**: mirrors Glasstap's `gtap doctor` workflow to check Docker, Git, Python 3.9+, Node.js 20+, `@devcontainers/cli`, optional `cosign`, CLI symlinks/`$PATH`, bash/zsh shell completions, CLI self-integrity manifest, installed vs. latest Glasscage release (`--check-updates`), vendored Glasstap binary SHA-256 integrity, container read-only mount boundaries, running workspace container, security-profile routing helper image (`gcage-sec-helper:*`), `gcage-sec-router`, security drift, and host Glasstap CA. Supports `--json` for agents/scripts and is wired as a **Run Doctor** button in the offline Control Panel hero actions (streaming live output via the Activity Log Drawer).
 
+### Changed
+
+- **Re-vendored official Cosign-signed `Correlens/glasstap v0.6.0` Linux binaries** (`amd64` + `arm64`, commit `7122a88`, verified via `SHA256SUMS.sigstore.json` bundle in `scripts/update-glasstap-bin.sh --from-release v0.6.0`), replacing the earlier local `b2eacbb` build.
+
 ### Fixed
 
-- **Switched GHCR SBOM attestation in `.github/workflows/image.yml` to `actions/attest-sbom`** (`v4.1.0`, SHA-pinned) to avoid Sigstore Rekor `502 Bad Gateway` rejections on large multi-arch SPDX SBOM payloads during `cosign attest`.
+- **Switched GHCR SBOM attestation in `.github/workflows/image.yml` to `actions/attest-sbom`** (`v4.1.0`, SHA-pinned) with gzip + keyless Cosign signing when the SPDX JSON exceeds GitHub's 16 MiB attestation limit, and moved `actions/attest-build-provenance` earlier so SLSA provenance is always published.
+- **Fixed `features/src/glasstap/` scenario & rate-limit reliability**: added `features/test/glasstap/glasstap_default.sh`, resolved `latest` via the `releases/latest` redirect before `api.github.com`, and namespaced GHCR publish paths under `ghcr.io/chemouri/glasscage/features` and `ghcr.io/chemouri/glasscage/templates`.
 - **Updated legacy "Sentinel" / `mitmproxy` / `GLASSGATE_*` doc jargon to Glasstap** across `docs/agy-egress-telemetry-analysis.md`, `SECURITY.md`, `docs/references/sentinel-ui.md` (also correcting the UI bind description from `0.0.0.0` to the container bridge interface), and 11 reference docs under `docs/references/`.
 
 ## [0.9.0] - 2026-12-31
