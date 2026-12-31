@@ -138,26 +138,42 @@ jobs:
           tags: |
             type=semver,pattern={{version}},enable=${{ startsWith(github.ref, 'refs/tags/v') }}
             type=semver,pattern=v{{version}},enable=${{ startsWith(github.ref, 'refs/tags/v') }}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '' && startsWith(inputs.tag, 'v')) }}
             type=raw,value=edge,enable=${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.tag == '') }}
             type=raw,value=${{ inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' }}
 
       - name: Create and push multi-arch manifest list
         id: merge
         working-directory: /tmp/digests
+        env:
+          RAW_TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           set -euo pipefail
-          mapfile -t tag_args < <(printf '%s\n' "${{ steps.meta.outputs.tags }}" | sed '/^$/d; s/^/-t /')
-          docker buildx imagetools create \
-            "${tag_args[@]}" \
-            $(printf "${IMAGE_NAME}@sha256:%s " *)
-          DIGEST="$(docker buildx imagetools inspect "${IMAGE_NAME}" --raw | sha256sum | awk '{print "sha256:" $1}')"
-          # Re-inspect using the first published tag so digest matches the pushed index exactly.
-          FIRST_TAG="$(printf '%s\n' "${{ steps.meta.outputs.tags }}" | sed '/^$/d' | head -n 1)"
-          DIGEST="$(docker buildx imagetools inspect "$FIRST_TAG" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          tag_args=()
+          first_tag=""
+          while IFS= read -r tag; do
+            [[ -n "$tag" ]] || continue
+            tag_args+=(-t "$tag")
+            [[ -n "$first_tag" ]] || first_tag="$tag"
+          done < <(printf '%s\n' "$RAW_TAGS" | awk 'NF && !seen[$0]++')
+          if [[ ${#tag_args[@]} -eq 0 ]]; then
+            echo "ERROR: no tags computed for manifest list" >&2
+            exit 1
+          fi
+          sources=()
+          for f in *; do
+            [[ -f "$f" ]] || continue
+            sources+=("${IMAGE_NAME}@sha256:${f}")
+          done
+          if [[ ${#sources[@]} -eq 0 ]]; then
+            echo "ERROR: no architecture digest files found in /tmp/digests" >&2
+            exit 1
+          fi
+          docker buildx imagetools create "${tag_args[@]}" "${sources[@]}"
+          DIGEST="$(docker buildx imagetools inspect "$first_tag" --format '{{json .Manifest.Digest}}' | tr -d '"')"
           echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
-          echo "first_tag=${FIRST_TAG}" >> "$GITHUB_OUTPUT"
-          echo "Published ${FIRST_TAG} (${DIGEST})"
+          echo "first_tag=${first_tag}" >> "$GITHUB_OUTPUT"
+          echo "Published ${first_tag} (${DIGEST})"
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
