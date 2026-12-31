@@ -103,7 +103,7 @@ cosign verify ghcr.io/chemouri/glasscage:latest \
 gh attestation verify oci://ghcr.io/chemouri/glasscage:latest --owner chemouri
 ```
 
-- **Dev Container Template & Glasstap Feature:** Standalone definitions live in [`src/glasscage/`](src/glasscage/README.md) (`ghcr.io/chemouri/devcontainer-templates/glasscage`) and [`features/src/glasstap/`](features/src/glasstap/README.md) (`ghcr.io/chemouri/devcontainer-features/glasstap`).
+- **Dev Container Template & Glasstap Feature:** Standalone definitions live in [`src/glasscage/`](src/glasscage/README.md) (`ghcr.io/chemouri/glasscage/templates/glasscage`) and [`features/src/glasstap/`](features/src/glasstap/README.md) (`ghcr.io/chemouri/glasscage/features/glasstap`).
 
 After your first `gcage up`, log in to the tools you plan to use inside the container (`gcage shell`, or via the virtual desktop for GUI apps), then snapshot your credentials to the host:
 

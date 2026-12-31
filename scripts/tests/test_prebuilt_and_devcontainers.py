@@ -154,7 +154,7 @@ class PrebuiltAndDevcontainerTests(unittest.TestCase):
         self.assertIn("chemouri/glasscage", tpl["documentationURL"])
 
         tpl_dc = json.loads((ROOT / "src" / "glasscage" / ".devcontainer" / "devcontainer.json").read_text(encoding="utf-8"))
-        self.assertIn("ghcr.io/chemouri/devcontainer-features/glasstap:1", tpl_dc["features"])
+        self.assertIn("ghcr.io/chemouri/glasscage/features/glasstap:1", tpl_dc["features"])
         self.assertTrue(all(p.startswith("127.0.0.1:") for p in tpl_dc["appPort"]))
 
         feat = json.loads((ROOT / "features" / "src" / "glasstap" / "devcontainer-feature.json").read_text(encoding="utf-8"))

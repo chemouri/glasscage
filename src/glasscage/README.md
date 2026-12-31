@@ -5,7 +5,7 @@ Applies a disposable Glasscage devcontainer configuration to any repository, com
 ## Usage
 
 ```bash
-devcontainer templates apply -t ghcr.io/chemouri/devcontainer-templates/glasscage \
+devcontainer templates apply -t ghcr.io/chemouri/glasscage/templates/glasscage \
   -a '{"desktop": true, "firewallProfile": "enforce", "agents": "claude"}'
 ```
 

@@ -7,7 +7,7 @@ Installs [Glasstap](https://github.com/Correlens/glasstap) (`glasstap` / `gtap`)
 ```json
 {
   "features": {
-    "ghcr.io/chemouri/devcontainer-features/glasstap:1": {
+    "ghcr.io/chemouri/glasscage/features/glasstap:1": {
       "version": "latest",
       "transparent": true,
       "ui_port": "8090"
