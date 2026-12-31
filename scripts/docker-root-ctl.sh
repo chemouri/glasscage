@@ -486,11 +486,11 @@ stop_engine() {
   esac
 }
 start_engine() {
-  local e="$1" i
+  local e="$1"
   case $e in
     docker) run_sudo systemctl start docker.socket docker || return 1
             $DRY_RUN && return 0
-            for i in $(seq 1 30); do docker info >/dev/null 2>&1 && return 0; sleep 2; done; return 1;;
+            for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && return 0; sleep 2; done; return 1;;
     *)      $DRY_RUN && { note "[dry-run] would run: podman system migrate, then podman info"; return 0; }
             ecli "$e" system migrate >/dev/null 2>&1 || true
             local out rc; out="$(ecli "$e" info 2>&1)"; rc=$?

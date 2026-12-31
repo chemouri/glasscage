@@ -61,7 +61,13 @@ RUN groupadd -f wireshark && \
 # renovate: datasource=github-releases depName=dandavison/delta
 ARG GIT_DELTA_VERSION=0.20.1
 RUN ARCH=$(dpkg --print-architecture) && \
+  case "${ARCH}" in \
+    amd64) DELTA_SHA256="0683067a4cbbcc19b9fd2841253131d1b37ccfa724725098d811d4d0d9fcc25b" ;; \
+    arm64) DELTA_SHA256="6e08b734d611037eb9eb5db883cab7ac0a089216a9efdc1d2caac44319029c28" ;; \
+    *) echo "Unsupported architecture: ${ARCH}" && exit 1 ;; \
+  esac && \
   curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "https://github.com/dandavison/delta/releases/download/${GIT_DELTA_VERSION}/git-delta_${GIT_DELTA_VERSION}_${ARCH}.deb" -o /tmp/git-delta.deb && \
+  echo "${DELTA_SHA256}  /tmp/git-delta.deb" | sha256sum -c - && \
   dpkg -i /tmp/git-delta.deb && \
   rm /tmp/git-delta.deb
 
@@ -73,11 +79,14 @@ COPY --from=uv /uv /usr/local/bin/uv
 ARG FZF_VERSION=0.74.5
 RUN ARCH=$(dpkg --print-architecture) && \
   case "${ARCH}" in \
-    amd64) FZF_ARCH="linux_amd64" ;; \
-    arm64) FZF_ARCH="linux_arm64" ;; \
+    amd64) FZF_ARCH="linux_amd64"; FZF_SHA256="d47d7f882972c7d674dbbba998ffa4116e68379616ffac7695d0671e9a722c5f" ;; \
+    arm64) FZF_ARCH="linux_arm64"; FZF_SHA256="cf058001da21724a469b714a29cf4aab9cbe860d218a0d6c1b5b661efad7784c" ;; \
     *) echo "Unsupported architecture: ${ARCH}" && exit 1 ;; \
   esac && \
-  curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "https://github.com/junegunn/fzf/releases/download/v${FZF_VERSION}/fzf-${FZF_VERSION}-${FZF_ARCH}.tar.gz" | tar -xz -C /usr/local/bin
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "https://github.com/junegunn/fzf/releases/download/v${FZF_VERSION}/fzf-${FZF_VERSION}-${FZF_ARCH}.tar.gz" -o /tmp/fzf.tar.gz && \
+  echo "${FZF_SHA256}  /tmp/fzf.tar.gz" | sha256sum -c - && \
+  tar -xzf /tmp/fzf.tar.gz -C /usr/local/bin && \
+  rm /tmp/fzf.tar.gz
 
 # Create directories and set ownership (combined for fewer layers)
 # .multica / .gemini / .aistudio2api / .geminiweb are seeded here so first-use of
@@ -90,6 +99,8 @@ RUN mkdir -p /commandhistory /workspace /home/vscode/.claude /home/vscode/.multi
   git config --system --add url."nopush://".pushInsteadOf "https://" && \
   git config --system --add url."nopush://".pushInsteadOf "http://" && \
   git config --system --add url."nopush://".pushInsteadOf "ssh://" && \
+  git config --system --add url."nopush://".pushInsteadOf "git+ssh://" && \
+  git config --system --add url."nopush://".pushInsteadOf "git://" && \
   git config --system --add url."nopush://".pushInsteadOf "git@"
 
 # Set environment variables
@@ -179,10 +190,18 @@ RUN if [ "${INSTALL_CLIPROXY:-1}" = 1 ]; then \
       *) echo "Unsupported architecture for CLIProxyAPI" && exit 1 ;; \
     esac; \
     ver="${CLI_PROXY_API_VERSION}"; \
-    [ -n "$ver" ] || ver="$(curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 https://api.github.com/repos/router-for-me/CLIProxyAPI/releases/latest | jq -r .tag_name)"; \
-    ver="${ver#v}"; \
+    api="https://api.github.com/repos/router-for-me/CLIProxyAPI/releases/latest"; \
+    if [ -n "$ver" ]; then ver="v${ver#v}"; api="https://api.github.com/repos/router-for-me/CLIProxyAPI/releases/tags/${ver}"; fi; \
+    meta="$(curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -H 'Accept: application/vnd.github+json' "$api")"; \
+    ver="$(printf '%s' "$meta" | jq -r '.tag_name')"; ver="${ver#v}"; \
+    asset_name="CLIProxyAPI_${ver}_${CP_ARCH}.tar.gz"; \
+    url="$(printf '%s' "$meta" | jq -r --arg n "$asset_name" '.assets[] | select(.name == $n) | .browser_download_url')"; \
+    sha="$(printf '%s' "$meta" | jq -r --arg n "$asset_name" '.assets[] | select(.name == $n) | (.digest // "")' | sed 's/^sha256://')"; \
+    [[ -n "$url" && "$url" != "null" && "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "ERROR: CLIProxyAPI release $ver missing asset or sha256 digest" >&2; exit 1; }; \
     tmp="$(mktemp -d)"; \
-    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "https://github.com/router-for-me/CLIProxyAPI/releases/download/v${ver}/CLIProxyAPI_${ver}_${CP_ARCH}.tar.gz" | tar -xz -C "$tmp"; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "$url" -o "$tmp/release.tar.gz"; \
+    echo "${sha}  $tmp/release.tar.gz" | sha256sum -c -; \
+    tar -xzf "$tmp/release.tar.gz" -C "$tmp"; \
     bin="$(find "$tmp" -maxdepth 2 -type f \( -name CLIProxyAPI -o -name cli-proxy-api \) | head -1)"; \
     install -D -m 0755 "$bin" /home/vscode/.local/bin/cli-proxy-api; \
     rm -rf "$tmp"; \
@@ -203,10 +222,18 @@ RUN if [ "${INSTALL_AISTUDIO2API:-1}" = 1 ]; then \
       *) echo "Unsupported architecture for AIStudio2API" && exit 1 ;; \
     esac; \
     ver="${AISTUDIO2API_VERSION}"; \
-    [ -n "$ver" ] || ver="$(curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 https://api.github.com/repos/Mag1cFall/AIStudio2API/releases/latest | jq -r .tag_name)"; \
-    [[ "$ver" == v* ]] || ver="v$ver"; \
+    api="https://api.github.com/repos/Mag1cFall/AIStudio2API/releases/latest"; \
+    if [ -n "$ver" ]; then [[ "$ver" == v* ]] || ver="v$ver"; api="https://api.github.com/repos/Mag1cFall/AIStudio2API/releases/tags/${ver}"; fi; \
+    meta="$(curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -H 'Accept: application/vnd.github+json' "$api")"; \
+    ver="$(printf '%s' "$meta" | jq -r '.tag_name')"; [[ "$ver" == v* ]] || ver="v$ver"; \
+    asset_name="aistudio2api-${ver}-${AS_ARCH}.tar.gz"; \
+    url="$(printf '%s' "$meta" | jq -r --arg n "$asset_name" '.assets[] | select(.name == $n) | .browser_download_url')"; \
+    sha="$(printf '%s' "$meta" | jq -r --arg n "$asset_name" '.assets[] | select(.name == $n) | (.digest // "")' | sed 's/^sha256://')"; \
+    [[ -n "$url" && "$url" != "null" && "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "ERROR: AIStudio2API release $ver missing asset or sha256 digest" >&2; exit 1; }; \
     tmp="$(mktemp -d)"; \
-    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "https://github.com/Mag1cFall/AIStudio2API/releases/download/${ver}/aistudio2api-${ver}-${AS_ARCH}.tar.gz" | tar -xz -C "$tmp"; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "$url" -o "$tmp/release.tar.gz"; \
+    echo "${sha}  $tmp/release.tar.gz" | sha256sum -c -; \
+    tar -xzf "$tmp/release.tar.gz" -C "$tmp"; \
     bin="$(find "$tmp" -maxdepth 2 -type f -name aistudio2api | head -1)"; \
     install -D -m 0755 "$bin" /home/vscode/.local/bin/aistudio2api; \
     rm -rf "$tmp"; \
@@ -224,10 +251,18 @@ RUN if [ "${INSTALL_GEMINIWEB:-1}" = 1 ]; then \
       *) echo "Unsupported architecture for Gemini-Web2API" && exit 1 ;; \
     esac; \
     ver="${GEMINIWEB_VERSION}"; \
-    [ -n "$ver" ] || ver="$(curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 https://api.github.com/repos/Mag1cFall/Gemini-Web2API/releases/latest | jq -r .tag_name)"; \
-    [[ "$ver" == v* ]] || ver="v$ver"; \
+    api="https://api.github.com/repos/Mag1cFall/Gemini-Web2API/releases/latest"; \
+    if [ -n "$ver" ]; then [[ "$ver" == v* ]] || ver="v$ver"; api="https://api.github.com/repos/Mag1cFall/Gemini-Web2API/releases/tags/${ver}"; fi; \
+    meta="$(curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -H 'Accept: application/vnd.github+json' "$api")"; \
+    ver="$(printf '%s' "$meta" | jq -r '.tag_name')"; [[ "$ver" == v* ]] || ver="v$ver"; \
+    asset_name="gemini-web2api-${ver}-${GW_ARCH}.tar.gz"; \
+    url="$(printf '%s' "$meta" | jq -r --arg n "$asset_name" '.assets[] | select(.name == $n) | .browser_download_url')"; \
+    sha="$(printf '%s' "$meta" | jq -r --arg n "$asset_name" '.assets[] | select(.name == $n) | (.digest // "")' | sed 's/^sha256://')"; \
+    [[ -n "$url" && "$url" != "null" && "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "ERROR: Gemini-Web2API release $ver missing asset or sha256 digest" >&2; exit 1; }; \
     tmp="$(mktemp -d)"; \
-    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "https://github.com/Mag1cFall/Gemini-Web2API/releases/download/${ver}/gemini-web2api-${ver}-${GW_ARCH}.tar.gz" | tar -xz -C "$tmp"; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "$url" -o "$tmp/release.tar.gz"; \
+    echo "${sha}  $tmp/release.tar.gz" | sha256sum -c -; \
+    tar -xzf "$tmp/release.tar.gz" -C "$tmp"; \
     bin="$(find "$tmp" -maxdepth 2 -type f -name gemini-web2api | head -1)"; \
     install -D -m 0755 "$bin" /home/vscode/.local/bin/gemini-web2api; \
     rm -rf "$tmp"; \

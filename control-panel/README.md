@@ -23,7 +23,7 @@ Non-interactive invocations (`glasscage` without a TTY, or `DEVC_NO_PANEL=1 glas
 
 - **Loopback-only binding**: Binds exclusively to `127.0.0.1` on an ephemeral (or explicit `--port`) socket.
 - **DNS-rebinding protection**: Rejects any request whose `Host` header is not `127.0.0.1:<port>` or `localhost:<port>`.
-- **Post-quantum symmetric security (128-bit PQ / Grover-resistant)**:
+- **256-bit session & CSRF tokens**:
   - 256-bit CSPRNG one-time launch capability token exchanged at `/open?token=...` -> `302 /` (strips the token from the URL bar and browser history).
   - `HttpOnly; SameSite=Strict` session cookie authenticated with **HMAC-SHA3-256**.
   - Per-session 256-bit CSRF token (`X-Devc-CSRF`) + strict `Origin` & `Sec-Fetch-Site: same-origin` validation on all `POST` endpoints.

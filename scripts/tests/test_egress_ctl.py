@@ -199,6 +199,34 @@ class EgressCtlPolicyTest(unittest.TestCase):
         self.assertFalse(self.violations_log.exists())
         self.assertIn("cleared", res_clean.stdout)
 
+    def test_test_command_does_not_execute_injected_quotes(self) -> None:
+        marker = self.tmp / "injected.txt"
+        payload = f"x' + str(open({str(marker)!r}, 'w').write('boom')) + '"
+        res = _run(SCRIPT, "test", payload, payload, policy_file=self.policy)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertFalse(marker.exists(), "Python code injection executed!")
+        self.assertIn("does not match any service rules", res.stdout)
+
+    def test_unmatched_process_exits_one_when_default_action_is_block(self) -> None:
+        block_policy = self.tmp / "block.yaml"
+        block_policy.write_text(
+            SAMPLE_POLICY.replace('default_action: "allow"', 'default_action: "block"'),
+            encoding="utf-8",
+        )
+        res = _run(SCRIPT, "test", "example.org", "unknown-proc", policy_file=block_policy)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("Default: block", res.stdout)
+
+    def test_enforce_handles_single_quoted_mode_without_gnu_sed(self) -> None:
+        sq_policy = self.tmp / "sq.yaml"
+        sq_policy.write_text(
+            SAMPLE_POLICY.replace('mode: "audit"', "mode: 'audit'"),
+            encoding="utf-8",
+        )
+        res = _run(SCRIPT, "enforce", policy_file=sq_policy)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn('mode: "enforce"', sq_policy.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

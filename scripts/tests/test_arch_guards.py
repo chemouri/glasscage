@@ -160,6 +160,77 @@ class ArchitectureGuardTests(unittest.TestCase):
         self.assertEqual(issues, [], "Host Python files must stay compatible with Python 3.9+")
 
 
+
+class LinkFolderBehaviorTest(unittest.TestCase):
+    def test_add_defaults_to_readonly_and_rw_is_opt_in(self) -> None:
+        import argparse
+        import importlib.util
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        spec = importlib.util.spec_from_file_location("link_folder_mod", ROOT / "scripts" / "link-folder.py")
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            dc_dir = ws / ".devcontainer"
+            links_dir = ws / "links"
+            target_ro = ws / "repo-ro"
+            target_rw = ws / "repo-rw"
+            for d in (dc_dir, links_dir, target_ro, target_rw):
+                d.mkdir(parents=True)
+            dc_file = dc_dir / "devcontainer.json"
+            dc_file.write_text('{\n  "mounts": [\n  ]\n}\n', encoding="utf-8")
+
+            with (
+                mock.patch.object(mod, "REPO_ROOT", ws),
+                mock.patch.object(mod, "LINKS_DIR", links_dir),
+                mock.patch.object(mod, "REGISTRY_PATH", links_dir / "registry.json"),
+                mock.patch.object(mod, "DEVCONTAINER_JSON", dc_file),
+            ):
+                mod.cmd_add(argparse.Namespace(path=str(target_ro), name="ro-link", rw=False))
+                mod.cmd_add(argparse.Namespace(path=str(target_rw), name="rw-link", rw=True))
+                reg = mod.load_registry()
+                by_name = {e["name"]: e for e in reg}
+                self.assertTrue(by_name["ro-link"]["ro"])
+                self.assertFalse(by_name["rw-link"]["ro"])
+                dc_out = dc_file.read_text(encoding="utf-8")
+                ro_line = next(ln for ln in dc_out.splitlines() if "target=/links/ro-link" in ln)
+                rw_line = next(ln for ln in dc_out.splitlines() if "target=/links/rw-link" in ln)
+                self.assertIn(",readonly", ro_line)
+                self.assertNotIn(",readonly", rw_line)
+                mod.cmd_ro(argparse.Namespace(name="rw-link"))
+                dc_out2 = dc_file.read_text(encoding="utf-8")
+                rw_line2 = next(ln for ln in dc_out2.splitlines() if "target=/links/rw-link" in ln)
+                self.assertIn(",readonly", rw_line2)
+
+
+class RepoHygieneGuardTest(unittest.TestCase):
+    def test_rejects_cert_extensions_and_private_keys(self) -> None:
+        import importlib.util
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        spec = importlib.util.spec_from_file_location("hygiene_mod", ROOT / "scripts" / "check-repo-hygiene.py")
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_root = Path(tmp)
+            (fake_root / "leak.pem").write_text("not empty", encoding="utf-8")
+            (fake_root / "key.txt").write_text("-----BEGIN " + "OPENSSH PRIVATE KEY-----\nabc\n", encoding="utf-8")
+            with (
+                mock.patch.object(mod, "ROOT", fake_root),
+                mock.patch.object(mod, "git_tracked_files", return_value=["leak.pem", "key.txt"]),
+            ):
+                rc = mod.main()
+                self.assertEqual(rc, 1)
+
 if __name__ == "__main__":
     unittest.main()
 

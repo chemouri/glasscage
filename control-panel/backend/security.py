@@ -224,7 +224,7 @@ def build_security_posture(*, port: int, tls: bool, pq_info: dict[str, Any]) -> 
         "pq_kem_available": pq_info.get("pq_kem_available", False),
         "pq_preferred_kem": pq_info.get("preferred_kem"),
         "openssl_version": pq_info.get("openssl_version"),
-        "session_crypto": "256-bit CSPRNG + HMAC-SHA3-256 (128-bit Grover PQ level)",
+        "session_crypto": "256-bit CSPRNG + HMAC-SHA3-256",
         "csrf_crypto": "256-bit per-session X-Devc-CSRF + Origin/Sec-Fetch-Site",
         "cookie_flags": "HttpOnly; SameSite=Strict" + ("; Secure" if tls else ""),
         "host_allowlist": [f"127.0.0.1:{port}", f"localhost:{port}"],

@@ -419,8 +419,8 @@ do_launch() {
       wait "$child"
       echo "$?" > "$exit_file"
     ' _ "$PID_FILE" "$EXIT_FILE" "$LOG_FILE" "$DISPLAY_NUM" "$DESKTOP_BIN" ${args[@]+"${args[@]}"} </dev/null >/dev/null 2>&1 & )
-  local i ver=""
-  for i in $(seq 1 30); do
+  local ver=""
+  for _ in $(seq 1 30); do
     sleep 1
     if [ "$CDP_PORT" != "0" ]; then
       ver="$(cdp_version)"
@@ -466,12 +466,12 @@ cmd_stop() {
   stop_sync
   if is_running; then
     info "stopping $APP..."
-    local pid i
+    local pid
     pid="$(cat "$PID_FILE" 2>/dev/null)"
     [ -n "$pid" ] && kill "$pid" 2>/dev/null
     pkill -f "^$DESKTOP_BIN" 2>/dev/null
     pkill -x "$(basename "$DESKTOP_BIN")" 2>/dev/null
-    for i in $(seq 1 12); do
+    for _ in $(seq 1 12); do
       is_running || break
       sleep 0.5
     done

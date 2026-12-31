@@ -488,22 +488,50 @@ latest_tag() {
 # installed version on success. Mirrors the Dockerfile install step (the control
 # script isn't present in the image at build time, so the logic is duplicated).
 install_latest() {
-  local arch tag ver tmp found url
+  local arch tag ver tmp found url meta sha
   case "$(dpkg --print-architecture)" in
     amd64) arch="linux_amd64" ;;
     arm64) arch="linux_aarch64" ;;
     *) err "unsupported architecture: $(dpkg --print-architecture)"; return 1 ;;
   esac
-  tag="$(latest_tag)"
-  if [ -z "$tag" ] || [ "$tag" = "null" ]; then
-    err "could not resolve the latest release tag from GitHub"
+  meta="$(curl -fsSL -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null)" || {
+    err "could not fetch the latest release metadata from GitHub"
+    return 1
+  }
+  read -r tag url sha < <(python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+arch = sys.argv[1]
+tag = (d.get("tag_name") or "").lstrip("v")
+name = f"CLIProxyAPI_{tag}_{arch}.tar.gz"
+for a in d.get("assets", []):
+    if a.get("name") == name:
+        dig = (a.get("digest") or "").removeprefix("sha256:")
+        print(tag, a.get("browser_download_url") or "", dig)
+        sys.exit(0)
+sys.exit(1)
+' "$arch" <<<"$meta") || {
+    err "could not locate CLIProxyAPI release asset for $arch"
+    return 1
+  }
+  if [[ -z "$url" || ! "$sha" =~ ^[0-9a-f]{64}$ ]]; then
+    err "CLIProxyAPI release v$tag asset lacks a valid sha256 digest (refusing unverified download)"
     return 1
   fi
   ver="${tag#v}"
   tmp="$(mktemp -d)"
-  url="https://github.com/$REPO/releases/download/v${ver}/CLIProxyAPI_${ver}_${arch}.tar.gz"
-  if ! curl -fsSL "$url" | tar -xz -C "$tmp"; then
+  if ! curl -fsSL "$url" -o "$tmp/release.tar.gz"; then
     err "download failed: $url"
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! echo "${sha}  $tmp/release.tar.gz" | sha256sum -c -; then
+    err "SHA-256 verification failed for $url"
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! tar -xzf "$tmp/release.tar.gz" -C "$tmp"; then
+    err "extract failed: $url"
     rm -rf "$tmp"
     return 1
   fi

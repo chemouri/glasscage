@@ -3,6 +3,21 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
+## [Unreleased]
+
+### Fixed
+
+- **Fixed CI `ShellCheck` `SC2034` failure on `main`** by replacing unused `for i` loop variables with `for _` in `scripts/desktop-ctl.sh` and `scripts/docker-root-ctl.sh`.
+- **Fixed `scripts/egress-ctl.sh` command/code injection, exit code, and portability bugs** (#8): passed policy paths, hostnames, and process names via `sys.argv` instead of shell-interpolated Python strings; returned exit code `1` for unmatched processes when `default_action` is `block`/`deny`; and replaced GNU-only `sed -i` with an atomic Python updater. Added regression tests in `scripts/tests/test_egress_ctl.py`.
+- **Removed remaining `/secrets` fallback paths and doc reference** (C-6) from `scripts/geminiweb-ctl.sh`, `scripts/aistudio2api-ctl.sh`, and `docs/references/gflow.md`.
+- **Removed remaining Grover / post-quantum symmetric wording** (C-13) from `control-panel/backend/security.py` and `control-panel/README.md`.
+
+### Security
+
+- **Verified binary/tarball downloads by SHA-256** (C-5): pinned per-arch SHA-256 digests for `git-delta` and `fzf` in `.devcontainer/Dockerfile`; enforced fail-closed GitHub release API `sha256` digest verification for `CLIProxyAPI`, `AIStudio2API`, and `Gemini-Web2API` in `.devcontainer/Dockerfile` and runtime updaters (`scripts/cliproxy-ctl.sh`, `scripts/aistudio2api-ctl.sh`, `scripts/geminiweb-ctl.sh`); and made Ghidra updates in `scripts/rea-ctl.sh` fail closed when a release asset lacks a SHA-256 digest.
+- **Expanded `scripts/check-repo-hygiene.py`** (C-1) to reject tracked `*.crt`, `*.pem`, `*.key`, `*.p12`, and `*.pfx` files as well as PEM private key blocks (with regression test).
+- **Added `git+ssh://` and `git://` to `pushInsteadOf` rules** (C-3) in `.devcontainer/Dockerfile` and added a behavioral test verifying `scripts/link-folder.py` defaults new links to read-only.
+
 ## [0.8.0] - 2026-12-31
 
 ### Added

@@ -109,22 +109,56 @@ install_version() {
     *) err "unsupported architecture: $(dpkg --print-architecture)"; return 1 ;;
   esac
 
+  local api meta sha
   tag="$target_tag"
   if [ -z "$tag" ]; then
-    tag="$(latest_tag)"
+    api="https://api.github.com/repos/$REPO/releases/latest"
+  else
+    [[ "$tag" == v* ]] || tag="v$tag"
+    api="https://api.github.com/repos/$REPO/releases/tags/${tag}"
   fi
-  if [ -z "$tag" ] || [ "$tag" = "null" ]; then
-    err "could not resolve release tag from GitHub"
+  meta="$(curl -fsSL -H 'Accept: application/vnd.github+json' "$api" 2>/dev/null)" || {
+    err "could not fetch release metadata from GitHub ($api)"
+    return 1
+  }
+  read -r tag url sha < <(python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+arch = sys.argv[1]
+tag = d.get("tag_name") or ""
+if tag and not tag.startswith("v"):
+    tag = "v" + tag
+name = f"aistudio2api-{tag}-{arch}.tar.gz"
+for a in d.get("assets", []):
+    if a.get("name") == name:
+        dig = (a.get("digest") or "").removeprefix("sha256:")
+        print(tag, a.get("browser_download_url") or "", dig)
+        sys.exit(0)
+sys.exit(1)
+' "$arch" <<<"$meta") || {
+    err "could not locate release asset for $arch in GitHub metadata"
+    return 1
+  }
+  if [[ -z "$url" || ! "$sha" =~ ^[0-9a-f]{64}$ ]]; then
+    err "release $tag asset lacks a valid sha256 digest (refusing unverified download)"
     return 1
   fi
-  [[ "$tag" == v* ]] || tag="v$tag"
   ver="${tag#v}"
 
   tmp="$(mktemp -d)"
-  url="https://github.com/$REPO/releases/download/${tag}/aistudio2api-${tag}-${arch}.tar.gz"
   info "downloading $url ..."
-  if ! curl -fsSL "$url" | tar -xz -C "$tmp"; then
+  if ! curl -fsSL "$url" -o "$tmp/release.tar.gz"; then
     err "download failed: $url"
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! echo "${sha}  $tmp/release.tar.gz" | sha256sum -c -; then
+    err "SHA-256 verification failed for $url"
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! tar -xzf "$tmp/release.tar.gz" -C "$tmp"; then
+    err "extract failed: $url"
     rm -rf "$tmp"
     return 1
   fi
@@ -185,20 +219,14 @@ do_backup() {
 }
 
 do_restore() {
-  # Per-asset source selection. The scratchpad auto-backup is normally the
-  # fresher copy, but after a workspace move it is empty while secrets/
-  # carries the user-copied seed - so prefer whichever source actually has
-  # content for each asset instead of trusting one directory wholesale.
+  # Restore from the container scratchpad auto-backup. Host-side seeding
+  # from secrets/ is handled by scripts/restore-secrets.sh --seed.
   local env_src="" auth_src=""
   if [ -f "$BACKUP_DIR/.env" ]; then
     env_src="$BACKUP_DIR/.env"
-  elif [ -f "/secrets/aistudio2api/.env" ]; then
-    env_src="/secrets/aistudio2api/.env"
   fi
   if [ -d "$BACKUP_DIR/auth" ] && [ -n "$(ls -A "$BACKUP_DIR/auth" 2>/dev/null)" ]; then
     auth_src="$BACKUP_DIR/auth"
-  elif [ -d "/secrets/aistudio2api/auth" ] && [ -n "$(ls -A /secrets/aistudio2api/auth 2>/dev/null)" ]; then
-    auth_src="/secrets/aistudio2api/auth"
   fi
   if [ -z "$env_src" ] && [ -z "$auth_src" ]; then
     return 1

@@ -230,10 +230,12 @@ sys.exit(1)
   zip="$tmp/ghidra.zip"
   info "Downloading $url ..."
   curl -fsSL --retry 3 --retry-delay 2 -L "$url" -o "$zip" || { rm -rf "$tmp"; err "Ghidra download failed"; return 1; }
-  if [ -n "$sha" ]; then
+  if [[ "$sha" =~ ^[0-9a-f]{64}$ ]]; then
     echo "${sha}  ${zip}" | sha256sum -c - || { rm -rf "$tmp"; err "Ghidra SHA-256 verification failed"; return 1; }
   else
-    warn "GitHub release asset had no sha256 digest; skipping checksum verification"
+    rm -rf "$tmp"
+    err "Ghidra release asset had no valid sha256 digest (refusing unverified download)"
+    return 1
   fi
   sudo -n rm -rf "$GHIDRA_DIR" "${GHIDRA_DIR}.tmp"
   sudo -n mkdir -p "${GHIDRA_DIR}.tmp"

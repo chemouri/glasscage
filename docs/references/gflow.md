@@ -7,7 +7,7 @@ Glasscage integrates [`ffroliva/gflow-cli`](https://github.com/ffroliva/gflow-cl
 
 ## Browser Requirement: Camoufox Cannot Replace Chrome
 
-Glasscage's existing Camoufox runtime (`/secrets/aistudio2api/runtime/camoufox/camoufox`) is a **Firefox/Gecko (Marionette)** build and **cannot** be used by `gflow-cli`:
+Glasscage's existing Camoufox runtime (`~/.aistudio2api/runtime/camoufox/camoufox`) is a **Firefox/Gecko (Marionette)** build and **cannot** be used by `gflow-cli`:
 
 - `gflow-cli` does not embed a browser in its Python wheel.
 - It strictly launches **Chromium** via `playwright.chromium.launch_persistent_context(...)` (or optional `patchright`, which is also Chromium).
