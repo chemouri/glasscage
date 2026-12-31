@@ -40,7 +40,7 @@ Install these on your host machine before building the container:
 - **Node.js 20+ & DevContainer CLI**: `npm install -g @devcontainers/cli` (the one-line installers install this automatically when `npm` is available)
 - **Python 3.9+**: runs the local Web Control Panel and container setup scripts
 - **Git**: clones the repository and handles updates
-- **Windows users**: WSL2 (recommended) or Git Bash so the launcher scripts can run
+- **Windows users**: WSL2 (recommended) or Git Bash so the launcher scripts can run — see the [Windows & WSL2 guide](docs/references/windows-wsl2.md)
 - **Optional**: Wireshark GUI on Linux (`sudo usermod -aG wireshark $USER`) only if you want live GUI packet streams — `gcage inspect --stats`, `--stdout`, `--record [secs]`, `--file`, and `gcage sentinel stream` work without `wireshark` or `dumpcap` privileges (and `gcage inspect` falls back to live terminal streaming if Wireshark GUI isn't installed)
 
 ---
@@ -76,6 +76,8 @@ irm https://raw.githubusercontent.com/chemouri/glasscage/main/install.ps1 | iex
 ```
 
 Installs the latest stable release tag (`vX.Y.Z`) by default. Pass `-Ref main` (or `$env:GLASSCAGE_REF = "main"`) for unreleased `main`.
+
+For Docker Desktop WSL2 integration, remote daemons, line endings, and path performance, see [`docs/references/windows-wsl2.md`](docs/references/windows-wsl2.md).
 
 ### Option 4: From source
 
@@ -241,6 +243,7 @@ Glasscage separates core container isolation from individual tools so you can ad
 
 - **AI & MCP Gateways (CLIProxyAPI, OmniRoute, gflow-cli)**: [`docs/references/cliproxy.md`](docs/references/cliproxy.md), [`docs/references/omniroute.md`](docs/references/omniroute.md), [`docs/references/gflow.md`](docs/references/gflow.md)
 - **VPN Egress Routing**: [`docs/references/vpn.md`](docs/references/vpn.md)
+- **Windows & WSL2 Setup and Troubleshooting**: [`docs/references/windows-wsl2.md`](docs/references/windows-wsl2.md)
 - **Port Forwarding (Host <-> Container)**: [`docs/references/port-forwarding.md`](docs/references/port-forwarding.md)
 - **Kimi Code & Grok CLI Integration**: [`docs/references/kimi-and-grok.md`](docs/references/kimi-and-grok.md)
 - **Kiro CLI**: [`docs/references/kiro.md`](docs/references/kiro.md)

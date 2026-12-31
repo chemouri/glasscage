@@ -5,22 +5,26 @@
 # Deliberately thin: every candidate comes from `<cli> __complete`, so this file
 # never needs touching when a subcommand is added.
 _glasscage_completions() {
-  local cur prev candidates
+  local cur prev candidates line
   cur="${COMP_WORDS[COMP_CWORD]}"
   prev="${COMP_WORDS[COMP_CWORD-1]}"
 
   case "$prev" in
     mount|link|cp)
-      COMPREPLY=( $(compgen -d -- "$cur") )
+      COMPREPLY=()
+      while IFS= read -r line; do
+        COMPREPLY+=("$line")
+      done < <(compgen -d -- "$cur")
       return 0
       ;;
   esac
 
   candidates="$("${COMP_WORDS[0]}" __complete "${COMP_WORDS[@]:1:COMP_CWORD-1}" 2>/dev/null)"
 
-  local IFS=$'\n'
-  COMPREPLY=( $(compgen -W "$candidates" -- "$cur") )
-  COMPREPLY=( "${COMPREPLY[@]// /\\ }" )
+  COMPREPLY=()
+  while IFS= read -r line; do
+    COMPREPLY+=("${line// /\\ }")
+  done < <(IFS=$'\n' compgen -W "$candidates" -- "$cur")
   return 0
 }
 

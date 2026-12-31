@@ -2,7 +2,7 @@
 
 Two more coding agents alongside Claude Code, multica and Antigravity:
 [Kimi Code](https://moonshotai.github.io/kimi-code/) (`kimi`, from Moonshot AI)
-and the [Grok CLI](https://x.ai/cli) (`grok` and `agent`, from xAI). Both are
+and the [Grok CLI](https://x.ai/cli) (`grok` — plus an `agent` alias; see note below — from xAI). Both are
 installed natively in the Dockerfile, like every other tool here, and both are
 wired into the same three conventions the rest of the sandbox follows.
 
@@ -37,6 +37,28 @@ just isn't in `$HOME`. `grok-ctl.sh` re-asserts that link on every start.
 
 The data directories are named volumes, so sessions, memory and logins survive
 `gcage rebuild` and `gcage down`/`gcage up` the same way `~/.claude` does.
+
+### Command collision: `agent` resolves to Grok CLI, not Cursor CLI
+
+Both Grok CLI and Cursor CLI ship an `agent` command inside the container:
+
+- `.devcontainer/Dockerfile` prepends `/opt/grok/bin` to `PATH` (where Grok CLI
+  installs both `grok` and `agent`).
+- Later in the build, Cursor CLI symlinks `/usr/local/bin/agent` and
+  `/usr/local/bin/cursor-agent`.
+
+Because `/opt/grok/bin` comes before `/usr/local/bin` on `PATH`, running bare
+`agent` invokes **Grok CLI**, not Cursor CLI. Existing `PATH` ordering is kept
+intact so Grok CLI users are not broken.
+
+To avoid ambiguity, always call the tool-specific name:
+
+| Tool | Unambiguous command | Bare `agent`? |
+| --- | --- | --- |
+| Grok CLI | `grok` | Yes (wins `PATH` precedence) |
+| Cursor CLI | `cursor-agent` | No (shadowed by `/opt/grok/bin/agent`) |
+
+See [`vibe-and-cursor.md`](vibe-and-cursor.md) for full Cursor CLI usage.
 
 ### Logs on the host
 

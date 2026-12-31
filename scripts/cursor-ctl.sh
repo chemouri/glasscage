@@ -163,7 +163,7 @@ bin_version() {
 }
 
 print_banner() {
-  info "Cursor CLI $(bin_version) - run 'agent' from $SCRATCH_DIR"
+  info "Cursor CLI $(bin_version) - run 'cursor-agent' from $SCRATCH_DIR ('agent' invokes Grok CLI)"
   info "work dir : $SCRATCH_DIR"
   info "data dir : $STATE_DIR   (named volume: agent-cli-state, dev-auth)"
   info "binary   : $BIN -> /opt/cursor"
@@ -189,6 +189,7 @@ cmd_ensure() {
 
 cmd_status() {
   info "installed: $(bin_version) at $BIN"
+  info "command  : cursor-agent (bare 'agent' on PATH resolves to Grok CLI)"
   info "work dir : $SCRATCH_DIR"
   info "data dir : $STATE_DIR ($(find "$STATE_DIR" -type f 2>/dev/null | wc -l) file(s))"
   info "logs     : $LOG_DIR ($(ls -1 "$LOG_DIR" 2>/dev/null | wc -l) file(s))"

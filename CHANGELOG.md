@@ -5,6 +5,12 @@ Versioning follows [Semantic Versioning](https://semver.org/); the current relea
 
 ## [Unreleased]
 
+### Added
+
+- **Unit tests for `scripts/egress-ctl.sh` and `gcage __complete` shell completions** (`scripts/tests/test_egress_ctl.py`, `scripts/tests/test_completions.py`), running locally without Docker or root privileges (#8, #12).
+- **Windows & WSL2 setup and troubleshooting guide** (`docs/references/windows-wsl2.md`), linked from `README.md` prerequisites, Option 3 install, and Documentation & References (#9).
+- **Reproducible VHS terminal demo tape** (`docs/demo/overview.tape`, `docs/demo/README.md`) showcasing read-only `gcage` CLI workflows (#11).
+
 ### Changed
 
 - **Updated Glasscage brand logo kit (`assets/`)** with the new cage-and-gate mark (C ring with green gate bar and dot), including light, dark, monochrome, wordmark, favicon, app icon, and raster variants. Wired theme-aware logos into `README.md` (`<picture>`), the Control Panel (`control-panel/assets/` + `/assets/favicon.svg` route), and the landing site demo (`docs/site/panel-demo/`), removing the dark-mode CSS `invert()+hue-rotate()` filter hacks.
@@ -12,6 +18,7 @@ Versioning follows [Semantic Versioning](https://semver.org/); the current relea
 - **Defaulted linked host repositories (`gcage link add`) to read-only** (`--rw` opts into read-write), and updated `README.md` and `SECURITY.md` to accurately describe read-only overlays, git push blocking, and `default_action: allow`.
 - **Updated `install.sh` and `install.ps1`** to support commit SHA refs and refuse overwriting dirty checkouts or local commits unless `--force` / `-Force` is passed.
 - **Hardened Control Panel capability tokens to be single-use** with an authenticated local mint endpoint (`/__panel/mint-open`) for `gcage panel` reuse and `url` refresh, and stripped internal `admin_token` from `status --json`.
+- **Clarified `agent` vs `cursor-agent` `PATH` collision** (#10) in `docs/references/kimi-and-grok.md` and updated `scripts/cursor-ctl.sh` banner/status output to point users to `cursor-agent` (since `/opt/grok/bin/agent` precedes `/usr/local/bin/agent` on `PATH`).
 - **Code hygiene and shell fixes**: split SC2155 `local` declarations and SC2206 array splitting across `cliproxy-ctl.sh`, `desktop-ctl.sh`, `gflow-ctl.sh`, and `display-ctl.sh`; cleared remaining `shellcheck -S warning` (`SC2034`, `SC2336`, `SC2337`, `SC2088`) and `ruff` (`E9,F,B`) findings across scripts, runtime, and tests; gated legacy `scope_nat_proxy_port_returns()` in `sentinel.sh` on Glassgate `< 0.5.9`; renamed `devcontainer.json` from `Claude Code Sandbox` to `Glasscage Sandbox`; trimmed unnecessary "PQ-256"/"PQ-safe" wording in favor of accurate descriptions; and added `shellcheck`, `ruff`, and weekly `docker-build` jobs to `.github/workflows/ci.yml`.
 
 ### Security
