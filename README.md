@@ -19,9 +19,13 @@
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/chemouri/glasscage/main/install.sh | bash
-gcage profile lean && gcage up     # Build & start (omit `profile lean` for all tools)
+gcage profile lean && gcage up     # Pull prebuilt image or build & start (omit `profile lean` for all tools)
 gcage                              # Open the 100% offline local Web Control Panel
 ```
+
+<p align="center">
+  <img src="docs/demo/overview.gif" alt="Glasscage CLI walkthrough: profiles, container status, per-process Glasstap egress rules, and secret snapshots" width="860" />
+</p>
 
 Break the container, delete it, and rebuild in minutes without logging back into eight tools (`gcage backup-secrets`). *Glasscage is the cage; [Glasstap](https://github.com/Correlens/glasstap) is the glass. Use either alone, or both.*
 
@@ -190,7 +194,7 @@ gcage sync-skills                    # Push skills/ updates into the running con
 
 | Control Panel — Tools & Profiles | Control Panel — Vitals & Processes |
 | --- | --- |
-| <img src="docs/assets/screenshots/control-panel-tools.png" alt="Offline Web Control Panel — Tools and Profiles (light theme)" width="400" /> | <img src="docs/assets/screenshots/control-panel-vitals.png" alt="Offline Web Control Panel — Vitals and Processes (light theme)" width="400" /> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/site/assets/screenshots/control-panel-tools.png" /><img src="docs/assets/screenshots/control-panel-tools.png" alt="Offline Web Control Panel — Tools and Profiles" width="400" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/site/assets/screenshots/control-panel-vitals.png" /><img src="docs/assets/screenshots/control-panel-vitals.png" alt="Offline Web Control Panel — Vitals and Processes" width="400" /></picture> |
 
 ---
 

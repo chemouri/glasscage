@@ -8,7 +8,7 @@ Require gcage
 
 Set Shell "bash"
 Set FontSize 15
-Set Width 1100
+Set Width 1180
 Set Height 640
 Set Padding 20
 Set TypingSpeed 40ms
@@ -30,7 +30,13 @@ Type "gcage profile show" Enter
 Sleep 2s
 
 Type "gcage status" Enter
-Sleep 2s
+Sleep 1.8s
 
 Type "gcage egress status" Enter
+Sleep 2s
+
+Type "gcage egress test example.com devin" Enter
+Sleep 2.5s
+
+Type "gcage restore-secrets --help" Enter
 Sleep 2.5s

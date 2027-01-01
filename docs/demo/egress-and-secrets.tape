@@ -26,14 +26,8 @@ Sleep 2s
 Type "gcage egress status" Enter
 Sleep 2s
 
-Type "gcage egress enforce" Enter
-Sleep 2s
+Type "gcage egress test example.com devin" Enter
+Sleep 2.5s
 
-Type "gcage egress test example.com claude" Enter
-Sleep 2s
-
-Type "gcage backup-secrets --help | head -n 20" Enter
-Sleep 2s
-
-Type "gcage restore-secrets --help | head -n 20" Enter
+Type "gcage restore-secrets --help" Enter
 Sleep 2.5s

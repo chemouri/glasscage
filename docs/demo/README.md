@@ -1,13 +1,14 @@
 # Terminal & Desktop Demos
 
 This directory holds reproducible [VHS](https://github.com/charmbracelet/vhs)
-tape scripts and a desktop capture helper (`record.sh`). Generated GIF/MP4
-assets are intentionally not committed here to keep the repository lightweight.
+tape scripts, the compact README CLI walkthrough GIF (`overview.gif`, `< 1 MB`),
+and a desktop capture helper (`record.sh`). Larger MP4 desktop recordings are
+kept uncommitted to keep the repository lightweight.
 
 ## Contents
 
-- [`overview.tape`](overview.tape) — read-only CLI tour (`banner`, `--help`, `profile show`, `status`, `egress status`)
-- [`egress-and-secrets.tape`](egress-and-secrets.tape) — `status`, `egress status`/`enforce`/`test`, and `backup-secrets`/`restore-secrets` usage
+- [`overview.tape`](overview.tape) & [`overview.gif`](overview.gif) — read-only CLI tour (`banner`, `--help`, `profile show`, `status`, `egress status`, `egress test`, `restore-secrets --help`)
+- [`egress-and-secrets.tape`](egress-and-secrets.tape) — focused read-only egress rule check & secret restore tour
 - [`record.sh`](record.sh) — records a 45s virtual desktop clip (`:99`) from the running container into `desktop-demo.mp4` and a <=5 MB `desktop-demo.gif`
 
 ## Prerequisites
