@@ -20,6 +20,6 @@ Installs [Glasstap](https://github.com/Correlens/glasstap) (`glasstap` / `gtap`)
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `version` | string | `"latest"` | Release tag (`latest` or e.g. `v0.6.0`) |
+| `version` | string | `"latest"` | Release tag (`latest` or e.g. `v0.6.1`) |
 | `transparent` | boolean | `true` | Enable transparent TCP interception + DNS/QUIC/IPv6 bypass guards |
 | `ui_port` | string | `"8090"` | Glasstap Web UI listen port |

@@ -5,6 +5,10 @@ Versioning follows [Semantic Versioning](https://semver.org/); the current relea
 
 ## [Unreleased]
 
+### Changed
+
+- **Upgraded vendored Glasstap Linux binaries from `v0.6.0` to `v0.6.1`** (`amd64` + `arm64`, verified via release SHA-256 checksums in `scripts/update-glasstap-bin.sh --from-release v0.6.1`) and synced `skills/glasstap/SKILL.md`, `LICENSE.glasstap`, `NOTICE.glasstap`, `metadata.json`, `llms.txt`, Dev Container feature docs, and reference docs — adding `statsig_telemetry` L7 dissection, HAR 1.2 flow export (`gtap export --format har` / `?format=har`), `glasstap.decision v1` UI schema, and updated Rust dependencies.
+
 ### Added
 
 - **Reusable `gflow` explainer video walkthrough** (`docs/references/explainer-video-with-gflow.md`, linked from `docs/demo/README.md`): documents how to produce narrated, captioned product explainer videos inside Glasscage using `gflow` (CLI / MCP), Playwright HTML cards & live recordings, VHS terminal captures, procedural royalty-free ambient music with `ffmpeg` sidechain ducking, and collision-free `.srt`/`.ass` captions.

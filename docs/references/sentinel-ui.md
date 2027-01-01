@@ -1,6 +1,6 @@
 # Glasstap Web UI (`sentinel-ui` compatibility seam)
 
-Glasstap (`v0.6.0` vendored) provides the L7 inspection and policy engine
+Glasstap (`v0.6.1` vendored) provides the L7 inspection and policy engine
 behind Glasscage's `sentinel` compatibility seam. Existing `gcage sentinel ...`,
 `INSTALL_SENTINEL`, `/var/lib/sentinel`, named volumes, and
 `/shared/{egress,rewrites}.yaml` remain unchanged. The underlying binary
@@ -8,7 +8,7 @@ commands are `glasstap` / `gtap` (with `glassgate` / `ggate` symlinks). Rebuild 
 bundled maintainer-pinned Glasstap binary.
 
 Refresh release assets with `scripts/update-glasstap-bin.sh --from-release
-v0.5.9`. Both architecture archives require release SHA256 checksums. Only the
+v0.6.1`. Both architecture archives require release SHA256 checksums. Only the
 public host CA certificate is bundled; private keys and UI tokens must never
 be vendored.
 

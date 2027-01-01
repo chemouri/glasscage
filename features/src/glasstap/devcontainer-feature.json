@@ -8,9 +8,9 @@
   "options": {
     "version": {
       "type": "string",
-      "proposals": ["latest", "v0.6.0"],
+      "proposals": ["latest", "v0.6.1"],
       "default": "latest",
-      "description": "Glasstap release tag to install ('latest' or explicit tag such as 'v0.6.0')."
+      "description": "Glasstap release tag to install ('latest' or explicit tag such as 'v0.6.1')."
     },
     "transparent": {
       "type": "boolean",
