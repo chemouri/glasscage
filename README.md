@@ -53,6 +53,7 @@ Install these on your host machine before building the container:
 - **Git**: clones the repository and handles updates
 - **macOS users**: Docker Desktop (VirtioFS) or OrbStack — see the [macOS setup & troubleshooting guide](docs/references/macos.md)
 - **Windows users**: WSL2 (recommended) or Git Bash so the launcher scripts can run — see the [Windows & WSL2 guide](docs/references/windows-wsl2.md)
+- **Linux rootless Docker / Podman users**: Rootful Docker Engine is recommended; if using rootless Docker or Podman, see the [Linux rootless Docker & Podman notes](docs/references/linux-rootless.md)
 - **Optional**: Wireshark GUI on Linux (`sudo usermod -aG wireshark $USER`) only if you want live GUI packet streams — `gcage inspect --stats`, `--stdout`, `--record [secs]`, `--file`, and `gcage sentinel stream` work without `wireshark` or `dumpcap` privileges (and `gcage inspect` falls back to live terminal streaming if Wireshark GUI isn't installed)
 
 ---
@@ -268,6 +269,7 @@ Glasscage separates core container isolation from individual tools so you can ad
 
 - **AI & MCP Gateways (CLIProxyAPI, OmniRoute, gflow-cli)**: [`docs/references/cliproxy.md`](docs/references/cliproxy.md), [`docs/references/omniroute.md`](docs/references/omniroute.md), [`docs/references/gflow.md`](docs/references/gflow.md)
 - **VPN Egress Routing**: [`docs/references/vpn.md`](docs/references/vpn.md)
+- **Linux Rootless Docker & Podman Compatibility Notes**: [`docs/references/linux-rootless.md`](docs/references/linux-rootless.md)
 - **macOS Setup and Troubleshooting**: [`docs/references/macos.md`](docs/references/macos.md)
 - **Windows & WSL2 Setup and Troubleshooting**: [`docs/references/windows-wsl2.md`](docs/references/windows-wsl2.md)
 - **Port Forwarding (Host <-> Container)**: [`docs/references/port-forwarding.md`](docs/references/port-forwarding.md)

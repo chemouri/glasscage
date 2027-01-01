@@ -132,3 +132,20 @@ file-permission behavior (`0755` / `0600` modes).
 
 Keep the checkout and working repositories inside your WSL2 home directory
 (for example `~/glasscage` and `~/projects/<repo>`).
+
+## PowerShell Tab Completion
+
+If you invoke `gcage`, `glasscage`, or `devc` directly from Windows PowerShell
+(via the `.cmd` shims created by `install.ps1`), you can enable tab completion
+backed by `gcage __complete`:
+
+```powershell
+# Add to your PowerShell $PROFILE (for example: notepad $PROFILE)
+. "$env:LOCALAPPDATA\glasscage\repo\scripts\gcage-completion.ps1"
+```
+
+If you cloned the repository to a custom directory, source
+`<repo>\scripts\gcage-completion.ps1` from that path instead. Inside WSL2,
+`./scripts/gcage self-install` configures bash, zsh, and fish completions
+automatically.
+

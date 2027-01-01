@@ -44,7 +44,7 @@ Usage: forward-port.sh <add|remove|list|clean|persist|unpersist> [args]
   add <port> [host-port]   Forward container:<port> to ${BIND_ADDR}:<host-port>
                            (host-port defaults to the same number)
   remove <host-port>       Stop that relay
-  list                     Show active relays, and flag any whose container
+  list [--json]            Show active relays, and flag any whose container
                            IP has moved since they were started
   clean                    Stop every relay this script started
   prestart                 Release every relay so a (re)created container can
@@ -168,25 +168,91 @@ cmd_remove() {
 }
 
 cmd_list() {
+  local as_json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) as_json=1; shift ;;
+      *)
+        echo "Error: unknown option for list: $1" >&2
+        usage >&2
+        exit 1
+        ;;
+    esac
+  done
+
   shopt -s nullglob
   local found=0 live_ip=""
+  local -a records=()
   live_ip="$(container_ip 2>/dev/null || true)"
   for f in "$RUN_DIR"/*.pid; do
     local host_port; host_port="$(basename "$f" .pid)"
-    if kill -0 "$(cat "$f")" 2>/dev/null; then
+    local pid; pid="$(cat "$f" 2>/dev/null || true)"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
       local target; target="$(cat "$(targetfile_for "$host_port")" 2>/dev/null || echo '?')"
-      local note=""
+      local stale=0
       # A relay points at a fixed IP. Recreate the container and that IP can
       # move, leaving a relay that listens happily and connects to nothing.
       if [ -n "$live_ip" ] && [ "${target%%:*}" != "$live_ip" ]; then
-        note="   [STALE: container is now $live_ip - re-add this one]"
+        stale=1
       fi
-      echo "  ${BIND_ADDR}:${host_port} -> ${target}  (relay pid $(cat "$f"))${note}"
+      if [ "$as_json" -eq 1 ]; then
+        records+=("${host_port}|${target}|${pid}|${stale}")
+      else
+        local note=""
+        [ "$stale" -eq 1 ] && note="   [STALE: container is now $live_ip - re-add this one]"
+        echo "  ${BIND_ADDR}:${host_port} -> ${target}  (relay pid ${pid})${note}"
+      fi
       found=1
     else
       rm -f "$f" "$(targetfile_for "$host_port")"
     fi
   done
+
+  if [ "$as_json" -eq 1 ]; then
+    python3 -B - "$BIND_ADDR" "$live_ip" "$DEVCONTAINER_JSON" ${records[@]+"${records[@]}"} <<'PY'
+import json, re, sys
+
+bind_addr = sys.argv[1]
+live_ip = sys.argv[2] or None
+dc_path = sys.argv[3]
+raw_records = sys.argv[4:]
+
+forwards = []
+for rec in raw_records:
+    host_port_s, target, pid_s, stale_s = rec.split("|", 3)
+    host_port = int(host_port_s) if host_port_s.isdigit() else host_port_s
+    cont_port = None
+    if ":" in target:
+        tail = target.rsplit(":", 1)[1]
+        if tail.isdigit():
+            cont_port = int(tail)
+    forwards.append({
+        "host_port": host_port,
+        "container_port": cont_port,
+        "bind_address": bind_addr,
+        "target": target,
+        "pid": int(pid_s) if pid_s.isdigit() else pid_s,
+        "stale": stale_s == "1",
+    })
+
+app_ports = []
+try:
+    with open(dc_path, encoding="utf-8") as fh:
+        stripped = re.sub(r"^\s*//.*$", "", fh.read(), flags=re.M)
+    app_ports = list(json.loads(stripped).get("appPort", []))
+except Exception:
+    app_ports = []
+
+print(json.dumps({
+    "bind_address": bind_addr,
+    "live_container_ip": live_ip,
+    "forwards": forwards,
+    "app_ports": app_ports,
+}, indent=2))
+PY
+    return 0
+  fi
+
   [ "$found" -eq 0 ] && echo "No container ports forwarded."
 
   local persisted
@@ -369,7 +435,7 @@ PY
 case "${1:-}" in
   add)          [ -n "${2:-}" ] || { usage; exit 1; }; cmd_add "$2" "${3:-}" ;;
   remove)       [ -n "${2:-}" ] || { usage; exit 1; }; cmd_remove "$2" ;;
-  list)         cmd_list ;;
+  list)         shift; cmd_list "$@" ;;
   clean)        cmd_clean ;;
   prestart)     cmd_prestart ;;
   sync-appport) cmd_sync_appport ;;

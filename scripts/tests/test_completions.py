@@ -15,6 +15,7 @@ GCAGE = ROOT / "scripts" / "gcage"
 BASH_COMPLETION = ROOT / "scripts" / "gcage-completion.bash"
 ZSH_COMPLETION = ROOT / "scripts" / "gcage-completion.zsh"
 FISH_COMPLETION = ROOT / "scripts" / "gcage-completion.fish"
+PS1_COMPLETION = ROOT / "scripts" / "gcage-completion.ps1"
 
 
 def _complete(*words: str) -> list[str]:
@@ -185,6 +186,37 @@ class GcageCompletionTest(unittest.TestCase):
         self.assertEqual(_complete("profile", "show"), ["--json"])
         self.assertEqual(_complete("profile", "list"), ["--json"])
         self.assertEqual(_complete("profile", "view"), ["--json"])
+        self.assertEqual(_complete("link", "list"), ["--json"])
+        self.assertEqual(_complete("forward", "list"), ["--json"])
+
+    def test_powershell_completion_ascii_and_delegation(self) -> None:
+        self.assertTrue(PS1_COMPLETION.is_file())
+        raw = PS1_COMPLETION.read_bytes()
+        non_ascii = [(i, b) for i, b in enumerate(raw) if b > 0x7F]
+        self.assertEqual(non_ascii, [], "gcage-completion.ps1 must be strictly ASCII-only")
+        ps1_src = raw.decode("ascii")
+        self.assertIn("Register-ArgumentCompleter", ps1_src)
+        self.assertIn("-Native", ps1_src)
+        self.assertIn("-CommandName", ps1_src)
+        for alias in ("gcage", "glasscage", "devc"):
+            self.assertIn(alias, ps1_src)
+        self.assertIn("__complete", ps1_src)
+        self.assertIn("CompletionResult", ps1_src)
+        if shutil.which("pwsh"):
+            res = subprocess.run(
+                [
+                    "pwsh",
+                    "-NoProfile",
+                    "-Command",
+                    f"$errs = $null; [System.Management.Automation.Language.Parser]::ParseFile('{PS1_COMPLETION}', [ref]$null, [ref]$errs) | Out-Null; if ($errs.Count -gt 0) {{ $errs | ForEach-Object {{ Write-Error $_.Message }}; exit 1 }}",
+                ],
+                cwd=str(ROOT),
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
 
     def test_fish_completion_delegation_and_self_install(self) -> None:
         self.assertTrue(FISH_COMPLETION.is_file())
@@ -254,9 +286,11 @@ class GcageCompletionTest(unittest.TestCase):
                 self.assertFalse((cfg / "fish").exists())
 
     def test_profile_show_and_view_json_output(self) -> None:
+        env = dict(os.environ, GCAGE_ALLOW_DIRTY="1")
         res_text = subprocess.run(
             ["bash", str(GCAGE), "profile", "show"],
             cwd=str(ROOT),
+            env=env,
             capture_output=True,
             text=True,
             timeout=30,
@@ -267,6 +301,7 @@ class GcageCompletionTest(unittest.TestCase):
         res_json = subprocess.run(
             ["bash", str(GCAGE), "profile", "show", "--json"],
             cwd=str(ROOT),
+            env=env,
             capture_output=True,
             text=True,
             timeout=30,
@@ -281,6 +316,7 @@ class GcageCompletionTest(unittest.TestCase):
         res_view = subprocess.run(
             ["bash", str(GCAGE), "profile", "view", "lean", "--json"],
             cwd=str(ROOT),
+            env=env,
             capture_output=True,
             text=True,
             timeout=30,
@@ -311,7 +347,11 @@ class GcageCompletionTest(unittest.TestCase):
                 encoding="utf-8",
             )
             fake_docker.chmod(fake_docker.stat().st_mode | stat.S_IXUSR)
-            base_env = dict(os.environ, PATH=f"{fake_bin}:{os.environ.get('PATH', '')}")
+            base_env = dict(
+                os.environ,
+                PATH=f"{fake_bin}:{os.environ.get('PATH', '')}",
+                GCAGE_ALLOW_DIRTY="1",
+            )
 
             res_run = subprocess.run(
                 ["bash", str(GCAGE), "status", "--json"],

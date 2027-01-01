@@ -2073,13 +2073,18 @@ cmd_complete() {
     esac ;;
   forward)
     case "$sub" in
+      list) printf '%s\n' --json ;;
       "") printf '%s\n' add remove list clean persist unpersist ;;
     esac ;;
   host-port)
     case "$sub" in
       "") printf '%s\n' add defaults remove clean list ;;
     esac ;;
-  link)      [[ -z "$sub" ]] && printf '%s\n' add remove enable disable ro rw list ;;
+  link)
+    case "$sub" in
+      list) printf '%s\n' --json ;;
+      "") printf '%s\n' add remove enable disable ro rw list ;;
+    esac ;;
   pin-claude) [[ -z "$sub" ]] && printf '%s\n' off status ;;
   status)    [[ -z "$sub" ]] && printf '%s\n' --json ;;
   doctor)    printf '%s\n' --json --check-updates ;;
@@ -2204,7 +2209,7 @@ gcage_integrity_files() {
   {
     [[ -f "$repo_root/.devcontainer/brand.env" ]] && printf '%s\n' ".devcontainer/brand.env"
     [[ -f "$repo_root/scripts/gcage" ]] && printf '%s\n' "scripts/gcage"
-    for f in "$repo_root"/scripts/gcage-completion.bash "$repo_root"/scripts/gcage-completion.zsh "$repo_root"/scripts/gcage-completion.fish; do
+    for f in "$repo_root"/scripts/gcage-completion.bash "$repo_root"/scripts/gcage-completion.zsh "$repo_root"/scripts/gcage-completion.fish "$repo_root"/scripts/gcage-completion.ps1; do
       [[ -f "$f" ]] || continue
       printf 'scripts/%s\n' "$(basename "$f")"
     done

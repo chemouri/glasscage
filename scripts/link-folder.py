@@ -23,7 +23,7 @@ Usage:
   link-folder.py ro <name>
   link-folder.py rw <name>
   link-folder.py sync
-  link-folder.py list
+  link-folder.py list [--json]
 """
 
 from __future__ import annotations
@@ -291,8 +291,23 @@ def cmd_sync(_args: argparse.Namespace) -> None:
     print("Synchronized registered links with devcontainer.json mounts.")
 
 
-def cmd_list(_args: argparse.Namespace) -> None:
+def cmd_list(args: argparse.Namespace) -> None:
     entries = load_registry()
+    if getattr(args, "as_json", False):
+        items = []
+        for e in entries:
+            resolved = resolve_host_path(e["path"])
+            items.append({
+                "name": e["name"],
+                "source": e["path"],
+                "expanded_source": str(resolved),
+                "target": f"{LINK_TARGET_PREFIX}/{e['name']}",
+                "readonly": bool(e.get("ro")),
+                "enabled": bool(e.get("enabled", True)),
+                "exists": resolved.exists(),
+            })
+        print(json.dumps({"links": items, "count": len(items)}, indent=2))
+        return
     if not entries:
         print("No shared links registered. Add one with: link-folder.py add <path>")
         return
@@ -343,6 +358,7 @@ def main() -> None:
     p_sync.set_defaults(func=cmd_sync)
 
     p_list = sub.add_parser("list", help="List all registered shared links")
+    p_list.add_argument("--json", dest="as_json", action="store_true", help="Output registered links as JSON")
     p_list.set_defaults(func=cmd_list)
 
     args = parser.parse_args()
