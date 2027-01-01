@@ -24,7 +24,13 @@ gcage                              # Open the 100% offline local Web Control Pan
 ```
 
 <p align="center">
-  <img src="docs/demo/overview.gif" alt="Glasscage CLI walkthrough: profiles, container status, per-process Glasstap egress rules, and secret snapshots" width="860" />
+  <img src="docs/demo/overview.gif" alt="Glasscage CLI walkthrough: profiles, container status, per-process egress rules, and secret snapshots" width="860" />
+</p>
+
+<p align="center">
+  <a href="https://github.com/chemouri/glasscage/releases/download/v0.9.2/glasscage-explainer-v2-captioned.mp4"><strong>Watch the 71s explainer video (MP4)</strong></a> ·
+  <a href="https://github.com/chemouri/glasscage/releases/download/v0.9.2/glasscage-explainer-v2.srt">Captions (.srt)</a> ·
+  <a href="docs/references/explainer-video-with-gflow.md">How this video was built with <code>gflow</code></a>
 </p>
 
 Break the container, delete it, and rebuild in minutes without logging back into eight tools (`gcage backup-secrets`). *Glasscage is the cage; [Glasstap](https://github.com/Correlens/glasstap) is the glass. Use either alone, or both.*
