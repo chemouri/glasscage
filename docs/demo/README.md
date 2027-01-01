@@ -10,6 +10,7 @@ kept uncommitted to keep the repository lightweight.
 - [`overview.tape`](overview.tape) & [`overview.gif`](overview.gif) — read-only CLI tour (`banner`, `--help`, `profile show`, `status`, `egress status`, `egress test`, `restore-secrets --help`)
 - [`egress-and-secrets.tape`](egress-and-secrets.tape) — focused read-only egress rule check & secret restore tour
 - [`record.sh`](record.sh) — records a 45s virtual desktop clip (`:99`) from the running container into `desktop-demo.mp4` and a <=5 MB `desktop-demo.gif`
+- [`explainer-video-with-gflow.md`](../references/explainer-video-with-gflow.md) — end-to-end guide for producing narrated, captioned explainer videos inside Glasscage using `gflow` (CLI / MCP), Playwright, and `ffmpeg`
 
 ## Prerequisites
 

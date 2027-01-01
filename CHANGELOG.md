@@ -3,6 +3,12 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
+## [Unreleased]
+
+### Added
+
+- **Reusable `gflow` explainer video walkthrough** (`docs/references/explainer-video-with-gflow.md`, linked from `docs/demo/README.md`): documents how to produce narrated, captioned product explainer videos inside Glasscage using `gflow` (CLI / MCP), Playwright HTML cards & live recordings, VHS terminal captures, procedural royalty-free ambient music with `ffmpeg` sidechain ducking, and collision-free `.srt`/`.ass` captions.
+
 ## [0.9.2] - 2027-01-01
 
 ### Added
