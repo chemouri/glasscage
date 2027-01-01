@@ -8,7 +8,7 @@ Versioning follows [Semantic Versioning](https://semver.org/); the current relea
 ### Added
 
 - **Reusable `gflow` explainer video walkthrough** (`docs/references/explainer-video-with-gflow.md`, linked from `docs/demo/README.md`): documents how to produce narrated, captioned product explainer videos inside Glasscage using `gflow` (CLI / MCP), Playwright HTML cards & live recordings, VHS terminal captures, procedural royalty-free ambient music with `ffmpeg` sidechain ducking, and collision-free `.srt`/`.ass` captions.
-- **Linked standalone Glasscage explainer video (`v0.9.2` release asset)** and `.srt` captions from `README.md` and `docs/site/index.html`.
+- **Linked standalone Glasscage explainer video (`v0.9.2` release asset)** and `.srt` captions from `README.md` and `docs/site/index.html` using a reusable streaming `<video>` window player (`docs/site/video-player.{js,css}`) and full-size standalone page (`docs/site/player.html`) with `Open in new tab`, `Full screen`, and HTTP byte-range streaming (zero download required, strict CSP `media-src`).
 
 ## [0.9.2] - 2027-01-01
 

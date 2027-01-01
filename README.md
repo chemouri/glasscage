@@ -28,7 +28,8 @@ gcage                              # Open the 100% offline local Web Control Pan
 </p>
 
 <p align="center">
-  <a href="https://github.com/chemouri/glasscage/releases/download/v0.9.2/glasscage-explainer-v2-captioned.mp4"><strong>Watch the 71s explainer video (MP4)</strong></a> ·
+  <a href="https://chemouri.github.io/glasscage/player.html"><strong>Watch the 71s explainer video</strong></a> ·
+  <a href="https://github.com/chemouri/glasscage/releases/download/v0.9.2/glasscage-explainer-v2-captioned.mp4">Download MP4</a> ·
   <a href="https://github.com/chemouri/glasscage/releases/download/v0.9.2/glasscage-explainer-v2.srt">Captions (.srt)</a> ·
   <a href="docs/references/explainer-video-with-gflow.md">How this video was built with <code>gflow</code></a>
 </p>
