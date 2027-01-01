@@ -201,6 +201,8 @@ jobs:
           image: ${{ env.IMAGE_NAME }}@${{ steps.merge.outputs.digest }}
           format: spdx-json
           output-file: glasscage-sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
 
       - name: Compress and Cosign-sign SPDX SBOM
         id: sbom_prep
