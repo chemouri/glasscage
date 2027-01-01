@@ -30,7 +30,7 @@ gcage                              # Open the 100% offline local Web Control Pan
 Break the container, delete it, and rebuild in minutes without logging back into eight tools (`gcage backup-secrets`). *Glasscage is the cage; [Glasstap](https://github.com/Correlens/glasstap) is the glass. Use either alone, or both.*
 
 - **What you get:** Disposable Ubuntu 26.04 devcontainer with a TigerVNC/noVNC browser desktop (`:7900`), pre-wired CLI agents and desktop IDEs (Claude Code, Cursor CLI, Kimi Code, Grok CLI, Kiro, Mistral Vibe, Antigravity, Trae IDE, OpenWork, T3 Code, Qoder), read-only host repo/CLI mounts + blocked `git push` by default, and transparent per-process L7 inspection + Find & Block rules (`:8090`).
-- **What it is not:** **Not a VM** — Docker shares the host kernel and the container has `NET_ADMIN`/`NET_RAW` + `sudo` (use a VM for hostile kernel exploits). Normal-mode egress ships `default_action: allow` for unlisted processes unless you set `default_action: "block"` in `/shared/egress.yaml` (the dedicated security router fails closed). Linux first; macOS via Docker Desktop; Windows via [WSL2](docs/references/windows-wsl2.md).
+- **What it is not:** **Not a VM** — Docker shares the host kernel and the container has `NET_ADMIN`/`NET_RAW` + `sudo` (use a VM for hostile kernel exploits). Normal-mode egress ships `default_action: allow` for unlisted processes unless you set `default_action: "block"` in `/shared/egress.yaml` (the dedicated security router fails closed). Linux first; [macOS](docs/references/macos.md) via Docker Desktop or OrbStack; Windows via [WSL2](docs/references/windows-wsl2.md).
 
 - **Inventory & Versions**: [`metadata.json`](metadata.json) · **LLM/Agent Index**: [`llms.txt`](llms.txt) · **Changelog**: [`CHANGELOG.md`](CHANGELOG.md) · **Agent Conventions**: [`AGENTS.md`](AGENTS.md) · **Security & Threat Model**: [`SECURITY.md`](SECURITY.md) · **Contributing**: [`CONTRIBUTING.md`](CONTRIBUTING.md) · **License**: [`LICENSE`](LICENSE) / [`NOTICE`](NOTICE)
 
@@ -46,6 +46,7 @@ Install these on your host machine before building the container:
 - **Node.js 20+ & DevContainer CLI**: `npm install -g @devcontainers/cli` (the one-line installers install this automatically when `npm` is available)
 - **Python 3.9+**: runs the local Web Control Panel and container setup scripts
 - **Git**: clones the repository and handles updates
+- **macOS users**: Docker Desktop (VirtioFS) or OrbStack — see the [macOS setup & troubleshooting guide](docs/references/macos.md)
 - **Windows users**: WSL2 (recommended) or Git Bash so the launcher scripts can run — see the [Windows & WSL2 guide](docs/references/windows-wsl2.md)
 - **Optional**: Wireshark GUI on Linux (`sudo usermod -aG wireshark $USER`) only if you want live GUI packet streams — `gcage inspect --stats`, `--stdout`, `--record [secs]`, `--file`, and `gcage sentinel stream` work without `wireshark` or `dumpcap` privileges (and `gcage inspect` falls back to live terminal streaming if Wireshark GUI isn't installed)
 
@@ -262,6 +263,7 @@ Glasscage separates core container isolation from individual tools so you can ad
 
 - **AI & MCP Gateways (CLIProxyAPI, OmniRoute, gflow-cli)**: [`docs/references/cliproxy.md`](docs/references/cliproxy.md), [`docs/references/omniroute.md`](docs/references/omniroute.md), [`docs/references/gflow.md`](docs/references/gflow.md)
 - **VPN Egress Routing**: [`docs/references/vpn.md`](docs/references/vpn.md)
+- **macOS Setup and Troubleshooting**: [`docs/references/macos.md`](docs/references/macos.md)
 - **Windows & WSL2 Setup and Troubleshooting**: [`docs/references/windows-wsl2.md`](docs/references/windows-wsl2.md)
 - **Port Forwarding (Host <-> Container)**: [`docs/references/port-forwarding.md`](docs/references/port-forwarding.md)
 - **Kimi Code & Grok CLI Integration**: [`docs/references/kimi-and-grok.md`](docs/references/kimi-and-grok.md)

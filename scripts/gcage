@@ -93,7 +93,8 @@ Container lifecycle:
     up [--prebuilt|--build] [workspace]
                         Start the devcontainer (auto-uses signed GHCR image when
                         available and unmodified; pass --build to force local build)
-    status [workspace]  Show whether the workspace container is running
+    status [--json] [workspace]
+                        Show whether the workspace container is running
     doctor [--json] [--check-updates] [workspace]
                         Check prerequisites, shell completions, version/updates,
                         self-integrity, Glasstap checksums, and security sidecar images
@@ -261,7 +262,7 @@ Host management:
                         'glasscage up' at login (postStartCommand needs the CLI)
     prune [--build-cache]  Reclaim dangling images (never volumes)
     self-install        Install CLI commands and aliases to ~/.local/bin, plus
-                        bash and zsh tab completion (idempotent; re-run to refresh)
+                        bash, zsh, and fish tab completion (idempotent; re-run to refresh)
     update              Update this sandbox repo (latest release tag, or git pull on a branch; --release|--main)
     sync [project] [--trusted]  Sync Claude sessions from devcontainers to host
     cp <cont> <host>    Copy files/directories from container to host
@@ -627,9 +628,54 @@ checked_workspace_folder() {
 }
 
 cmd_status() {
-  local workspace_folder rows states
-  workspace_folder="$(checked_workspace_folder "${1:-}")" || return 1
+  local as_json=0 target_dir="" workspace_folder rows states
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --json) as_json=1; shift ;;
+      -h|--help)
+        echo "Usage: gcage status [--json] [workspace_folder]"
+        return 0
+        ;;
+      *) target_dir="$1"; shift ;;
+    esac
+  done
+  workspace_folder="$(checked_workspace_folder "$target_dir")" || return 1
   check_docker_ready || return 1
+  if [[ "$as_json" == "1" ]]; then
+    local raw_json=""
+    if ! raw_json="$(docker ps -a --filter "label=devcontainer.local_folder=$workspace_folder" --format '{{json .}}')"; then
+      log_error "Could not read the workspace container status from Docker."
+      return 1
+    fi
+    python3 -B - "$workspace_folder" "$raw_json" <<'PY'
+import json, sys
+ws, raw = sys.argv[1], sys.argv[2]
+containers = []
+for line in raw.splitlines():
+    line = line.strip()
+    if not line:
+        continue
+    item = json.loads(line)
+    ports = [p.strip() for p in (item.get("Ports") or "").split(",") if p.strip()]
+    containers.append({
+        "id": item.get("ID", ""),
+        "name": item.get("Names", ""),
+        "state": item.get("State", ""),
+        "status": item.get("Status", ""),
+        "image": item.get("Image", ""),
+        "ports": ports,
+    })
+running = any(c.get("state") == "running" for c in containers)
+print(json.dumps({
+    "workspace": ws,
+    "found": bool(containers),
+    "running": running,
+    "status": "running" if running else ("stopped" if containers else "not_found"),
+    "containers": containers,
+}, indent=2))
+PY
+    return 0
+  fi
   if ! rows="$(docker ps -a --filter "label=devcontainer.local_folder=$workspace_folder" --format '{{.Names}}: {{.State}} ({{.Status}})')"; then
     log_error "Could not read the workspace container status from Docker."
     return 1
@@ -2011,7 +2057,11 @@ cmd_complete() {
       provider-install) printf '%s\n' pwntools hopper ghidra jadx ida kuna ;;
       "") printf '%s\n' ensure start stop restart status version update doctor setup providers provider-status provider-install backup restore logs home ;;
     esac ;;
-  profile)   printf '%s\n' show list view apply; for f in "$SCRIPT_DIR"/../.devcontainer/profiles/*.json; do basename "$f" .json; done ;;
+  profile)
+    case "$sub" in
+      show|list|view) printf '%s\n' --json ;;
+      "") printf '%s\n' show list view apply; for f in "$SCRIPT_DIR"/../.devcontainer/profiles/*.json; do basename "$f" .json; done ;;
+    esac ;;
   vpn)
     case "$sub" in
       switch)     vpn_locations ;;
@@ -2031,6 +2081,7 @@ cmd_complete() {
     esac ;;
   link)      [[ -z "$sub" ]] && printf '%s\n' add remove enable disable ro rw list ;;
   pin-claude) [[ -z "$sub" ]] && printf '%s\n' off status ;;
+  status)    [[ -z "$sub" ]] && printf '%s\n' --json ;;
   doctor)    printf '%s\n' --json --check-updates ;;
   up)        [[ -z "$sub" ]] && printf '%s\n' --prebuilt --build ;;
   tools)     [[ -z "$sub" ]] && printf '%s\n' status enable disable || printf '%s\n' "${TOOL_NAMES[@]}" ;;
@@ -2099,6 +2150,20 @@ autoload -Uz compinit
 (( \$+functions[_glasscage] )) || compinit -C"
   fi
 
+  # fish: drop symlinks in ~/.config/fish/completions when fish is installed
+  # or ~/.config/fish already exists (never creates fish config unasked).
+  local fish_cfg="${XDG_CONFIG_HOME:-$HOME/.config}/fish"
+  local fish_dir="$fish_cfg/completions"
+  if [[ -f "$SCRIPT_DIR/gcage-completion.fish" ]] \
+     && { command -v fish >/dev/null 2>&1 || [[ -d "$fish_cfg" ]]; }; then
+    mkdir -p "$fish_dir"
+    while IFS= read -r name; do
+      [[ -n "$name" ]] || continue
+      ln -sf "$SCRIPT_DIR/gcage-completion.fish" "$fish_dir/${name}.fish"
+      installed+=("fish: $fish_dir/${name}.fish")
+    done < <(brand_cli_names)
+  fi
+
   local i; for i in "${installed[@]}"; do log_success "completion -> $i"; done
   [[ ${#installed[@]} -gt 0 ]] && log_info "Open a new shell (or 'exec \$SHELL') to pick it up."
 }
@@ -2139,7 +2204,7 @@ gcage_integrity_files() {
   {
     [[ -f "$repo_root/.devcontainer/brand.env" ]] && printf '%s\n' ".devcontainer/brand.env"
     [[ -f "$repo_root/scripts/gcage" ]] && printf '%s\n' "scripts/gcage"
-    for f in "$repo_root"/scripts/gcage-completion.bash "$repo_root"/scripts/gcage-completion.zsh; do
+    for f in "$repo_root"/scripts/gcage-completion.bash "$repo_root"/scripts/gcage-completion.zsh "$repo_root"/scripts/gcage-completion.fish; do
       [[ -f "$f" ]] || continue
       printf 'scripts/%s\n' "$(basename "$f")"
     done

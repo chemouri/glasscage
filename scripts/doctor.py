@@ -206,6 +206,20 @@ def _check_cli_and_completions(workspace: pathlib.Path) -> List[Dict[str, Any]]:
     else:
         checks.append(_check("zsh_completion", "cli", "Zsh auto-completion", "skip", "zsh and ~/.zshrc not present"))
 
+    fish_cfg = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or str(home / ".config")) / "fish"
+    fish_comp = fish_cfg / "completions" / "gcage.fish"
+    if shutil.which("fish") or fish_cfg.is_dir():
+        if fish_comp.exists():
+            checks.append(_check("fish_completion", "cli", "Fish auto-completion", "ok", f"Installed ({fish_comp})"))
+        else:
+            checks.append(_check(
+                "fish_completion", "cli", "Fish auto-completion", "warn",
+                "Not installed",
+                "Run: gcage self-install",
+            ))
+    else:
+        checks.append(_check("fish_completion", "cli", "Fish auto-completion", "skip", "fish and ~/.config/fish not present"))
+
     state_root = pathlib.Path(os.environ.get("XDG_STATE_HOME") or str(home / ".local" / "state"))
     manifest = pathlib.Path(os.environ.get("GCAGE_INTEGRITY_MANIFEST") or str(state_root / "glasscage" / "integrity.sha256"))
     if manifest.is_file():

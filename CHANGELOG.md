@@ -3,6 +3,16 @@
 All notable changes to Glasscage are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/); the current release version lives in `metadata.json`.
 
+## [Unreleased]
+
+### Added
+
+- **macOS (Docker Desktop & OrbStack) setup & troubleshooting guide** (`docs/references/macos.md`, linked from `README.md`): covers Apple Silicon (`linux/arm64`) prebuilt images, VirtioFS file sharing, `host.docker.internal`, cloud VM `kern.hv_support: 0` remote Docker workarounds, and zsh completion checks (#15).
+- **`--json` output mode for `gcage status` and `gcage profile show` / `view`**: emits structured container state, port mappings, and active profile/tool switches for scripts and coding agents, with dynamic `--json` completion candidates (#16).
+- **Fish shell completion support (`scripts/gcage-completion.fish`)**: delegates to `gcage __complete`, wired idempotently into `gcage self-install`, CLI integrity manifest, and `gcage doctor` (#17).
+- **Keyboard shortcuts cheatsheet modal (`?`) in the offline Control Panel** (`control-panel/assets/app.js`, `app.css`): press `?` (or click the topbar `?` button) to toggle an accessible shortcuts modal, plus `d` to run Doctor and backdrop click-to-dismiss (#18).
+- **Expanded `scripts/doctor.py` unit test coverage** (`scripts/tests/test_doctor.py`): covers running vs. stopped container checks, security drift detection, mocked `--check-updates` (newer / equal / unreachable), and fish completion status (#14).
+
 ## [0.9.1] - 2026-12-31
 
 ### Added

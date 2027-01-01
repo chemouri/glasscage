@@ -1,8 +1,12 @@
 """Unit tests for gcage shell completions (`gcage __complete`)."""
 from __future__ import annotations
 
+import json
+import os
 import shutil
+import stat
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -10,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 GCAGE = ROOT / "scripts" / "gcage"
 BASH_COMPLETION = ROOT / "scripts" / "gcage-completion.bash"
 ZSH_COMPLETION = ROOT / "scripts" / "gcage-completion.zsh"
+FISH_COMPLETION = ROOT / "scripts" / "gcage-completion.fish"
 
 
 def _complete(*words: str) -> list[str]:
@@ -174,6 +179,185 @@ class GcageCompletionTest(unittest.TestCase):
             check=False,
         )
         self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_status_and_profile_json_completions(self) -> None:
+        self.assertEqual(_complete("status"), ["--json"])
+        self.assertEqual(_complete("profile", "show"), ["--json"])
+        self.assertEqual(_complete("profile", "list"), ["--json"])
+        self.assertEqual(_complete("profile", "view"), ["--json"])
+
+    def test_fish_completion_delegation_and_self_install(self) -> None:
+        self.assertTrue(FISH_COMPLETION.is_file())
+        fish_src = FISH_COMPLETION.read_text(encoding="utf-8")
+        self.assertIn("__complete", fish_src)
+        self.assertIn("complete -c", fish_src)
+        if shutil.which("fish"):
+            res = subprocess.run(
+                ["fish", "--no-execute", str(FISH_COMPLETION)],
+                cwd=str(ROOT),
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cfg = home / ".config"
+            state = home / ".local" / "state"
+            fish_cfg = cfg / "fish"
+            fish_cfg.mkdir(parents=True)
+            env = dict(
+                os.environ,
+                HOME=str(home),
+                XDG_CONFIG_HOME=str(cfg),
+                XDG_STATE_HOME=str(state),
+            )
+            res = subprocess.run(
+                ["bash", str(GCAGE), "self-install"],
+                cwd=str(ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertTrue((fish_cfg / "completions" / "gcage.fish").is_symlink())
+            self.assertTrue((fish_cfg / "completions" / "glasscage.fish").is_symlink())
+
+        # When neither fish binary nor ~/.config/fish exists, self-install must not create fish config
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cfg = home / ".config"
+            state = home / ".local" / "state"
+            cfg.mkdir(parents=True)
+            env = dict(
+                os.environ,
+                HOME=str(home),
+                XDG_CONFIG_HOME=str(cfg),
+                XDG_STATE_HOME=str(state),
+                PATH="/usr/bin:/bin",
+            )
+            res = subprocess.run(
+                ["bash", str(GCAGE), "self-install"],
+                cwd=str(ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            if not Path("/usr/bin/fish").exists() and not Path("/bin/fish").exists():
+                self.assertFalse((cfg / "fish").exists())
+
+    def test_profile_show_and_view_json_output(self) -> None:
+        res_text = subprocess.run(
+            ["bash", str(GCAGE), "profile", "show"],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+        self.assertIn("lean:", res_text.stdout)
+
+        res_json = subprocess.run(
+            ["bash", str(GCAGE), "profile", "show", "--json"],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+        payload = json.loads(res_json.stdout)
+        self.assertIn("active_profile", payload)
+        self.assertIsInstance(payload["tools"], dict)
+        self.assertIsInstance(payload["profiles"], list)
+        self.assertTrue(any(p["id"] == "lean" for p in payload["profiles"]))
+
+        res_view = subprocess.run(
+            ["bash", str(GCAGE), "profile", "view", "lean", "--json"],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+        view_payload = json.loads(res_view.stdout)
+        self.assertEqual(view_payload["id"], "lean")
+        self.assertIsInstance(view_payload["included"], list)
+        self.assertIsInstance(view_payload["excluded"], list)
+
+    def test_status_json_running_and_stopped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_bin = Path(tmp) / "bin"
+            fake_bin.mkdir()
+            fake_docker = fake_bin / "docker"
+            fake_docker.write_text(
+                "#!/bin/sh\n"
+                "if [ \"$1\" = \"info\" ]; then exit 0; fi\n"
+                "if [ \"$1\" = \"ps\" ]; then\n"
+                "  if [ \"${FAKE_DOCKER_MODE:-running}\" = \"running\" ]; then\n"
+                "    printf '{\"ID\":\"abc123def456\",\"Names\":\"demo_box\",\"State\":\"running\",\"Status\":\"Up 5 minutes\",\"Image\":\"glasscage:test\",\"Ports\":\"127.0.0.1:7900->7900/tcp, 127.0.0.1:8090->8090/tcp\"}\\n'\n"
+                "  elif [ \"${FAKE_DOCKER_MODE}\" = \"stopped\" ]; then\n"
+                "    printf '{\"ID\":\"abc123def456\",\"Names\":\"demo_box\",\"State\":\"exited\",\"Status\":\"Exited (0) 2 minutes ago\",\"Image\":\"glasscage:test\",\"Ports\":\"\"}\\n'\n"
+                "  fi\n"
+                "  exit 0\n"
+                "fi\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake_docker.chmod(fake_docker.stat().st_mode | stat.S_IXUSR)
+            base_env = dict(os.environ, PATH=f"{fake_bin}:{os.environ.get('PATH', '')}")
+
+            res_run = subprocess.run(
+                ["bash", str(GCAGE), "status", "--json"],
+                cwd=str(ROOT),
+                env=dict(base_env, FAKE_DOCKER_MODE="running"),
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(res_run.returncode, 0, res_run.stderr)
+            d_run = json.loads(res_run.stdout)
+            self.assertTrue(d_run["running"])
+            self.assertTrue(d_run["found"])
+            self.assertEqual(d_run["status"], "running")
+            self.assertEqual(d_run["containers"][0]["ports"], ["127.0.0.1:7900->7900/tcp", "127.0.0.1:8090->8090/tcp"])
+
+            res_stop = subprocess.run(
+                ["bash", str(GCAGE), "status", "--json"],
+                cwd=str(ROOT),
+                env=dict(base_env, FAKE_DOCKER_MODE="stopped"),
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(res_stop.returncode, 0, res_stop.stderr)
+            d_stop = json.loads(res_stop.stdout)
+            self.assertFalse(d_stop["running"])
+            self.assertTrue(d_stop["found"])
+            self.assertEqual(d_stop["status"], "stopped")
+
+            res_none = subprocess.run(
+                ["bash", str(GCAGE), "status", "--json"],
+                cwd=str(ROOT),
+                env=dict(base_env, FAKE_DOCKER_MODE="none"),
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(res_none.returncode, 0, res_none.stderr)
+            d_none = json.loads(res_none.stdout)
+            self.assertFalse(d_none["running"])
+            self.assertFalse(d_none["found"])
+            self.assertEqual(d_none["status"], "not_found")
 
 
 if __name__ == "__main__":

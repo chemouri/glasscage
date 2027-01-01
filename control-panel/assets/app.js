@@ -1448,6 +1448,7 @@ Steps:
         <div class="scale-group" role="group" aria-label="Text size">
           ${['s', 'm', 'l', 'xl'].map((sc) => `<button class="scale-btn ${state.scale === sc ? 'active' : ''}" data-scale="${sc}">${sc.toUpperCase()}</button>`).join('')}
         </div>
+        <button class="btn btn-icon" id="shortcuts-btn" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
         <button class="btn btn-icon" id="theme-btn" title="Toggle theme">${state.theme === 'dark' ? ICONS.sun : ICONS.moon}</button>
       </div>
     `;
@@ -1563,6 +1564,22 @@ Steps:
         ${!sec.tls_enabled && sec.pq_kem_available ? `<div class="cmd-box"><code>${esc(state.data.overview?.brand?.cli || 'gcage')} panel --tls</code><button class="btn btn-sm" data-copy="${esc(state.data.overview?.brand?.cli || 'gcage')} panel --tls">${ICONS.copy} Copy HTTPS command</button></div>` : ''}
         <div class="modal-actions"><button class="btn btn-primary" id="modal-cancel">Done</button></div>
       </div>`;
+    } else if (state.modal.kind === 'shortcuts') {
+      const navRows = NAV_ITEMS.map((n) => `<div class="kv-row"><span class="kv-k"><kbd class="kbd">${esc(n.key)}</kbd></span><span class="kv-v">${esc(n.label)}</span></div>`).join('');
+      mb.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="shortcuts-modal-title">
+        <h3 class="modal-title" id="shortcuts-modal-title">Keyboard Shortcuts</h3>
+        <p>Press <kbd class="kbd">?</kbd> anywhere outside a text field to toggle this cheatsheet.</p>
+        <div class="kv-list">
+          ${navRows}
+          <div class="kv-row"><span class="kv-k"><kbd class="kbd">r</kbd></span><span class="kv-v">Refresh current view</span></div>
+          <div class="kv-row"><span class="kv-k"><kbd class="kbd">j</kbd></span><span class="kv-v">Toggle Activity Log drawer</span></div>
+          <div class="kv-row"><span class="kv-k"><kbd class="kbd">d</kbd></span><span class="kv-v">Run Doctor diagnostics</span></div>
+          <div class="kv-row"><span class="kv-k"><kbd class="kbd">[</kbd></span><span class="kv-v">Collapse or expand sidebar</span></div>
+          <div class="kv-row"><span class="kv-k"><kbd class="kbd">?</kbd></span><span class="kv-v">Toggle keyboard shortcuts modal</span></div>
+          <div class="kv-row"><span class="kv-k"><kbd class="kbd">Esc</kbd></span><span class="kv-v">Close open modal or drawer</span></div>
+        </div>
+        <div class="modal-actions"><button class="btn btn-primary" id="modal-cancel">Close</button></div>
+      </div>`;
     }
   }
 
@@ -1633,6 +1650,11 @@ Steps:
     `;
 
     root.addEventListener('click', (ev) => {
+      if (ev.target && ev.target.id === 'modal-backdrop' && state.modal) {
+        state.modal = null;
+        renderModal();
+        return;
+      }
       const target = ev.target.closest('button, a');
       if (!target) return;
 
@@ -1675,6 +1697,11 @@ Steps:
       if (target.id === 'close-drawer-btn') { state.drawerOpen = false; renderDrawer(); return; }
       if (target.dataset.selectJob) { openJob(target.dataset.selectJob); return; }
       if (target.id === 'open-sec-modal') { state.modal = { kind: 'security' }; renderModal(); return; }
+      if (target.id === 'shortcuts-btn') {
+        state.modal = state.modal?.kind === 'shortcuts' ? null : { kind: 'shortcuts' };
+        renderModal();
+        return;
+      }
       if (target.id === 'modal-cancel') { state.modal = null; renderModal(); return; }
       if (target.id === 'modal-confirm' && state.modal?.kind === 'confirm') {
         const act = state.modal.action;
@@ -1836,13 +1863,20 @@ Steps:
         else if (state.drawerOpen) { state.drawerOpen = false; renderDrawer(); }
         return;
       }
-      if (ev.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ev.target.tagName)) return;
+      if (ev.target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(ev.target.tagName) || ev.target.isContentEditable)) return;
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      if (ev.key === '?') {
+        ev.preventDefault();
+        state.modal = state.modal?.kind === 'shortcuts' ? null : { kind: 'shortcuts' };
+        renderModal();
+        return;
+      }
       if (ev.key === '[') { ev.preventDefault(); toggleSidebar(); return; }
       const byKey = NAV_ITEMS.find((n) => n.key === ev.key);
       if (byKey) { setView(byKey.id); return; }
       if (ev.key === 'r') { loadViewData(state.view, { force: true }); return; }
       if (ev.key === 'j') { state.drawerOpen = !state.drawerOpen; renderDrawer(); return; }
+      if (ev.key === 'd') { triggerLifecycle('doctor', false); return; }
     });
 
     render();
