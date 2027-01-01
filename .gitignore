@@ -61,6 +61,8 @@ docs/qa/
 docs/tasks/
 qa-report/
 tmp/
+var/
+openspec/
 
 # Temporary local conveniences and logs
 .convient/

@@ -49,6 +49,8 @@ def main() -> int:
         "docs/qa/",
         "qa-report/",
         ".agents/",
+        "var/",
+        "openspec/",
     )
     forbidden_exact = {
         ".devcontainer/brand.local.env",

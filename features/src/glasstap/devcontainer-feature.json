@@ -1,6 +1,6 @@
 {
   "id": "glasstap",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "name": "Glasstap L7 Egress Proxy & Firewall",
   "documentationURL": "https://github.com/chemouri/glasscage/tree/main/features/src/glasstap",
   "licenseURL": "https://github.com/Correlens/glasstap/blob/main/LICENSE",
