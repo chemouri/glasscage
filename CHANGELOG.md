@@ -5,6 +5,14 @@ Versioning follows [Semantic Versioning](https://semver.org/); the current relea
 
 ## [Unreleased]
 
+### Fixed
+
+- **Fixed `gcage up --prebuilt` `mktemp` template portability** (`scripts/gcage`): replaced `mktemp .../gcage-prebuilt.XXXXXX.json` (rejected by BusyBox/BSD `mktemp` on Wolfi/macOS) with `mktemp -d .../gcage-prebuilt.XXXXXX` + `devcontainer.json`, and added a CI guard in `scripts/tests/test_arch_guards.py` forbidding `XXXXXX.<ext>` templates.
+- **Fixed Windows Git Bash & PowerShell host portability**:
+  - Normalized `scripts/link-folder.py` `to_portable_path()` and `mounts` serialization (`as_posix()` + `json.dumps`) so Windows paths never write unescaped backslashes into `.devcontainer/devcontainer.json` (with guard test in `scripts/tests/test_arch_guards.py`).
+  - Added WindowsApps exit-49 `python3` alias fallback (`python` / `py -3`) in `scripts/_tools.sh` (sourced by `scripts/gcage` and `scripts/forward-port.sh`).
+  - Hardened `scripts/gcage-completion.ps1` against `$ErrorActionPreference = 'Stop'` stderr exceptions and `.cmd` shims (`gcage.cmd`, `glasscage.cmd`, `devc.cmd`), and made `control-panel/devc_panel.py` banner output encoding-safe on Windows `cp1252` consoles.
+
 ### Changed
 
 - **Upgraded vendored Glasstap Linux binaries from `v0.6.0` to `v0.6.1`** (`amd64` + `arm64`, verified via release SHA-256 checksums in `scripts/update-glasstap-bin.sh --from-release v0.6.1`) and synced `skills/glasstap/SKILL.md`, `LICENSE.glasstap`, `NOTICE.glasstap`, `metadata.json`, `llms.txt`, Dev Container feature docs, and reference docs — adding `statsig_telemetry` L7 dissection, HAR 1.2 flow export (`gtap export --format har` / `?format=har`), `glasstap.decision v1` UI schema, and updated Rust dependencies.

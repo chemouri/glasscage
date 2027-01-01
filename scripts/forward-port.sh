@@ -31,6 +31,10 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$REPO_ROOT/scripts/_container.sh"
+if [ -f "$REPO_ROOT/scripts/_tools.sh" ]; then
+  # shellcheck source=scripts/_tools.sh
+  source "$REPO_ROOT/scripts/_tools.sh"
+fi
 
 DEVCONTAINER_JSON="$REPO_ROOT/.devcontainer/devcontainer.json"
 BIND_ADDR="${DEVC_FORWARD_BIND:-127.0.0.1}"

@@ -256,8 +256,12 @@ class GcageCompletionTest(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(res.returncode, 0, res.stderr)
-            self.assertTrue((fish_cfg / "completions" / "gcage.fish").is_symlink())
-            self.assertTrue((fish_cfg / "completions" / "glasscage.fish").is_symlink())
+            if os.name == "nt":
+                self.assertTrue((fish_cfg / "completions" / "gcage.fish").is_file())
+                self.assertTrue((fish_cfg / "completions" / "glasscage.fish").is_file())
+            else:
+                self.assertTrue((fish_cfg / "completions" / "gcage.fish").is_symlink())
+                self.assertTrue((fish_cfg / "completions" / "glasscage.fish").is_symlink())
 
         # When neither fish binary nor ~/.config/fish exists, self-install must not create fish config
         with tempfile.TemporaryDirectory() as tmp:

@@ -6,6 +6,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -51,41 +52,41 @@ class LinkAndForwardJsonTests(unittest.TestCase):
 
             # Empty registry: JSON and human-readable
             empty_json = subprocess.run(
-                ["python3", "-B", str(repo / "scripts" / "link-folder.py"), "list", "--json"],
+                [sys.executable, "-B", str(repo / "scripts" / "link-folder.py"), "list", "--json"],
                 capture_output=True, text=True, check=True,
             )
             self.assertEqual(json.loads(empty_json.stdout), {"links": [], "count": 0})
 
             empty_text = subprocess.run(
-                ["python3", "-B", str(repo / "scripts" / "link-folder.py"), "list"],
+                [sys.executable, "-B", str(repo / "scripts" / "link-folder.py"), "list"],
                 capture_output=True, text=True, check=True,
             )
             self.assertIn("No shared links registered", empty_text.stdout)
 
             # Register one ro (enabled) and one rw (disabled + missing)
             subprocess.run(
-                ["python3", "-B", str(repo / "scripts" / "link-folder.py"), "add", str(existing_dir), "--name", "proj-ro"],
+                [sys.executable, "-B", str(repo / "scripts" / "link-folder.py"), "add", str(existing_dir), "--name", "proj-ro"],
                 capture_output=True, text=True, check=True,
             )
             subprocess.run(
-                ["python3", "-B", str(repo / "scripts" / "link-folder.py"), "add", str(missing_dir), "--name", "proj-rw", "--rw"],
+                [sys.executable, "-B", str(repo / "scripts" / "link-folder.py"), "add", str(missing_dir), "--name", "proj-rw", "--rw"],
                 capture_output=True, text=True, check=True,
             )
             subprocess.run(
-                ["python3", "-B", str(repo / "scripts" / "link-folder.py"), "disable", "proj-rw"],
+                [sys.executable, "-B", str(repo / "scripts" / "link-folder.py"), "disable", "proj-rw"],
                 capture_output=True, text=True, check=True,
             )
             missing_dir.rmdir()
 
             pop_json = subprocess.run(
-                ["python3", "-B", str(repo / "scripts" / "link-folder.py"), "list", "--json"],
+                [sys.executable, "-B", str(repo / "scripts" / "link-folder.py"), "list", "--json"],
                 capture_output=True, text=True, check=True,
             )
             payload = json.loads(pop_json.stdout)
             self.assertEqual(payload["count"], 2)
             by_name = {item["name"]: item for item in payload["links"]}
             self.assertEqual(by_name["proj-ro"]["target"], "/links/proj-ro")
-            self.assertEqual(by_name["proj-ro"]["source"], str(existing_dir.resolve()))
+            self.assertEqual(by_name["proj-ro"]["expanded_source"], str(existing_dir.resolve()))
             self.assertTrue(by_name["proj-ro"]["readonly"])
             self.assertTrue(by_name["proj-ro"]["enabled"])
             self.assertTrue(by_name["proj-ro"]["exists"])
@@ -97,7 +98,7 @@ class LinkAndForwardJsonTests(unittest.TestCase):
 
             # Default human-readable output remains preserved
             pop_text = subprocess.run(
-                ["python3", "-B", str(repo / "scripts" / "link-folder.py"), "list"],
+                [sys.executable, "-B", str(repo / "scripts" / "link-folder.py"), "list"],
                 capture_output=True, text=True, check=True,
             )
             self.assertIn("NAME", pop_text.stdout)
@@ -107,7 +108,7 @@ class LinkAndForwardJsonTests(unittest.TestCase):
 
             # Invalid flag fails closed without emitting JSON
             bad = subprocess.run(
-                ["python3", "-B", str(repo / "scripts" / "link-folder.py"), "list", "--bogus"],
+                [sys.executable, "-B", str(repo / "scripts" / "link-folder.py"), "list", "--bogus"],
                 capture_output=True, text=True, check=False,
             )
             self.assertNotEqual(bad.returncode, 0)
@@ -153,13 +154,32 @@ class LinkAndForwardJsonTests(unittest.TestCase):
             self.assertEqual(d_empty["forwards"], [])
             self.assertEqual(d_empty["app_ports"], ["127.0.0.1:20128:20128", "127.0.0.1:7900:7900"])
 
-            # Spawn two live background sleep processes acting as active/stale relays
-            proc_ok = subprocess.Popen(["sleep", "30"])
-            proc_stale = subprocess.Popen(["sleep", "30"])
+            # Spawn two live background sleep processes acting as active/stale relays.
+            # On Windows Git Bash (MSYS), forward-port.sh checks POSIX PIDs via `kill -0`,
+            # so launch `sleep` under `bash` and read the MSYS PID ($!) when running on Windows.
+            if os.name == "nt":
+                msys_ok = subprocess.Popen(
+                    ["bash", "-c", "sleep 30 & echo $!; wait"],
+                    stdout=subprocess.PIPE, text=True,
+                )
+                msys_stale = subprocess.Popen(
+                    ["bash", "-c", "sleep 30 & echo $!; wait"],
+                    stdout=subprocess.PIPE, text=True,
+                )
+                assert msys_ok.stdout and msys_stale.stdout
+                pid_ok = int(msys_ok.stdout.readline().strip())
+                pid_stale = int(msys_stale.stdout.readline().strip())
+                procs = [msys_ok, msys_stale]
+            else:
+                proc_ok = subprocess.Popen(["sleep", "30"])
+                proc_stale = subprocess.Popen(["sleep", "30"])
+                pid_ok = proc_ok.pid
+                pid_stale = proc_stale.pid
+                procs = [proc_ok, proc_stale]
             try:
-                (fwd_dir / "3001.pid").write_text(f"{proc_ok.pid}\n", encoding="utf-8")
+                (fwd_dir / "3001.pid").write_text(f"{pid_ok}\n", encoding="utf-8")
                 (fwd_dir / "3001.target").write_text("172.17.0.2:3000\n", encoding="utf-8")
-                (fwd_dir / "4001.pid").write_text(f"{proc_stale.pid}\n", encoding="utf-8")
+                (fwd_dir / "4001.pid").write_text(f"{pid_stale}\n", encoding="utf-8")
                 (fwd_dir / "4001.target").write_text("172.17.0.99:4000\n", encoding="utf-8")
 
                 res_json = subprocess.run(
@@ -170,7 +190,7 @@ class LinkAndForwardJsonTests(unittest.TestCase):
                 by_hp = {item["host_port"]: item for item in d_pop["forwards"]}
                 self.assertEqual(set(by_hp.keys()), {3001, 4001})
                 self.assertEqual(by_hp[3001]["container_port"], 3000)
-                self.assertEqual(by_hp[3001]["pid"], proc_ok.pid)
+                self.assertEqual(by_hp[3001]["pid"], pid_ok)
                 self.assertFalse(by_hp[3001]["stale"])
                 self.assertEqual(by_hp[4001]["container_port"], 4000)
                 self.assertTrue(by_hp[4001]["stale"])
@@ -192,10 +212,10 @@ class LinkAndForwardJsonTests(unittest.TestCase):
                 self.assertNotEqual(res_bad.returncode, 0)
                 self.assertEqual(res_bad.stdout, "")
             finally:
-                proc_ok.terminate()
-                proc_stale.terminate()
-                proc_ok.wait(timeout=5)
-                proc_stale.wait(timeout=5)
+                for p in procs:
+                    p.terminate()
+                for p in procs:
+                    p.wait(timeout=5)
 
 
 if __name__ == "__main__":

@@ -15,6 +15,20 @@
 _TOOLS_SH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TOOLS_ENV_FILE="${TOOLS_ENV_FILE:-$_TOOLS_SH_DIR/../.devcontainer/tools.env}"
 
+# On Windows Git Bash, %LOCALAPPDATA%\Microsoft\WindowsApps\python3.exe is a
+# 0-byte Microsoft Store alias that exits 49 instead of running Python. When
+# python3 is missing or resolves to WindowsApps, fall back to a working
+# `python` or `py -3` interpreter.
+_gcage_py3_path="$(command -v python3 2>/dev/null || true)"
+if [[ -z "$_gcage_py3_path" || "$_gcage_py3_path" == *WindowsApps* ]]; then
+  if command -v python >/dev/null 2>&1 && python -c 'import sys; raise SystemExit(0 if sys.version_info[0] >= 3 else 1)' >/dev/null 2>&1; then
+    python3() { python "$@"; }
+  elif command -v py >/dev/null 2>&1 && py -3 -c 'import sys; raise SystemExit(0 if sys.version_info[0] >= 3 else 1)' >/dev/null 2>&1; then
+    python3() { py -3 "$@"; }
+  fi
+fi
+unset _gcage_py3_path
+
 # Every tool with a switch, in Dockerfile order. Lower-case names, matching the
 # INSTALL_<NAME> keys upper-cased.
 # shellcheck disable=SC2034

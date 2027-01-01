@@ -802,8 +802,8 @@ cmd_up() {
   pick_gflow_host_port "$workspace_folder" up
 
   local -a up_args=(--workspace-folder "$workspace_folder")
+  local override_dir=""
   local override_cfg=""
-  local cleanup_override=0
   if [[ "$mode" == "auto" && "${GCAGE_NO_PREBUILT:-0}" != "1" ]]; then
     if [[ "${GCAGE_PREBUILT:-0}" == "1" ]]; then
       mode="prebuilt"
@@ -814,8 +814,8 @@ cmd_up() {
       if docker image inspect "$pre_img" >/dev/null 2>&1 || docker manifest inspect "$pre_img" >/dev/null 2>&1; then
         if pull_and_verify_prebuilt_image "$pre_img" >/dev/null 2>&1; then
           mode="prebuilt_resolved"
-          override_cfg="$(mktemp "${TMPDIR:-/tmp}/gcage-prebuilt.XXXXXX.json")"
-          cleanup_override=1
+          override_dir="$(mktemp -d "${TMPDIR:-/tmp}/gcage-prebuilt.XXXXXX")"
+          override_cfg="$override_dir/devcontainer.json"
           python3 "$SCRIPT_DIR/prebuilt_config.py" write --workspace "$workspace_folder" --out "$override_cfg" --image "$pre_img"
           local override_cfg_cli="$override_cfg"
           if [[ -n "${MSYSTEM:-}" ]] && command -v cygpath >/dev/null 2>&1; then
@@ -835,8 +835,8 @@ cmd_up() {
       log_error "Failed to pull or verify prebuilt image $pre_img (pass --build to build locally)."
       return 1
     fi
-    override_cfg="$(mktemp "${TMPDIR:-/tmp}/gcage-prebuilt.XXXXXX.json")"
-    cleanup_override=1
+    override_dir="$(mktemp -d "${TMPDIR:-/tmp}/gcage-prebuilt.XXXXXX")"
+    override_cfg="$override_dir/devcontainer.json"
     python3 "$SCRIPT_DIR/prebuilt_config.py" write --workspace "$workspace_folder" --out "$override_cfg" --image "$pre_img"
     local override_cfg_cli="$override_cfg"
     if [[ -n "${MSYSTEM:-}" ]] && command -v cygpath >/dev/null 2>&1; then
@@ -849,7 +849,7 @@ cmd_up() {
   log_info "Starting devcontainer in $workspace_folder..."
   local rc=0
   devcontainer up "${up_args[@]}" || rc=$?
-  [[ "$cleanup_override" -eq 1 && -n "$override_cfg" ]] && rm -f "$override_cfg"
+  [[ -n "$override_dir" ]] && rm -rf "$override_dir"
   if [[ "$rc" -ne 0 ]]; then
     return "$rc"
   fi

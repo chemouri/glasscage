@@ -695,18 +695,24 @@ def _print_banner(info: dict[str, Any], *, detached: bool = False) -> None:
     bname = brand.get("name") or "Glasscage"
     bcli = brand.get("cli") or "glasscage"
     tls_label = "TLS 1.3 · X25519MLKEM768 (PQ Hybrid)" if info.get("tls") else "Loopback 127.0.0.1 · 256-bit Session/CSRF"
-    print("")
-    print(f"  {bname} Control Panel  [{info.get('workspace_name')}]")
-    print("  ──────────────────────────────────────────────────────────")
-    print(f"  Open URL   : {info.get('url')}")
-    print(f"  Security   : {tls_label}")
-    print("  Offline    : 100% local assets (strict CSP, zero external requests)")
-    print(f"  PID / Port : {info.get('pid')} / 127.0.0.1:{info.get('port')}")
-    if detached:
-        print(f"  Mode       : Background daemon (`{bcli} panel stop` to stop)")
-    else:
-        print("  Control    : Press Ctrl+C to stop")
-    print("")
+    lines = [
+        "",
+        f"  {bname} Control Panel  [{info.get('workspace_name')}]",
+        "  ──────────────────────────────────────────────────────────",
+        f"  Open URL   : {info.get('url')}",
+        f"  Security   : {tls_label}",
+        "  Offline    : 100% local assets (strict CSP, zero external requests)",
+        f"  PID / Port : {info.get('pid')} / 127.0.0.1:{info.get('port')}",
+        (f"  Mode       : Background daemon (`{bcli} panel stop` to stop)" if detached else "  Control    : Press Ctrl+C to stop"),
+        "",
+    ]
+    enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+    for line in lines:
+        try:
+            line.encode(enc)
+            print(line, flush=True)
+        except UnicodeEncodeError:
+            print(line.replace("─", "-").replace("·", "-").encode(enc, errors="replace").decode(enc, errors="replace"), flush=True)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -727,6 +733,10 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            with contextlib.suppress(OSError, ValueError):
+                stream.reconfigure(encoding="utf-8", errors="replace")
     args = _build_parser().parse_args(argv)
     workspace = pathlib.Path(args.workspace or HERE.parent).resolve()
 

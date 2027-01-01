@@ -605,3 +605,46 @@ class RepositoryRuleGuardTests(unittest.TestCase):
         src = (ROOT / ".devcontainer/sentinel/sentinel.sh").read_text(encoding="utf-8")
         self.assertNotIn("$SENTINEL_DIR/", src, "Undefined $SENTINEL_DIR in sentinel.sh (use $SENTINEL_SRC_DIR)")
         self.assertIn("ip -4 route show default", src, "resolve_ui_bind should prefer default-route dev over VPN tun0")
+
+    def test_mktemp_templates_have_no_trailing_suffix_after_xxxxxx(self):
+        """BusyBox/macOS mktemp rejects templates like XXXXXX.json; use mktemp -d + filename."""
+        import subprocess
+        res = subprocess.run(
+            ["git", "-C", str(ROOT), "ls-files", "*.sh", "scripts/gcage"],
+            capture_output=True, text=True, check=False,
+        )
+        bad = []
+        pat = re.compile(r"\bmktemp\b[^\n;|&]*XXXXXX\.[A-Za-z0-9]+")
+        for rel in res.stdout.splitlines():
+            p = ROOT / rel.strip()
+            if not p.is_file():
+                continue
+            for idx, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
+                if line.lstrip().startswith("#"):
+                    continue
+                if pat.search(line):
+                    bad.append(f"{rel}:{idx}: {line.strip()}")
+        self.assertEqual(bad, [], "mktemp templates must end in XXXXXX (no .ext suffix)")
+
+    def test_link_folder_portable_path_serializes_posix_and_valid_json_on_windows_paths(self):
+        """Windows backslash paths under HOME must serialize as POSIX forward slashes and valid JSON."""
+        import importlib.util
+        import json
+        from pathlib import PureWindowsPath
+        from unittest import mock
+
+        spec = importlib.util.spec_from_file_location("link_folder_win_mod", ROOT / "scripts" / "link-folder.py")
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        fake_home = PureWindowsPath(r"C:\Users\alice")
+        fake_target = PureWindowsPath(r"C:\Users\alice\AppData\Local\Temp\repo")
+        with mock.patch.object(mod.Path, "home", return_value=fake_home):
+            portable = mod.to_portable_path(fake_target)
+        self.assertEqual(portable, "${localEnv:HOME}/AppData/Local/Temp/repo")
+        self.assertNotIn("\\", portable)
+
+        # Also prove raw backslashes in an arbitrary non-HOME path serialize as valid JSON
+        dumped = json.dumps(r"source=D:\work\repo,target=/links/repo,type=bind,readonly")
+        self.assertEqual(json.loads(dumped), r"source=D:\work\repo,target=/links/repo,type=bind,readonly")

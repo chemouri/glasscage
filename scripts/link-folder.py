@@ -111,12 +111,12 @@ def resolve_host_path(path_str: str) -> Path:
 
 
 def to_portable_path(path: Path) -> str:
-    """If path is inside the user's home directory, format it as ${localEnv:HOME}/...; otherwise str(path)."""
+    """If path is inside the user's home directory, format it as ${localEnv:HOME}/...; otherwise POSIX string."""
     try:
         rel = path.relative_to(Path.home())
-        return f"${{localEnv:HOME}}/{rel}"
+        return f"${{localEnv:HOME}}/{rel.as_posix()}"
     except ValueError:
-        return str(path)
+        return path.as_posix()
 
 
 def find_entry(entries: list[dict], name: str) -> dict:
@@ -139,14 +139,14 @@ def regenerate_devcontainer_mounts(entries: list[dict], check_existence: bool = 
                 file=sys.stderr,
             )
             continue
-        mount_source = to_portable_path(resolved_p)
+        mount_source = to_portable_path(resolved_p).replace("\\", "/")
         mount = f"source={mount_source},target={LINK_TARGET_PREFIX}/{e['name']},type=bind"
         if e.get("ro"):
             mount += ",readonly"
         dynamic.append(mount)
 
     all_mounts = CORE_MOUNTS + dynamic
-    new_array_body = ",\n".join(f'    "{m}"' for m in all_mounts)
+    new_array_body = ",\n".join(f"    {json.dumps(m)}" for m in all_mounts)
     new_array = f"[\n{new_array_body}\n  ]"
 
     text = DEVCONTAINER_JSON.read_text()
